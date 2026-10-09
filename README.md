@@ -96,6 +96,9 @@ to it, and publishes a GitHub Release with generated notes. Releases run one at 
 merge order, and re-running one for an already-tagged commit does nothing. Never create,
 move or delete these tags by hand.
 
+Releases continue from the seed tag `v0.0.0` on the initial commit: the project stays
+on `v0.x` while the API is alpha, and a `release:major` pull request will make `v1.0.0`.
+
 Each release publishes the image `ghcr.io/ken501/proxmox-operator:vX.Y.Z` and the Helm
 chart `oci://ghcr.io/ken501/charts/proxmox-operator` version `X.Y.Z`; every merge also
 refreshes the `main` image.
