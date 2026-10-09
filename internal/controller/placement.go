@@ -31,8 +31,8 @@ func ParseVMIDRange(s string) (*VMIDRange, error) {
 	return &VMIDRange{Min: minID, Max: maxID}, nil
 }
 
-// pickNode chooses the Proxmox node for a new VM: among the online nodes the claim
-// allows, the one with the fewest of the claim's VMs, then the most free memory.
+// pickNode chooses the Proxmox node for a new VM: among the online nodes the node pool
+// allows, the one with the fewest of the node pool's VMs, then the most free memory.
 func pickNode(nodes []proxmox.Resource, allowed []string, vms []v1alpha1.VMStatus) (string, error) {
 	perNode := map[string]int{}
 	for _, vm := range vms {

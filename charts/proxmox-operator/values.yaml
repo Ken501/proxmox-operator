@@ -80,7 +80,7 @@ affinity:
     requiredDuringSchedulingIgnoredDuringExecution:
       nodeSelectorTerms:
         - matchExpressions:
-            - key: pvekit.dev/vmclaim
+            - key: pvekit.dev/vmnodepool
               operator: DoesNotExist
 
 metrics:

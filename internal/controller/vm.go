@@ -22,18 +22,18 @@ const managedTag = "pvekit"
 // isoPrefix starts the file name of every cloud-init ISO the operator uploads.
 const isoPrefix = "pvekit-"
 
-// Description keys that record which cluster and VMClaim own a VM.
+// Description keys that record which cluster and VMNodePool own a VM.
 const (
-	descCluster = "pvekit.dev/cluster"
-	descClaim   = "pvekit.dev/vmclaim"
+	descCluster  = "pvekit.dev/cluster"
+	descNodePool = "pvekit.dev/vmnodepool"
 )
 
 // suffixChars are the characters of VM name suffixes: no vowels, so no words.
 const suffixChars = "bcdfghjklmnpqrstvwxz2456789"
 
-// vmName returns a new VM name for a claim, the claim's name and five random
+// vmName returns a new VM name for a node pool, the node pool's name and five random
 // characters.
-func vmName(claim string) string {
+func vmName(nodePool string) string {
 	b := make([]byte, 5)
 	for i := range b {
 		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(suffixChars))))
@@ -42,19 +42,19 @@ func vmName(claim string) string {
 		}
 		b[i] = suffixChars[n.Int64()]
 	}
-	return claim + "-" + string(b)
+	return nodePool + "-" + string(b)
 }
 
 // description is the Proxmox description of a VM the operator creates. The last two
 // lines are how the operator recognises its VMs.
-func description(clusterID, claim string) string {
-	return fmt.Sprintf("Managed by proxmox-operator. Don't edit or delete this VM by hand: change or delete the VMClaim.\n\n%s: %s\n%s: %s\n",
-		descCluster, clusterID, descClaim, claim)
+func description(clusterID, nodePool string) string {
+	return fmt.Sprintf("Managed by proxmox-operator. Don't edit or delete this VM by hand: change or delete the VMNodePool.\n\n%s: %s\n%s: %s\n",
+		descCluster, clusterID, descNodePool, nodePool)
 }
 
-// ownedBy reports whether a VM's description says this cluster's claim owns it.
-func ownedBy(desc, clusterID, claim string) bool {
-	var gotCluster, gotClaim string
+// ownedBy reports whether a VM's description says this cluster's node pool owns it.
+func ownedBy(desc, clusterID, nodePool string) bool {
+	var gotCluster, gotNodePool string
 	for _, line := range strings.Split(desc, "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
 		if !ok {
@@ -63,11 +63,11 @@ func ownedBy(desc, clusterID, claim string) bool {
 		switch strings.TrimSpace(key) {
 		case descCluster:
 			gotCluster = strings.TrimSpace(value)
-		case descClaim:
-			gotClaim = strings.TrimSpace(value)
+		case descNodePool:
+			gotNodePool = strings.TrimSpace(value)
 		}
 	}
-	return gotCluster == clusterID && gotClaim == claim
+	return gotCluster == clusterID && gotNodePool == nodePool
 }
 
 // isoFile is the file name of a VM's cloud-init ISO.

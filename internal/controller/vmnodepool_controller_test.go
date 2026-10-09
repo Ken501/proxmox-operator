@@ -24,11 +24,11 @@ const (
 	testCluster = "test-cluster"
 )
 
-func TestVMClaimChecks(t *testing.T) {
+func TestVMNodePoolChecks(t *testing.T) {
 	tests := []struct {
 		name        string
 		configReady *bool // nil: no config
-		mutate      func(*v1alpha1.VMClaimSpec)
+		mutate      func(*v1alpha1.VMNodePoolSpec)
 		wantConfig  metav1.ConditionStatus
 		wantStatus  metav1.ConditionStatus
 		wantReason  string
@@ -36,7 +36,7 @@ func TestVMClaimChecks(t *testing.T) {
 	}{
 		{
 			name:        "config missing",
-			mutate:      func(*v1alpha1.VMClaimSpec) {},
+			mutate:      func(*v1alpha1.VMNodePoolSpec) {},
 			wantConfig:  metav1.ConditionFalse,
 			wantStatus:  metav1.ConditionFalse,
 			wantReason:  v1alpha1.ReasonCloudInitConfigNotFound,
@@ -45,7 +45,7 @@ func TestVMClaimChecks(t *testing.T) {
 		{
 			name:        "config not ready",
 			configReady: ptr(false),
-			mutate:      func(*v1alpha1.VMClaimSpec) {},
+			mutate:      func(*v1alpha1.VMNodePoolSpec) {},
 			wantConfig:  metav1.ConditionFalse,
 			wantStatus:  metav1.ConditionFalse,
 			wantReason:  v1alpha1.ReasonCloudInitConfigNotReady,
@@ -54,7 +54,7 @@ func TestVMClaimChecks(t *testing.T) {
 		{
 			name:        "valid, no replicas",
 			configReady: ptr(true),
-			mutate:      func(s *v1alpha1.VMClaimSpec) { s.Placement.Nodes = []string{"pve1", "pve3"} },
+			mutate:      func(s *v1alpha1.VMNodePoolSpec) { s.Placement.Nodes = []string{"pve1", "pve3"} },
 			wantConfig:  metav1.ConditionTrue,
 			wantStatus:  metav1.ConditionTrue,
 			wantReason:  v1alpha1.ReasonReady,
@@ -63,7 +63,7 @@ func TestVMClaimChecks(t *testing.T) {
 		{
 			name:        "unknown placement node",
 			configReady: ptr(true),
-			mutate:      func(s *v1alpha1.VMClaimSpec) { s.Placement.Nodes = []string{"pve1", "pve9"} },
+			mutate:      func(s *v1alpha1.VMNodePoolSpec) { s.Placement.Nodes = []string{"pve1", "pve9"} },
 			wantConfig:  metav1.ConditionTrue,
 			wantStatus:  metav1.ConditionFalse,
 			wantReason:  v1alpha1.ReasonNodeNotFound,
@@ -72,7 +72,7 @@ func TestVMClaimChecks(t *testing.T) {
 		{
 			name:        "memory not in whole MiB",
 			configReady: ptr(true),
-			mutate:      func(s *v1alpha1.VMClaimSpec) { s.VM.Memory = resource.MustParse("1000M") },
+			mutate:      func(s *v1alpha1.VMNodePoolSpec) { s.VM.Memory = resource.MustParse("1000M") },
 			wantConfig:  metav1.ConditionTrue,
 			wantStatus:  metav1.ConditionFalse,
 			wantReason:  v1alpha1.ReasonInvalidSpec,
@@ -81,7 +81,7 @@ func TestVMClaimChecks(t *testing.T) {
 		{
 			name:        "memory too small",
 			configReady: ptr(true),
-			mutate:      func(s *v1alpha1.VMClaimSpec) { s.VM.Memory = resource.MustParse("8Mi") },
+			mutate:      func(s *v1alpha1.VMNodePoolSpec) { s.VM.Memory = resource.MustParse("8Mi") },
 			wantConfig:  metav1.ConditionTrue,
 			wantStatus:  metav1.ConditionFalse,
 			wantReason:  v1alpha1.ReasonInvalidSpec,
@@ -97,16 +97,16 @@ func TestVMClaimChecks(t *testing.T) {
 				create(t, cic)
 				setReady(t, cic, *tt.configReady)
 			}
-			claim := validVMClaim("check-vmc-"+suffix, configName)
-			tt.mutate(&claim.Spec)
-			create(t, claim)
+			nodePool := validVMNodePool("check-vmnp-"+suffix, configName)
+			tt.mutate(&nodePool.Spec)
+			create(t, nodePool)
 
-			r := newClaimReconciler(newFakeProxmox())
-			if err := reconcileOnce(t, r, claim.Name); err != nil {
+			r := newNodePoolReconciler(newFakeProxmox())
+			if err := reconcileOnce(t, r, nodePool.Name); err != nil {
 				t.Fatalf("Reconcile: %v", err)
 			}
 
-			got := getClaim(t, claim.Name)
+			got := getNodePool(t, nodePool.Name)
 			if c := condition(t, got.Status.Conditions, v1alpha1.ConditionCloudInitConfigReady); c.Status != tt.wantConfig {
 				t.Errorf("CloudInitConfigReady = %s (%s), want %s", c.Status, c.Message, tt.wantConfig)
 			}
@@ -124,23 +124,23 @@ func TestVMClaimChecks(t *testing.T) {
 	}
 }
 
-func TestVMClaimLifecycle(t *testing.T) {
+func TestVMNodePoolLifecycle(t *testing.T) {
 	pve := newFakeProxmox()
-	r := newClaimReconciler(pve)
+	r := newNodePoolReconciler(pve)
 	cic := readyConfig(t, pve, "lifecycle-config", func(s *v1alpha1.CloudInitConfigSpec) {
 		s.Network.VLAN = ptr(int32(20))
 		s.Tags = []string{"web"}
 		s.User = "ops"
 		s.UserData = "#cloud-config\npackages: [nginx]\n"
 	})
-	claim := validVMClaim("lifecycle", cic.Name)
-	claim.Spec.Replicas = ptr(int32(2))
-	claim.Spec.VM.DiskSize = ptr(resource.MustParse("10Gi"))
-	create(t, claim)
+	nodePool := validVMNodePool("lifecycle", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(2))
+	nodePool.Spec.VM.DiskSize = ptr(resource.MustParse("10Gi"))
+	create(t, nodePool)
 
 	// Pass 1 records two VMs and starts their clones.
-	mustReconcile(t, r, claim.Name)
-	got := getClaim(t, claim.Name)
+	mustReconcile(t, r, nodePool.Name)
+	got := getNodePool(t, nodePool.Name)
 	if len(got.Finalizers) != 1 || got.Finalizers[0] != v1alpha1.Finalizer {
 		t.Errorf("finalizers = %v, want [%s]", got.Finalizers, v1alpha1.Finalizer)
 	}
@@ -162,16 +162,16 @@ func TestVMClaimLifecycle(t *testing.T) {
 	expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonProvisioning)
 
 	// Pass 2: the clones are still running (and invisible), nothing else happens.
-	mustReconcile(t, r, claim.Name)
+	mustReconcile(t, r, nodePool.Name)
 	if n := pve.clones(); n != 2 {
 		t.Fatalf("clones = %d after pass 2, want still 2", n)
 	}
 
 	// Pass 3 configures, attaches the ISO and starts; pass 4 sees them running.
 	pve.completeClones()
-	mustReconcile(t, r, claim.Name)
-	mustReconcile(t, r, claim.Name)
-	got = getClaim(t, claim.Name)
+	mustReconcile(t, r, nodePool.Name)
+	mustReconcile(t, r, nodePool.Name)
+	got = getNodePool(t, nodePool.Name)
 	expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
 	if got.Status.Replicas != 2 || got.Status.ReadyReplicas != 2 {
 		t.Errorf("replicas/readyReplicas = %d/%d, want 2/2", got.Status.Replicas, got.Status.ReadyReplicas)
@@ -218,42 +218,42 @@ func TestVMClaimLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 3 {
-		mustReconcile(t, r, claim.Name)
+		mustReconcile(t, r, nodePool.Name)
 	}
-	got = getClaim(t, claim.Name)
+	got = getNodePool(t, nodePool.Name)
 	if len(got.Status.VMs) != 1 || got.Status.Replicas != 1 || len(pve.isos) != 1 || len(ownedVMs(pve)) != 1 {
 		t.Fatalf("after scaling down: status.vms = %+v, ISOs = %d, VMs = %v", got.Status.VMs, len(pve.isos), ownedVMs(pve))
 	}
 	expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
 
-	// Deleting the claim deletes the last VM, then releases the claim.
+	// Deleting the node pool deletes the last VM, then releases the node pool.
 	if err := k8sClient.Delete(context.Background(), &got); err != nil {
 		t.Fatal(err)
 	}
 	for range 3 {
-		mustReconcile(t, r, claim.Name)
+		mustReconcile(t, r, nodePool.Name)
 	}
-	if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: claim.Name}, &got); err == nil {
-		t.Fatalf("claim still exists: finalizers %v, status %+v", got.Finalizers, got.Status.VMs)
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: nodePool.Name}, &got); err == nil {
+		t.Fatalf("node pool still exists: finalizers %v, status %+v", got.Finalizers, got.Status.VMs)
 	}
 	if len(ownedVMs(pve)) != 0 || len(pve.isos) != 0 {
 		t.Errorf("left behind: VMs %v, ISOs %d", ownedVMs(pve), len(pve.isos))
 	}
 }
 
-func TestVMClaimCloneFailureBacksOff(t *testing.T) {
+func TestVMNodePoolCloneFailureBacksOff(t *testing.T) {
 	pve := newFakeProxmox()
 	pve.cloneErr = errors.New("403 Permission check failed (/storage/local-lvm, Datastore.AllocateSpace)")
-	r := newClaimReconciler(pve)
+	r := newNodePoolReconciler(pve)
 	now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
 	r.Now = func() time.Time { return now }
 	cic := readyConfig(t, pve, "failure-config", nil)
-	claim := validVMClaim("failure", cic.Name)
-	claim.Spec.Replicas = ptr(int32(1))
-	create(t, claim)
+	nodePool := validVMNodePool("failure", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
 
-	mustReconcile(t, r, claim.Name)
-	got := getClaim(t, claim.Name)
+	mustReconcile(t, r, nodePool.Name)
+	got := getNodePool(t, nodePool.Name)
 	if len(got.Status.VMs) != 0 {
 		t.Errorf("status.vms = %+v, want the failed VM dropped", got.Status.VMs)
 	}
@@ -266,31 +266,31 @@ func TestVMClaimCloneFailureBacksOff(t *testing.T) {
 	}
 
 	// Within the backoff nothing is cloned.
-	mustReconcile(t, r, claim.Name)
+	mustReconcile(t, r, nodePool.Name)
 	if n := pve.clones(); n != 1 {
 		t.Errorf("clones during backoff = %d, want 1", n)
 	}
-	expectReady(t, getClaim(t, claim.Name), metav1.ConditionFalse, v1alpha1.ReasonLimitReached)
+	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionFalse, v1alpha1.ReasonLimitReached)
 
 	// After it, cloning is retried and works once the cause is fixed.
 	now = now.Add(minBackoff + time.Second)
 	pve.cloneErr = nil
 	pve.instantClone = true
 	for range 3 {
-		mustReconcile(t, r, claim.Name)
+		mustReconcile(t, r, nodePool.Name)
 	}
-	expectReady(t, getClaim(t, claim.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
+	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
 }
 
-func TestVMClaimAdoptsItsVMsOnly(t *testing.T) {
+func TestVMNodePoolAdoptsItsVMsOnly(t *testing.T) {
 	pve := newFakeProxmox()
-	r := newClaimReconciler(pve)
+	r := newNodePoolReconciler(pve)
 	cic := readyConfig(t, pve, "adopt-config", nil)
-	claim := validVMClaim("adopt", cic.Name)
-	claim.Spec.Replicas = ptr(int32(1))
-	create(t, claim)
+	nodePool := validVMNodePool("adopt", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
 
-	// A configured, running VM of this claim whose status was lost, and a look-alike
+	// A configured, running VM of this node pool whose status was lost, and a look-alike
 	// owned by another cluster.
 	pve.vms[500] = &fakeVM{vmid: 500, node: "pve1", pool: testPool, running: true, cfg: proxmox.VMConfig{
 		"name": "adopt-b2c4d", "tags": "pvekit;adopt", "cores": "2", "memory": "2048", "description": description(testCluster, "adopt"),
@@ -299,8 +299,8 @@ func TestVMClaimAdoptsItsVMsOnly(t *testing.T) {
 		"name": "adopt-x7k2p", "tags": "pvekit;adopt", "description": description("other-cluster", "adopt"),
 	}}
 
-	mustReconcile(t, r, claim.Name)
-	got := getClaim(t, claim.Name)
+	mustReconcile(t, r, nodePool.Name)
+	got := getNodePool(t, nodePool.Name)
 	if len(got.Status.VMs) != 1 || got.Status.VMs[0].VMID != 500 || got.Status.VMs[0].Phase != v1alpha1.VMPhaseReady {
 		t.Fatalf("status.vms = %+v, want only VM 500, Ready", got.Status.VMs)
 	}
@@ -312,17 +312,17 @@ func TestVMClaimAdoptsItsVMsOnly(t *testing.T) {
 	}
 }
 
-func TestVMClaimLimits(t *testing.T) {
+func TestVMNodePoolLimits(t *testing.T) {
 	pve := newFakeProxmox()
-	r := newClaimReconciler(pve)
+	r := newNodePoolReconciler(pve)
 	cic := readyConfig(t, pve, "limits-config", nil)
-	claim := validVMClaim("limits", cic.Name)
-	claim.Spec.Replicas = ptr(int32(3))
-	claim.Spec.Limits = &v1alpha1.Limits{Cores: ptr(int32(4))}
-	create(t, claim)
+	nodePool := validVMNodePool("limits", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(3))
+	nodePool.Spec.Limits = &v1alpha1.Limits{Cores: ptr(int32(4))}
+	create(t, nodePool)
 
-	mustReconcile(t, r, claim.Name)
-	got := getClaim(t, claim.Name)
+	mustReconcile(t, r, nodePool.Name)
+	got := getNodePool(t, nodePool.Name)
 	if len(got.Status.VMs) != 2 {
 		t.Errorf("status.vms = %d, want 2 (2 cores each, 4 cores allowed)", len(got.Status.VMs))
 	}
@@ -332,20 +332,20 @@ func TestVMClaimLimits(t *testing.T) {
 	}
 }
 
-func TestVMClaimPlacementAndVMIDRange(t *testing.T) {
+func TestVMNodePoolPlacementAndVMIDRange(t *testing.T) {
 	pve := newFakeProxmox()
 	// 8000 is taken by a VM the token can't see.
 	pve.vms[8000] = &fakeVM{vmid: 8000, node: "pve1", hidden: true, cfg: proxmox.VMConfig{"name": "someone-else"}}
-	r := newClaimReconciler(pve)
+	r := newNodePoolReconciler(pve)
 	r.VMIDs = &VMIDRange{Min: 8000, Max: 8005}
 	cic := readyConfig(t, pve, "placement-config", nil)
-	claim := validVMClaim("placement", cic.Name)
-	claim.Spec.Replicas = ptr(int32(1))
-	claim.Spec.Placement.Nodes = []string{"pve3"}
-	create(t, claim)
+	nodePool := validVMNodePool("placement", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	nodePool.Spec.Placement.Nodes = []string{"pve3"}
+	create(t, nodePool)
 
-	mustReconcile(t, r, claim.Name)
-	got := getClaim(t, claim.Name)
+	mustReconcile(t, r, nodePool.Name)
+	got := getNodePool(t, nodePool.Name)
 	if len(got.Status.VMs) != 1 || got.Status.VMs[0].VMID != 8001 || got.Status.VMs[0].Node != "pve3" {
 		t.Fatalf("status.vms = %+v, want VMID 8001 on pve3", got.Status.VMs)
 	}
@@ -386,9 +386,9 @@ func TestBootDiskAndSizes(t *testing.T) {
 	}
 }
 
-// newClaimReconciler returns a VMClaim reconciler on pve with a fake event recorder.
-func newClaimReconciler(pve *fakeProxmox) *VMClaimReconciler {
-	return &VMClaimReconciler{
+// newNodePoolReconciler returns a VMNodePool reconciler on pve with a fake event recorder.
+func newNodePoolReconciler(pve *fakeProxmox) *VMNodePoolReconciler {
+	return &VMNodePoolReconciler{
 		Client:    k8sClient,
 		Proxmox:   pve,
 		Recorder:  events.NewFakeRecorder(100),
@@ -418,25 +418,25 @@ func readyConfig(t *testing.T, pve *fakeProxmox, name string, mutate func(*v1alp
 	return &got
 }
 
-func mustReconcile(t *testing.T, r *VMClaimReconciler, name string) {
+func mustReconcile(t *testing.T, r *VMNodePoolReconciler, name string) {
 	t.Helper()
 	if err := reconcileOnce(t, r, name); err != nil {
 		t.Fatalf("Reconcile: %v", err)
 	}
 }
 
-func getClaim(t *testing.T, name string) v1alpha1.VMClaim {
+func getNodePool(t *testing.T, name string) v1alpha1.VMNodePool {
 	t.Helper()
-	var got v1alpha1.VMClaim
+	var got v1alpha1.VMNodePool
 	if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: name}, &got); err != nil {
 		t.Fatal(err)
 	}
 	return got
 }
 
-func expectReady(t *testing.T, claim v1alpha1.VMClaim, status metav1.ConditionStatus, reason string) metav1.Condition {
+func expectReady(t *testing.T, nodePool v1alpha1.VMNodePool, status metav1.ConditionStatus, reason string) metav1.Condition {
 	t.Helper()
-	c := condition(t, claim.Status.Conditions, v1alpha1.ConditionReady)
+	c := condition(t, nodePool.Status.Conditions, v1alpha1.ConditionReady)
 	if c.Status != status || c.Reason != reason {
 		t.Errorf("Ready = %s/%s (%s), want %s/%s", c.Status, c.Reason, c.Message, status, reason)
 	}
@@ -454,7 +454,7 @@ func ownedVMs(pve *fakeProxmox) []int {
 	return ids
 }
 
-func drainEvents(r *VMClaimReconciler) string {
+func drainEvents(r *VMNodePoolReconciler) string {
 	rec := r.Recorder.(*events.FakeRecorder)
 	var out []string
 	for {
@@ -481,4 +481,4 @@ func setReady(t *testing.T, cic *v1alpha1.CloudInitConfig, ready bool) {
 	}
 }
 
-var _ client.Object = &v1alpha1.VMClaim{}
+var _ client.Object = &v1alpha1.VMNodePool{}

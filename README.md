@@ -4,7 +4,7 @@ A Kubernetes operator that creates and manages [Proxmox VE](https://www.proxmox.
 virtual machines from custom resources, inspired by [Karpenter](https://karpenter.sh).
 
 You describe once how VMs are built (a template, storage, network and cloud-init) in a
-**CloudInitConfig**, and pools of VMs in **VMClaims**. The operator keeps each pool at
+**CloudInitConfig**, and pools of VMs in **VMNodePools**. The operator keeps each pool at
 its size, and for pools that join your cluster, adds nodes when pods can't be scheduled
 and removes them when they are empty.
 
@@ -22,7 +22,7 @@ spec:
     bridge: vmbr0
 ---
 apiVersion: pvekit.dev/v1alpha1
-kind: VMClaim
+kind: VMNodePool
 metadata:
   name: web
 spec:
@@ -37,7 +37,7 @@ spec:
 
 | Karpenter | proxmox-operator |
 |---|---|
-| NodePool | VMClaim |
+| NodePool | VMNodePool |
 | EC2NodeClass | CloudInitConfig |
 | AMI | Proxmox VM template |
 | Zones | Proxmox nodes |
@@ -67,7 +67,7 @@ delivery, joining Kubernetes and scaling for pending pods are next. The
    ```
 
 3. [Quickstart](docs/getting-started/quickstart.md): your first CloudInitConfig and
-   VMClaim.
+   VMNodePool.
 
 The [documentation](docs/README.md) covers the concepts, every field of both resources,
 and configuration.

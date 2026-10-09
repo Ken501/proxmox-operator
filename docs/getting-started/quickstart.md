@@ -51,12 +51,12 @@ The most common causes are a template or storage the token has no grant for; see
 
 ## 2. Ask for VMs
 
-A [VMClaim](../concepts/vmclaim.md) is a pool of identical VMs built from a
+A [VMNodePool](../concepts/vmnodepool.md) is a pool of identical VMs built from a
 CloudInitConfig.
 
 ```yaml
 apiVersion: pvekit.dev/v1alpha1
-kind: VMClaim
+kind: VMNodePool
 metadata:
   name: web
 spec:
@@ -72,8 +72,8 @@ spec:
 ```
 
 ```bash
-kubectl apply -f vmclaim.yaml
-kubectl get vmclaims
+kubectl apply -f vmnodepool.yaml
+kubectl get vmnodepools
 ```
 
 ```text
@@ -81,13 +81,13 @@ NAME   CONFIG   REPLICAS   VMS   READY   AGE
 web    ubuntu   2          2     2       3m
 ```
 
-Each VM is named after the claim with a random suffix (`web-7xk2p`), lives in the
-operator's Proxmox pool, and is listed in the claim's status. The claim's events show
+Each VM is named after the node pool with a random suffix (`web-7xk2p`), lives in the
+operator's Proxmox pool, and is listed in the node pool's status. The node pool's events show
 each step:
 
 ```bash
-kubectl get vmclaim web -o yaml
-kubectl describe vmclaim web
+kubectl get vmnodepool web -o yaml
+kubectl describe vmnodepool web
 ```
 
 ```text
@@ -104,13 +104,13 @@ SSH keys of the CloudInitConfig.
 ## 3. Scale and clean up
 
 ```bash
-kubectl scale vmclaim web --replicas 3   # one more VM
-kubectl delete vmclaim web               # deletes the VMs, then the claim
+kubectl scale vmnodepool web --replicas 3   # one more VM
+kubectl delete vmnodepool web               # deletes the VMs, then the node pool
 ```
 
 ## Next
 
 - Join the VMs to Kubernetes and let the operator add nodes for pending pods: see
   [CloudInitConfig → Joining Kubernetes](../concepts/cloudinitconfig.md#joining-kubernetes)
-  and [VMClaim → Scaling for pending pods](../concepts/vmclaim.md#scaling-for-pending-pods).
+  and [VMNodePool → Scaling for pending pods](../concepts/vmnodepool.md#scaling-for-pending-pods).
 - [How it works](../concepts/overview.md)

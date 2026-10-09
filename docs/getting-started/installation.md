@@ -61,7 +61,7 @@ Then follow the [Quickstart](quickstart.md).
 ## Where the operator runs
 
 The operator must not run on a node it manages, or it could delete its own VM. The
-chart's default affinity keeps it off nodes labelled `pvekit.dev/vmclaim`, the label
+chart's default affinity keeps it off nodes labelled `pvekit.dev/vmnodepool`, the label
 every node the operator creates carries. If you replace `affinity`, keep that rule.
 
 ## Upgrading
@@ -88,8 +88,8 @@ this step isn't needed with them.
 helm uninstall proxmox-operator --namespace proxmox-operator
 ```
 
-This leaves the CRDs, your CloudInitConfigs and VMClaims, and every VM in place. To
-remove the VMs too, delete the VMClaims first and wait for them to disappear.
+This leaves the CRDs, your CloudInitConfigs and VMNodePools, and every VM in place. To
+remove the VMs too, delete the VMNodePools first and wait for them to disappear.
 
 ## Next
 

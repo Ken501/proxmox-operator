@@ -34,7 +34,7 @@ request:
 2. Run `make generate`. It rewrites the DeepCopy code, the CRDs in
    `charts/proxmox-operator/crds/` and `docs/reference/api.md`.
 3. Update the concept page of the resource (`docs/concepts/cloudinitconfig.md` or
-   `docs/concepts/vmclaim.md`): examples, the field's section, conditions and the
+   `docs/concepts/vmnodepool.md`): examples, the field's section, conditions and the
    validation list.
 4. Add tests: validation rules and defaults go in `internal/controller/validation_test.go`,
    which runs them against a real API server.
@@ -61,8 +61,8 @@ make helm-lint   # lint and render the chart
 ## End-to-end tests
 
 `make e2e` runs the operator in-process against a local API server (envtest) and a
-**real Proxmox VE cluster**. It creates a CloudInitConfig and a VMClaim of two small
-VMs, waits for both to be Ready, scales down to one, then deletes the claim and waits
+**real Proxmox VE cluster**. It creates a CloudInitConfig and a VMNodePool of two small
+VMs, waits for both to be Ready, scales down to one, then deletes the node pool and waits
 until its VMs are gone. It needs a token set up as in
 [Prepare Proxmox](getting-started/proxmox-setup.md), and skips itself without one:
 
@@ -97,7 +97,7 @@ export PROXMOX_TOKEN_SECRET=...
 make run ARGS=--zap-devel
 ```
 
-Use a test cluster: a running operator acts on every VMClaim it sees.
+Use a test cluster: a running operator acts on every VMNodePool it sees.
 
 ## Building the image
 

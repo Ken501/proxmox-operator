@@ -19,21 +19,21 @@ import (
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
 
-// pass is one reconciliation of one VMClaim: it observes the claim's VMs in Proxmox,
+// pass is one reconciliation of one VMNodePool: it observes the node pool's VMs in Proxmox,
 // updates status.vms, decides which VMs to create and delete, and moves each VM one
 // or more steps through its life.
 type pass struct {
-	*VMClaimReconciler
-	claim    *v1alpha1.VMClaim
+	*VMNodePoolReconciler
+	nodePool *v1alpha1.VMNodePool
 	deleting bool
-	// cic is the claim's CloudInitConfig when it's Ready; VMs are only created and
+	// cic is the node pool's CloudInitConfig when it's Ready; VMs are only created and
 	// configured with it.
 	cic *v1alpha1.CloudInitConfig
 	// problem, when set, is why VMs can't be created (the Ready condition).
 	problem *metav1.Condition
 
 	nodes []proxmox.Resource
-	// vms are the claim's VMs found in Proxmox, by VMID.
+	// vms are the node pool's VMs found in Proxmox, by VMID.
 	vms map[int]*observedVM
 	// all VMIDs the token sees, so new VMs don't reuse them.
 	seen map[int]bool
@@ -52,8 +52,8 @@ type observedVM struct {
 	cfg proxmox.VMConfig
 }
 
-// observe finds the claim's VMs in Proxmox: in the operator's pool, named after the
-// claim, with a description that names this cluster and claim.
+// observe finds the node pool's VMs in Proxmox: in the operator's pool, named after the
+// node pool, with a description that names this cluster and node pool.
 func (p *pass) observe(ctx context.Context) error {
 	resources, err := p.Proxmox.Resources(ctx, proxmox.ResourceVM)
 	if err != nil {
@@ -65,7 +65,7 @@ func (p *pass) observe(ctx context.Context) error {
 	p.seen = map[int]bool{}
 	for _, res := range resources {
 		p.seen[int(res.VMID)] = true
-		if res.Type != "qemu" || res.IsTemplate() || res.Pool != p.Pool || !strings.HasPrefix(res.Name, p.claim.Name+"-") {
+		if res.Type != "qemu" || res.IsTemplate() || res.Pool != p.Pool || !strings.HasPrefix(res.Name, p.nodePool.Name+"-") {
 			continue
 		}
 		cfg, err := p.Proxmox.VMConfig(ctx, res.Node, int(res.VMID))
@@ -75,7 +75,7 @@ func (p *pass) observe(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("reading VM %d: %w", res.VMID, err)
 		}
-		if ownedBy(cfg["description"], p.ClusterID, p.claim.Name) {
+		if ownedBy(cfg["description"], p.ClusterID, p.nodePool.Name) {
 			p.vms[int(res.VMID)] = &observedVM{res: res, cfg: cfg}
 		}
 	}
@@ -88,7 +88,7 @@ func (p *pass) sync(ctx context.Context) {
 	now := p.now()
 	var kept []v1alpha1.VMStatus
 	recorded := map[int]bool{}
-	for _, e := range p.claim.Status.VMs {
+	for _, e := range p.nodePool.Status.VMs {
 		recorded[int(e.VMID)] = true
 		if obs, ok := p.vms[int(e.VMID)]; ok {
 			e.Node = obs.res.Node
@@ -120,20 +120,20 @@ func (p *pass) sync(ctx context.Context) {
 				p.busy = true
 				kept = append(kept, e)
 			default:
-				p.event(p.claim, warning, "VMOutsidePool", "VMID %d (%s) is no longer in pool %q; delete it by hand", e.VMID, e.Name, p.Pool)
+				p.event(p.nodePool, warning, "VMOutsidePool", "VMID %d (%s) is no longer in pool %q; delete it by hand", e.VMID, e.Name, p.Pool)
 			}
 		default:
-			p.event(p.claim, warning, "VMDisappeared", "VM %s (VMID %d) is no longer in Proxmox", e.Name, e.VMID)
+			p.event(p.nodePool, warning, "VMDisappeared", "VM %s (VMID %d) is no longer in Proxmox", e.Name, e.VMID)
 		}
 	}
 	for vmid, obs := range p.vms {
 		if !recorded[vmid] {
 			kept = append(kept, v1alpha1.VMStatus{Name: obs.res.Name, VMID: int32(vmid), Node: obs.res.Node, Phase: v1alpha1.VMPhaseCreating, CreatedAt: &metav1.Time{Time: now}}) //nolint:gosec // VMIDs fit
-			p.event(p.claim, normal, "Adopted", "found VM %s (VMID %d) in Proxmox", obs.res.Name, vmid)
+			p.event(p.nodePool, normal, "Adopted", "found VM %s (VMID %d) in Proxmox", obs.res.Name, vmid)
 		}
 	}
 	slices.SortFunc(kept, func(a, b v1alpha1.VMStatus) int { return strings.Compare(a.Name, b.Name) })
-	p.claim.Status.VMs = kept
+	p.nodePool.Status.VMs = kept
 }
 
 // cloneInFlight reports whether the clone of a VM missing from the pool may still be
@@ -171,14 +171,14 @@ func (p *pass) cloneInFlight(ctx context.Context, e v1alpha1.VMStatus, age time.
 // scale marks VMs for deletion when the pool is too big and adds entries for new VMs
 // when it's too small.
 func (p *pass) scale(ctx context.Context) {
-	vms := p.claim.Status.VMs
+	vms := p.nodePool.Status.VMs
 	if p.deleting {
 		for i := range vms {
 			vms[i].Phase = v1alpha1.VMPhaseDeleting
 		}
 		return
 	}
-	desired := int(ptrValue(p.claim.Spec.Replicas))
+	desired := int(ptrValue(p.nodePool.Spec.Replicas))
 	active := activeVMs(vms)
 
 	if extra := len(active) - desired; extra > 0 {
@@ -192,7 +192,7 @@ func (p *pass) scale(ctx context.Context) {
 		for _, i := range victims[:extra] {
 			vms[i].Phase = v1alpha1.VMPhaseDeleting
 			vms[i].Message = "scaling down"
-			p.event(p.claim, normal, "ScalingDown", "deleting VM %s (VMID %d)", vms[i].Name, vms[i].VMID)
+			p.event(p.nodePool, normal, "ScalingDown", "deleting VM %s (VMID %d)", vms[i].Name, vms[i].VMID)
 		}
 		return
 	}
@@ -223,7 +223,7 @@ func (p *pass) scale(ctx context.Context) {
 			p.limit = msg
 			return
 		}
-		node, err := pickNode(p.nodes, p.claim.Spec.Placement.Nodes, p.claim.Status.VMs)
+		node, err := pickNode(p.nodes, p.nodePool.Spec.Placement.Nodes, p.nodePool.Status.VMs)
 		if err != nil {
 			p.limit = err.Error()
 			return
@@ -240,7 +240,7 @@ func (p *pass) scale(ctx context.Context) {
 		}
 		taken[vmid] = true
 		name := p.uniqueName()
-		p.claim.Status.VMs = append(p.claim.Status.VMs, v1alpha1.VMStatus{
+		p.nodePool.Status.VMs = append(p.nodePool.Status.VMs, v1alpha1.VMStatus{
 			Name:      name,
 			VMID:      int32(vmid), //nolint:gosec // VMIDs fit
 			Node:      node,
@@ -269,8 +269,8 @@ func deletionRank(e v1alpha1.VMStatus) int {
 
 func (p *pass) uniqueName() string {
 	for {
-		name := vmName(p.claim.Name)
-		if !slices.ContainsFunc(p.claim.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name }) {
+		name := vmName(p.nodePool.Name)
+		if !slices.ContainsFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name }) {
 			return name
 		}
 	}
@@ -278,13 +278,13 @@ func (p *pass) uniqueName() string {
 
 // exceedsLimits says which limit one more VM would break, or "".
 func (p *pass) exceedsLimits() string {
-	l := p.claim.Spec.Limits
+	l := p.nodePool.Spec.Limits
 	if l == nil {
 		return ""
 	}
 	res := p.resources()
-	vm := p.claim.Spec.VM
-	count := int32(len(activeVMs(p.claim.Status.VMs)) + 1) //nolint:gosec // small
+	vm := p.nodePool.Spec.VM
+	count := int32(len(activeVMs(p.nodePool.Status.VMs)) + 1) //nolint:gosec // small
 	if l.MaxVMs != nil && count > *l.MaxVMs {
 		return fmt.Sprintf("limits.maxVMs %d reached", *l.MaxVMs)
 	}
@@ -306,9 +306,9 @@ func (p *pass) exceedsLimits() string {
 func (p *pass) resources() v1alpha1.PoolResources {
 	var cores int32
 	var memMiB int64
-	for _, i := range activeVMs(p.claim.Status.VMs) {
-		e := p.claim.Status.VMs[i]
-		c, m := p.claim.Spec.VM.Cores, mib(p.claim.Spec.VM.Memory)
+	for _, i := range activeVMs(p.nodePool.Status.VMs) {
+		e := p.nodePool.Status.VMs[i]
+		c, m := p.nodePool.Spec.VM.Cores, mib(p.nodePool.Spec.VM.Memory)
 		if obs, ok := p.vms[int(e.VMID)]; ok && managed(obs.cfg) {
 			if v, err := strconv.Atoi(obs.cfg["cores"]); err == nil {
 				c = int32(v) //nolint:gosec // small
@@ -326,8 +326,8 @@ func (p *pass) resources() v1alpha1.PoolResources {
 // progress moves each recorded VM forward: configure and start new ones, delete the
 // ones marked for deletion.
 func (p *pass) progress(ctx context.Context) {
-	for i := range p.claim.Status.VMs {
-		e := &p.claim.Status.VMs[i]
+	for i := range p.nodePool.Status.VMs {
+		e := &p.nodePool.Status.VMs[i]
 		if _, isNew := p.newVMs[e.Name]; isNew {
 			continue // cloned after the status is stored
 		}
@@ -369,7 +369,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	if running && managed(cfg) {
 		// Configured and booted: spec changes apply to new VMs only.
 		if e.Phase != v1alpha1.VMPhaseReady {
-			p.event(p.claim, normal, "Ready", "VM %s (VMID %d) is running on %s", e.Name, vmid, node)
+			p.event(p.nodePool, normal, "Ready", "VM %s (VMID %d) is running on %s", e.Name, vmid, node)
 			p.resetBackoff()
 		}
 		e.Phase = v1alpha1.VMPhaseReady
@@ -390,7 +390,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		}
 	}
 
-	if want := p.claim.Spec.VM.DiskSize; want != nil {
+	if want := p.nodePool.Spec.VM.DiskSize; want != nil {
 		disk, size, err := bootDisk(cfg)
 		if err != nil {
 			fail("finding the boot disk", err)
@@ -432,7 +432,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		return
 	}
 	if e.Phase != v1alpha1.VMPhaseStarting {
-		p.event(p.claim, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)
+		p.event(p.nodePool, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)
 	}
 	e.Phase = v1alpha1.VMPhaseStarting
 	e.Message = ""
@@ -442,12 +442,12 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 // hardware returns the configuration that turns a fresh clone into one of the pool's
 // VMs. The managed tag in it marks the step as done.
 func (p *pass) hardware(cfg proxmox.VMConfig) url.Values {
-	vm, net := p.claim.Spec.VM, p.cic.Spec.Network
+	vm, net := p.nodePool.Spec.VM, p.cic.Spec.Network
 	params := url.Values{
 		"cores":  {strconv.Itoa(int(vm.Cores))},
 		"memory": {strconv.FormatInt(mib(vm.Memory), 10)},
 		"onboot": {boolParam(ptrValue(vm.StartOnBoot))},
-		"tags":   {strings.Join(append([]string{managedTag, p.claim.Name}, p.cic.Spec.Tags...), ";")},
+		"tags":   {strings.Join(append([]string{managedTag, p.nodePool.Name}, p.cic.Spec.Tags...), ";")},
 	}
 	if vm.CPUType != "" {
 		params.Set("cpu", vm.CPUType)
@@ -554,14 +554,14 @@ func (p *pass) finishDelete(ctx context.Context, e v1alpha1.VMStatus) {
 			ctrl.LoggerFrom(ctx).Info("couldn't delete a cloud-init ISO; delete it by hand", "volume", vol, "node", e.Node, "error", err.Error())
 		}
 	}
-	p.event(p.claim, normal, "Deleted", "deleted VM %s (VMID %d)", e.Name, vmid)
+	p.event(p.nodePool, normal, "Deleted", "deleted VM %s (VMID %d)", e.Name, vmid)
 }
 
 // fail records a VM that couldn't be created; it is dropped from the status, and
 // creating VMs backs off.
 func (p *pass) fail(e v1alpha1.VMStatus, msg string) {
 	p.failures = append(p.failures, msg)
-	p.event(p.claim, warning, "CreateFailed", "%s", msg)
+	p.event(p.nodePool, warning, "CreateFailed", "%s", msg)
 	p.mu.Lock()
 	delete(p.tasks, int(e.VMID))
 	p.mu.Unlock()
@@ -574,26 +574,26 @@ func (p *pass) fail(e v1alpha1.VMStatus, msg string) {
 func (p *pass) cloneNew(ctx context.Context) bool {
 	failed := false
 	for name, tpl := range p.newVMs {
-		i := slices.IndexFunc(p.claim.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name })
-		e := p.claim.Status.VMs[i]
+		i := slices.IndexFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name })
+		e := p.nodePool.Status.VMs[i]
 		upid, err := p.Proxmox.CloneVM(ctx, tpl.Node, int(tpl.VMID), proxmox.CloneOptions{
 			NewID:       int(e.VMID),
 			Name:        e.Name,
-			Description: description(p.ClusterID, p.claim.Name),
+			Description: description(p.ClusterID, p.nodePool.Name),
 			Pool:        p.Pool,
 			Storage:     p.cic.Spec.Storage,
 			Target:      e.Node,
 		})
 		if err != nil {
 			p.fail(e, fmt.Sprintf("cloning template %d to VM %s (VMID %d) on %s: %v", tpl.VMID, e.Name, e.VMID, e.Node, err))
-			p.claim.Status.VMs = slices.Delete(p.claim.Status.VMs, i, i+1)
+			p.nodePool.Status.VMs = slices.Delete(p.nodePool.Status.VMs, i, i+1)
 			failed = true
 			continue
 		}
 		p.mu.Lock()
 		p.tasks[int(e.VMID)] = upid
 		p.mu.Unlock()
-		p.event(p.claim, normal, "Creating", "cloning template %d to VM %s (VMID %d) on %s", tpl.VMID, e.Name, e.VMID, e.Node)
+		p.event(p.nodePool, normal, "Creating", "cloning template %d to VM %s (VMID %d) on %s", tpl.VMID, e.Name, e.VMID, e.Node)
 	}
 	return failed
 }
@@ -603,11 +603,11 @@ func (p *pass) readyCondition() metav1.Condition {
 	if p.problem != nil {
 		return *p.problem
 	}
-	vms := p.claim.Status.VMs
+	vms := p.nodePool.Status.VMs
 	if p.deleting {
 		return notReady(v1alpha1.ReasonDeleting, "deleting %d VM(s)", len(vms))
 	}
-	desired := int(ptrValue(p.claim.Spec.Replicas))
+	desired := int(ptrValue(p.nodePool.Spec.Replicas))
 	active := activeVMs(vms)
 	ready, deletingCount := 0, len(vms)-len(active)
 	var failed []string
@@ -639,10 +639,10 @@ func (p *pass) readyCondition() metav1.Condition {
 func (p *pass) setConditions(configCond, ready metav1.Condition) {
 	ready.Type = v1alpha1.ConditionReady
 	for _, c := range []metav1.Condition{configCond, ready} {
-		c.ObservedGeneration = p.claim.Generation
-		meta.SetStatusCondition(&p.claim.Status.Conditions, c)
+		c.ObservedGeneration = p.nodePool.Generation
+		meta.SetStatusCondition(&p.nodePool.Status.Conditions, c)
 	}
-	st := &p.claim.Status
+	st := &p.nodePool.Status
 	st.Replicas = int32(len(activeVMs(st.VMs))) //nolint:gosec // small
 	st.ReadyReplicas = 0
 	for _, e := range st.VMs {
@@ -654,7 +654,7 @@ func (p *pass) setConditions(configCond, ready metav1.Condition) {
 	st.Resources = &res
 }
 
-// result says when to look at the claim again.
+// result says when to look at the node pool again.
 func (p *pass) result() ctrl.Result {
 	if p.busy || len(p.errs) > 0 {
 		return ctrl.Result{RequeueAfter: busyRequeue}
@@ -662,7 +662,7 @@ func (p *pass) result() ctrl.Result {
 	if b, ok := p.backoff(); ok {
 		return ctrl.Result{RequeueAfter: b.until.Sub(p.now())}
 	}
-	for _, e := range p.claim.Status.VMs {
+	for _, e := range p.nodePool.Status.VMs {
 		if e.Phase != v1alpha1.VMPhaseReady {
 			return ctrl.Result{RequeueAfter: busyRequeue}
 		}
@@ -673,23 +673,23 @@ func (p *pass) result() ctrl.Result {
 func (p *pass) backoff() (backoff, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	b, ok := p.backoffs[p.claim.Name]
+	b, ok := p.backoffs[p.nodePool.Name]
 	return b, ok && p.now().Before(b.until)
 }
 
 func (p *pass) setBackoff() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	b := p.backoffs[p.claim.Name]
+	b := p.backoffs[p.nodePool.Name]
 	b.delay = min(max(2*b.delay, minBackoff), maxBackoff)
 	b.until = p.now().Add(b.delay)
-	p.backoffs[p.claim.Name] = b
+	p.backoffs[p.nodePool.Name] = b
 }
 
 func (p *pass) resetBackoff() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	delete(p.backoffs, p.claim.Name)
+	delete(p.backoffs, p.nodePool.Name)
 }
 
 // activeVMs returns the indexes of the VMs not being deleted.

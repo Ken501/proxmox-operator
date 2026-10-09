@@ -6,9 +6,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// VMClaimSpec describes a pool of identical Proxmox VMs.
+// VMNodePoolSpec describes a pool of identical Proxmox VMs.
 // +kubebuilder:validation:XValidation:rule="!has(self.limits) || !has(self.limits.maxVMs) || !has(self.replicas) || self.replicas <= self.limits.maxVMs",message="replicas must not exceed limits.maxVMs"
-type VMClaimSpec struct {
+type VMNodePoolSpec struct {
 	// CloudInitConfigRef names the CloudInitConfig the VMs are built from.
 	CloudInitConfigRef CloudInitConfigReference `json:"cloudInitConfigRef"`
 
@@ -187,8 +187,8 @@ type PoolResources struct {
 	Memory resource.Quantity `json:"memory"`
 }
 
-// VMClaimStatus is the observed state of a VMClaim.
-type VMClaimStatus struct {
+// VMNodePoolStatus is the observed state of a VMNodePool.
+type VMNodePoolStatus struct {
 	// Replicas is the number of VMs in the pool, in any phase.
 	// +optional
 	Replicas int32 `json:"replicas"`
@@ -220,7 +220,7 @@ type VMClaimStatus struct {
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 }
 
-// VMClaim is a pool of identical Proxmox VMs built from a CloudInitConfig. The
+// VMNodePool is a pool of identical Proxmox VMs built from a CloudInitConfig. The
 // operator keeps Replicas VMs and, when the VMs join Kubernetes, adds and removes VMs
 // for pending pods within Limits. It is the operator's counterpart to Karpenter's
 // NodePool.
@@ -228,24 +228,24 @@ type VMClaimStatus struct {
 // +kubebuilder:subresource:status
 // +kubebuilder:subresource:scale:specpath=.spec.replicas,statuspath=.status.replicas
 // +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 57 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="the name must be a DNS label of at most 57 characters: VM names add a 6-character suffix and are used as hostnames"
-// +kubebuilder:resource:scope=Cluster,shortName=vmc,categories=pvekit
+// +kubebuilder:resource:scope=Cluster,shortName=vmnp,categories=pvekit
 // +kubebuilder:printcolumn:name="Config",type=string,JSONPath=`.spec.cloudInitConfigRef.name`
 // +kubebuilder:printcolumn:name="Replicas",type=integer,JSONPath=`.spec.replicas`
 // +kubebuilder:printcolumn:name="VMs",type=integer,JSONPath=`.status.replicas`
 // +kubebuilder:printcolumn:name="Ready",type=integer,JSONPath=`.status.readyReplicas`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
-type VMClaim struct {
+type VMNodePool struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   VMClaimSpec   `json:"spec,omitempty"`
-	Status VMClaimStatus `json:"status,omitempty"`
+	Spec   VMNodePoolSpec   `json:"spec,omitempty"`
+	Status VMNodePoolStatus `json:"status,omitempty"`
 }
 
-// VMClaimList is a list of VMClaims.
+// VMNodePoolList is a list of VMNodePools.
 // +kubebuilder:object:root=true
-type VMClaimList struct {
+type VMNodePoolList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []VMClaim `json:"items"`
+	Items           []VMNodePool `json:"items"`
 }

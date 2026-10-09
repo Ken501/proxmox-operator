@@ -8,7 +8,7 @@ Rules for working on this repository.
   `charts/proxmox-operator/crds/`, `docs/reference/api.md`). CI's `make verify` fails
   otherwise.
 - The same pull request updates the resource's concept page
-  (`docs/concepts/cloudinitconfig.md` or `docs/concepts/vmclaim.md`): examples, the
+  (`docs/concepts/cloudinitconfig.md` or `docs/concepts/vmnodepool.md`): examples, the
   field's section, the conditions table and the validation list. Update the project
   status table in `docs/README.md` when a feature lands.
 - Field doc comments are user-facing: what it does, unit, default, what unset means.

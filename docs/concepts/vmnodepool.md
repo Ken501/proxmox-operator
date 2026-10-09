@@ -1,15 +1,15 @@
-# VMClaim
+# VMNodePool
 
-A VMClaim is a pool of identical Proxmox VMs built from a
+A VMNodePool is a pool of identical Proxmox VMs built from a
 [CloudInitConfig](cloudinitconfig.md). It sets how many VMs the pool keeps, how big
 they are, where they run and, for VMs that join Kubernetes, the labels and taints of
 their nodes and how far the pool may grow for pending pods. It is the operator's
 counterpart to Karpenter's NodePool.
 
 - **Scope:** cluster
-- **Short name:** `vmc` (`kubectl get vmc`)
-- **Scale subresource:** yes (`kubectl scale vmclaim <name> --replicas N`)
-- **Field reference:** [API reference → VMClaim](../reference/api.md#vmclaim)
+- **Short name:** `vmnp` (`kubectl get vmnp`)
+- **Scale subresource:** yes (`kubectl scale vmnodepool <name> --replicas N`)
+- **Field reference:** [API reference → VMNodePool](../reference/api.md#vmnodepool)
 
 ## Examples
 
@@ -17,7 +17,7 @@ A fixed pool of plain VMs:
 
 ```yaml
 apiVersion: pvekit.dev/v1alpha1
-kind: VMClaim
+kind: VMNodePool
 metadata:
   name: web
 spec:
@@ -35,7 +35,7 @@ A pool of Kubernetes workers that keeps one node and grows for pending pods up t
 
 ```yaml
 apiVersion: pvekit.dev/v1alpha1
-kind: VMClaim
+kind: VMNodePool
 metadata:
   name: workers
 spec:
@@ -64,14 +64,14 @@ spec:
     consolidateAfter: 10m
 ```
 
-The claim's name must be a DNS label (lower-case letters, digits and `-`) of at most
+The node pool's name must be a DNS label (lower-case letters, digits and `-`) of at most
 57 characters: VM names add a 6-character suffix and are used as hostnames.
 
 ## Fields
 
 ### `cloudInitConfigRef` (required)
 
-The name of the CloudInitConfig the VMs are built from. The claim waits, with the
+The name of the CloudInitConfig the VMs are built from. The node pool waits, with the
 `CloudInitConfigReady` condition False, until it exists and is Ready.
 
 ### `replicas`
@@ -108,7 +108,7 @@ a VM that would take the pool over one of them, and says which limit stopped it 
 | `cpuType` | template's type | Proxmox CPU type, for example `host` or `x86-64-v2-AES` |
 | `startOnBoot` | `true` | start the VM when its Proxmox node boots |
 
-Several sizes means several VMClaims: unlike Karpenter's instance types, a pool has a
+Several sizes means several VMNodePools: unlike Karpenter's instance types, a pool has a
 single VM size.
 
 ### `placement`
@@ -126,7 +126,7 @@ when the CloudInitConfig doesn't join Kubernetes. The operator also adds (planne
 
 | Label | Value |
 |---|---|
-| `pvekit.dev/vmclaim` | the VMClaim's name |
+| `pvekit.dev/vmnodepool` | the VMNodePool's name |
 | `pvekit.dev/proxmox-node` | the Proxmox node the VM runs on |
 
 ### `disruption`
@@ -139,7 +139,7 @@ scale-down off. Durations combine `h`, `m` and `s`: `1h30m`, `90s`.
 
 > **Status:** planned.
 
-For VMClaims whose CloudInitConfig joins Kubernetes, the operator watches for pods the
+For VMNodePools whose CloudInitConfig joins Kubernetes, the operator watches for pods the
 scheduler can't place (`PodScheduled=False`, reason `Unschedulable`). For each such pod
 it checks whether a new VM of a pool would take it:
 
@@ -161,7 +161,7 @@ To add a VM the operator:
 
 1. picks a node and a VMID (the next free one, or the lowest free one in the operator's
    `vmidRange`), and records the VM in `status.vms` as `Creating`;
-2. full-clones the template to the claim's CloudInitConfig `storage`, into the
+2. full-clones the template to the node pool's CloudInitConfig `storage`, into the
    operator's pool, with a description naming its owner;
 3. sets cores, memory, CPU type, start-at-boot, `net0` and tags, and removes the
    template's cloud-init drive;
@@ -169,8 +169,8 @@ To add a VM the operator:
 5. uploads the VM's cloud-init ISO and attaches it;
 6. starts the VM. It is `Ready` once Proxmox reports it running.
 
-At most three VMs of a claim are created at the same time. If a clone fails, the VM
-is dropped, a `CreateFailed` event says why, and the claim waits before trying again:
+At most three VMs of a node pool are created at the same time. If a clone fails, the VM
+is dropped, a `CreateFailed` event says why, and the node pool waits before trying again:
 30 seconds, doubling up to 10 minutes, until a VM comes up.
 
 To remove a VM it powers it off (it is about to be destroyed), destroys it with its
@@ -181,7 +181,7 @@ A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replac
 
 ## Events
 
-`kubectl describe vmclaim <name>` shows what happened:
+`kubectl describe vmnodepool <name>` shows what happened:
 
 | Reason | Type | When |
 |---|---|---|
@@ -190,7 +190,7 @@ A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replac
 | `Ready` | Normal | a VM is running |
 | `ScalingDown` | Normal | a VM was picked for deletion |
 | `Deleted` | Normal | a VM is gone |
-| `Adopted` | Normal | a VM of the claim was found in Proxmox but not in the status |
+| `Adopted` | Normal | a VM of the node pool was found in Proxmox but not in the status |
 | `CreateFailed` | Warning | a clone failed; the message has Proxmox's error |
 | `VMDisappeared` | Warning | a VM was deleted outside the operator |
 | `VMOutsidePool` | Warning | a VM being deleted was moved out of the pool; delete it by hand |
@@ -255,12 +255,12 @@ the pool's totals, which `limits` are checked against.
 | `Ready` | False | `Provisioning` | VMs are being created or deleted; the message counts the ready ones |
 | `Ready` | False | `LimitReached` | a limit, no online node, or the backoff after a failure keeps the pool below `replicas` |
 | `Ready` | False | `VMFailed` | a VM couldn't be created or a step failed; the message has the error |
-| `Ready` | False | `Deleting` | the claim is being deleted with its VMs |
+| `Ready` | False | `Deleting` | the node pool is being deleted with its VMs |
 | `Ready` | Unknown | `ProxmoxError` | the API couldn't be reached; retried with backoff |
 
 ## Validation
 
-The API server rejects a VMClaim when:
+The API server rejects a VMNodePool when:
 
 - its name isn't a DNS label of at most 57 characters;
 - `cloudInitConfigRef.name` is empty;
@@ -268,9 +268,9 @@ The API server rejects a VMClaim when:
 - `vm.cores` is outside 1–512;
 - `disruption.consolidateAfter` isn't a duration like `5m` or `Never`.
 
-## Deleting a VMClaim
+## Deleting a VMNodePool
 
-Deleting a VMClaim deletes its VMs first: the claim's finalizer, `pvekit.dev/vms`, keeps
+Deleting a VMNodePool deletes its VMs first: the node pool's finalizer, `pvekit.dev/vms`, keeps
 it until every VM is powered off, destroyed with its disks and its ISO deleted. (Draining
-Kubernetes nodes first is planned.) If Proxmox can't be reached, the claim waits; to
+Kubernetes nodes first is planned.) If Proxmox can't be reached, the node pool waits; to
 give up on its VMs, delete them in Proxmox and remove the finalizer by hand.

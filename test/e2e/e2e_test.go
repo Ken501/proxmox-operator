@@ -90,7 +90,7 @@ func load(t *testing.T) (settings, proxmox.Config) {
 	return s, cfg
 }
 
-func TestVMClaimAgainstProxmox(t *testing.T) {
+func TestVMNodePoolAgainstProxmox(t *testing.T) {
 	s, pveCfg := load(t)
 	ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -122,7 +122,7 @@ func TestVMClaimAgainstProxmox(t *testing.T) {
 	if err := (&controller.CloudInitConfigReconciler{Client: mgr.GetClient(), Proxmox: pve, ResyncPeriod: time.Minute}).SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&controller.VMClaimReconciler{
+	if err := (&controller.VMNodePoolReconciler{
 		Client: mgr.GetClient(), Proxmox: pve, Recorder: mgr.GetEventRecorder("e2e"),
 		ResyncPeriod: time.Minute, Pool: s.pool, VMIDs: s.vmids, ClusterID: "e2e-" + strconv.FormatInt(time.Now().Unix(), 36),
 	}).SetupWithManager(mgr); err != nil {
@@ -161,27 +161,27 @@ func TestVMClaimAgainstProxmox(t *testing.T) {
 		return cond != nil && cond.Status == metav1.ConditionTrue, fmt.Sprintf("%+v", cond)
 	})
 
-	claim := &v1alpha1.VMClaim{
+	nodePool := &v1alpha1.VMNodePool{
 		ObjectMeta: metav1.ObjectMeta{Name: "e2e"},
-		Spec: v1alpha1.VMClaimSpec{
+		Spec: v1alpha1.VMNodePoolSpec{
 			CloudInitConfigRef: v1alpha1.CloudInitConfigReference{Name: cic.Name},
 			Replicas:           ptr(int32(2)),
 			VM:                 v1alpha1.VMSpec{Cores: 1, Memory: resource.MustParse("1Gi"), DiskSize: ptr(resource.MustParse("8Gi"))},
 			Placement:          v1alpha1.Placement{Nodes: s.nodes},
 		},
 	}
-	if err := c.Create(ctx, claim); err != nil {
+	if err := c.Create(ctx, nodePool); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cleanup(t, c, claim, s.timeout) })
+	t.Cleanup(func() { cleanup(t, c, nodePool, s.timeout) })
 
-	waitClaim(t, ctx, c, claim.Name, s.timeout, "2 VMs Ready", func(cl v1alpha1.VMClaim) bool {
+	waitNodePool(t, ctx, c, nodePool.Name, s.timeout, "2 VMs Ready", func(cl v1alpha1.VMNodePool) bool {
 		return cl.Status.ReadyReplicas == 2 && readyCond(cl) == metav1.ConditionTrue
 	})
 
 	// Scale down to one.
-	scale(t, ctx, c, claim.Name, 1)
-	waitClaim(t, ctx, c, claim.Name, s.timeout, "1 VM", func(cl v1alpha1.VMClaim) bool {
+	scale(t, ctx, c, nodePool.Name, 1)
+	waitNodePool(t, ctx, c, nodePool.Name, s.timeout, "1 VM", func(cl v1alpha1.VMNodePool) bool {
 		return len(cl.Status.VMs) == 1 && readyCond(cl) == metav1.ConditionTrue
 	})
 
@@ -192,16 +192,16 @@ func TestVMClaimAgainstProxmox(t *testing.T) {
 	}
 }
 
-// cleanup deletes the claim and waits until its VMs are gone.
-func cleanup(t *testing.T, c client.Client, claim *v1alpha1.VMClaim, timeout time.Duration) {
+// cleanup deletes the node pool and waits until its VMs are gone.
+func cleanup(t *testing.T, c client.Client, nodePool *v1alpha1.VMNodePool, timeout time.Duration) {
 	ctx := context.Background()
-	if err := c.Delete(ctx, claim); err != nil {
-		t.Errorf("deleting the claim: %v", err)
+	if err := c.Delete(ctx, nodePool); err != nil {
+		t.Errorf("deleting the node pool: %v", err)
 		return
 	}
-	waitFor(t, timeout, "the claim and its VMs to be deleted", func() (bool, string) {
-		var got v1alpha1.VMClaim
-		err := c.Get(ctx, types.NamespacedName{Name: claim.Name}, &got)
+	waitFor(t, timeout, "the node pool and its VMs to be deleted", func() (bool, string) {
+		var got v1alpha1.VMNodePool
+		err := c.Get(ctx, types.NamespacedName{Name: nodePool.Name}, &got)
 		if err != nil {
 			return client.IgnoreNotFound(err) == nil, err.Error()
 		}
@@ -211,7 +211,7 @@ func cleanup(t *testing.T, c client.Client, claim *v1alpha1.VMClaim, timeout tim
 
 func scale(t *testing.T, ctx context.Context, c client.Client, name string, n int32) {
 	t.Helper()
-	var cl v1alpha1.VMClaim
+	var cl v1alpha1.VMNodePool
 	if err := c.Get(ctx, types.NamespacedName{Name: name}, &cl); err != nil {
 		t.Fatal(err)
 	}
@@ -221,10 +221,10 @@ func scale(t *testing.T, ctx context.Context, c client.Client, name string, n in
 	}
 }
 
-func waitClaim(t *testing.T, ctx context.Context, c client.Client, name string, timeout time.Duration, what string, ok func(v1alpha1.VMClaim) bool) {
+func waitNodePool(t *testing.T, ctx context.Context, c client.Client, name string, timeout time.Duration, what string, ok func(v1alpha1.VMNodePool) bool) {
 	t.Helper()
 	waitFor(t, timeout, what, func() (bool, string) {
-		var cl v1alpha1.VMClaim
+		var cl v1alpha1.VMNodePool
 		if err := c.Get(ctx, types.NamespacedName{Name: name}, &cl); err != nil {
 			return false, err.Error()
 		}
@@ -250,7 +250,7 @@ func waitFor(t *testing.T, timeout time.Duration, what string, check func() (boo
 	t.Fatalf("timed out waiting for %s; last state: %s", what, last)
 }
 
-func describe(cl v1alpha1.VMClaim) string {
+func describe(cl v1alpha1.VMNodePool) string {
 	var vms []string
 	for _, v := range cl.Status.VMs {
 		vms = append(vms, fmt.Sprintf("%s(%d@%s %s %s)", v.Name, v.VMID, v.Node, v.Phase, v.Message))
@@ -263,7 +263,7 @@ func describe(cl v1alpha1.VMClaim) string {
 	return fmt.Sprintf("Ready=%s vms=[%s]", msg, strings.Join(vms, " "))
 }
 
-func readyCond(cl v1alpha1.VMClaim) metav1.ConditionStatus {
+func readyCond(cl v1alpha1.VMNodePool) metav1.ConditionStatus {
 	if c := meta.FindStatusCondition(cl.Status.Conditions, v1alpha1.ConditionReady); c != nil {
 		return c.Status
 	}

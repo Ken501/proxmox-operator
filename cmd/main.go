@@ -93,7 +93,7 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("managing VMs", "pool", pool, "vmidRange", vmidRange, "clusterID", clusterID)
-	if err := (&controller.VMClaimReconciler{
+	if err := (&controller.VMNodePoolReconciler{
 		Client:       mgr.GetClient(),
 		Proxmox:      pve,
 		Recorder:     mgr.GetEventRecorder("proxmox-operator"),
@@ -102,7 +102,7 @@ func main() {
 		VMIDs:        vmids,
 		ClusterID:    clusterID,
 	}).SetupWithManager(mgr); err != nil {
-		log.Error(err, "unable to set up the controller", "controller", "VMClaim")
+		log.Error(err, "unable to set up the controller", "controller", "VMNodePool")
 		os.Exit(1)
 	}
 

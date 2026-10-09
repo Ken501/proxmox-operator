@@ -4,7 +4,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// CloudInitConfigSpec describes how the VMs of a VMClaim are built: the template they
+// CloudInitConfigSpec describes how the VMs of a VMNodePool are built: the template they
 // are cloned from, where their disks and cloud-init data go, their network, and what
 // cloud-init does on first boot.
 // +kubebuilder:validation:XValidation:rule="!has(self.userData) || self.userData.startsWith('#cloud-config')",message="userData must be a cloud-config document starting with #cloud-config"
@@ -51,7 +51,7 @@ type CloudInitConfigSpec struct {
 
 	// Kubernetes, when set, makes every VM join this Kubernetes cluster as a node
 	// with `kubeadm join`. The image or UserData must install a container runtime,
-	// kubeadm and kubelet. VMClaims that use this config then also add VMs for pods
+	// kubeadm and kubelet. VMNodePools that use this config then also add VMs for pods
 	// that can't be scheduled.
 	// +optional
 	Kubernetes *KubernetesJoin `json:"kubernetes,omitempty"`
@@ -143,7 +143,7 @@ type TemplateRef struct {
 }
 
 // CloudInitConfig describes how VMs are built: the template they are cloned from,
-// their storage and network, and their cloud-init. It is to a VMClaim what a NodeClass
+// their storage and network, and their cloud-init. It is to a VMNodePool what a NodeClass
 // is to a NodePool in Karpenter.
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status

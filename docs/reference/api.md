@@ -6,12 +6,12 @@
 
 ## pvekit.dev/v1alpha1
 
-Package v1alpha1 contains the v1alpha1 API of the pvekit.dev group: VMClaim and
+Package v1alpha1 contains the v1alpha1 API of the pvekit.dev group: VMNodePool and
 CloudInitConfig.
 
 ### Resource Types
 - [CloudInitConfig](#cloudinitconfig)
-- [VMClaim](#vmclaim)
+- [VMNodePool](#vmnodepool)
 
 
 
@@ -20,7 +20,7 @@ CloudInitConfig.
 
 
 CloudInitConfig describes how VMs are built: the template they are cloned from,
-their storage and network, and their cloud-init. It is to a VMClaim what a NodeClass
+their storage and network, and their cloud-init. It is to a VMNodePool what a NodeClass
 is to a NodePool in Karpenter.
 
 
@@ -45,7 +45,7 @@ CloudInitConfigReference names a CloudInitConfig.
 
 
 _Appears in:_
-- [VMClaimSpec](#vmclaimspec)
+- [VMNodePoolSpec](#vmnodepoolspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -56,7 +56,7 @@ _Appears in:_
 
 
 
-CloudInitConfigSpec describes how the VMs of a VMClaim are built: the template they
+CloudInitConfigSpec describes how the VMs of a VMNodePool are built: the template they
 are cloned from, where their disks and cloud-init data go, their network, and what
 cloud-init does on first boot.
 
@@ -74,7 +74,7 @@ _Appears in:_
 | `user` _string_ | User is the name of the default user cloud-init creates. When unset, the<br />image's default user is kept (for example `ubuntu` on Ubuntu cloud images). |  | MaxLength: 32 <br />Pattern: `^[a-z_][a-z0-9_-]*$` <br />Optional: \{\} <br /> |
 | `sshAuthorizedKeys` _string array_ | SSHAuthorizedKeys are public keys added to the default user. |  | Optional: \{\} <br /> |
 | `userData` _string_ | UserData is a cloud-config document (it must start with `#cloud-config`) that<br />cloud-init runs on first boot. The operator adds the hostname, the user, the<br />SSH keys and, when Kubernetes is set, the steps that join the cluster. Its own<br />commands run after the ones in this document. |  | Optional: \{\} <br /> |
-| `kubernetes` _[KubernetesJoin](#kubernetesjoin)_ | Kubernetes, when set, makes every VM join this Kubernetes cluster as a node<br />with `kubeadm join`. The image or UserData must install a container runtime,<br />kubeadm and kubelet. VMClaims that use this config then also add VMs for pods<br />that can't be scheduled. |  | Optional: \{\} <br /> |
+| `kubernetes` _[KubernetesJoin](#kubernetesjoin)_ | Kubernetes, when set, makes every VM join this Kubernetes cluster as a node<br />with `kubeadm join`. The image or UserData must install a container runtime,<br />kubeadm and kubelet. VMNodePools that use this config then also add VMs for pods<br />that can't be scheduled. |  | Optional: \{\} <br /> |
 | `tags` _string array_ | Tags are added to every VM in Proxmox, next to the operator's own tags. |  | items:Pattern: `^[a-z0-9_][a-z0-9_.+-]*$` <br />Optional: \{\} <br /> |
 
 
@@ -105,7 +105,7 @@ Disruption controls when the operator removes VMs it added for pending pods.
 
 
 _Appears in:_
-- [VMClaimSpec](#vmclaimspec)
+- [VMNodePoolSpec](#vmnodepoolspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -138,7 +138,7 @@ KubernetesNode sets the labels and taints of the nodes VMs register as.
 
 
 _Appears in:_
-- [VMClaimSpec](#vmclaimspec)
+- [VMNodePoolSpec](#vmnodepoolspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -155,7 +155,7 @@ Limits cap the total size of a pool. Unset fields have no limit.
 
 
 _Appears in:_
-- [VMClaimSpec](#vmclaimspec)
+- [VMNodePoolSpec](#vmnodepoolspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -191,7 +191,7 @@ Placement chooses the Proxmox nodes VMs run on.
 
 
 _Appears in:_
-- [VMClaimSpec](#vmclaimspec)
+- [VMNodePoolSpec](#vmnodepoolspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -207,7 +207,7 @@ PoolResources are the resources a pool's VMs have in total.
 
 
 _Appears in:_
-- [VMClaimStatus](#vmclaimstatus)
+- [VMNodePoolStatus](#vmnodepoolstatus)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -249,11 +249,11 @@ _Appears in:_
 | `vmid` _integer_ | VMID of the template. |  | Minimum: 100 <br />Optional: \{\} <br /> |
 
 
-#### VMClaim
+#### VMNodePool
 
 
 
-VMClaim is a pool of identical Proxmox VMs built from a CloudInitConfig. The
+VMNodePool is a pool of identical Proxmox VMs built from a CloudInitConfig. The
 operator keeps Replicas VMs and, when the VMs join Kubernetes, adds and removes VMs
 for pending pods within Limits. It is the operator's counterpart to Karpenter's
 NodePool.
@@ -265,22 +265,22 @@ NodePool.
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `apiVersion` _string_ | `pvekit.dev/v1alpha1` | | |
-| `kind` _string_ | `VMClaim` | | |
+| `kind` _string_ | `VMNodePool` | | |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
-| `spec` _[VMClaimSpec](#vmclaimspec)_ |  |  |  |
-| `status` _[VMClaimStatus](#vmclaimstatus)_ |  |  |  |
+| `spec` _[VMNodePoolSpec](#vmnodepoolspec)_ |  |  |  |
+| `status` _[VMNodePoolStatus](#vmnodepoolstatus)_ |  |  |  |
 
 
-#### VMClaimSpec
+#### VMNodePoolSpec
 
 
 
-VMClaimSpec describes a pool of identical Proxmox VMs.
+VMNodePoolSpec describes a pool of identical Proxmox VMs.
 
 
 
 _Appears in:_
-- [VMClaim](#vmclaim)
+- [VMNodePool](#vmnodepool)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -293,16 +293,16 @@ _Appears in:_
 | `disruption` _[Disruption](#disruption)_ | Disruption controls when the operator removes VMs it added for pending pods. | \{  \} | Optional: \{\} <br /> |
 
 
-#### VMClaimStatus
+#### VMNodePoolStatus
 
 
 
-VMClaimStatus is the observed state of a VMClaim.
+VMNodePoolStatus is the observed state of a VMNodePool.
 
 
 
 _Appears in:_
-- [VMClaim](#vmclaim)
+- [VMNodePool](#vmnodepool)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -345,7 +345,7 @@ VMSpec is the size and hardware of a VM.
 
 
 _Appears in:_
-- [VMClaimSpec](#vmclaimspec)
+- [VMNodePoolSpec](#vmnodepoolspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -365,7 +365,7 @@ VMStatus is the observed state of one VM in a pool.
 
 
 _Appears in:_
-- [VMClaimStatus](#vmclaimstatus)
+- [VMNodePoolStatus](#vmnodepoolstatus)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |

@@ -28,7 +28,7 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `resources` | requests 50m CPU / 64Mi, limit 256Mi | |
 | `priorityClassName` | `""` | |
 | `nodeSelector`, `tolerations` | none | |
-| `affinity` | not on nodes labelled `pvekit.dev/vmclaim` | keep this rule if you change it: the operator must not run on a VM it manages |
+| `affinity` | not on nodes labelled `pvekit.dev/vmnodepool` | keep this rule if you change it: the operator must not run on a VM it manages |
 | `metrics.enabled` | `true` | serve Prometheus metrics and create a Service |
 | `metrics.port` | `8080` | |
 | `metrics.serviceMonitor.enabled` | `false` | create a ServiceMonitor (Prometheus Operator) |
@@ -69,10 +69,10 @@ The chart's ClusterRole lets the operator:
 | Resource | Verbs | Why |
 |---|---|---|
 | `cloudinitconfigs` | get, list, watch | read configs |
-| `vmclaims` | get, list, watch, update, patch | read claims, add and remove the `pvekit.dev/vms` finalizer |
-| `vmclaims/finalizers` | update | the same, where the API server checks it |
-| `cloudinitconfigs/status`, `vmclaims/status` | get, patch, update | report status |
-| `events` (core and `events.k8s.io`) | create, patch | the claim's events |
+| `vmnodepools` | get, list, watch, update, patch | read node pools, add and remove the `pvekit.dev/vms` finalizer |
+| `vmnodepools/finalizers` | update | the same, where the API server checks it |
+| `cloudinitconfigs/status`, `vmnodepools/status` | get, patch, update | report status |
+| `events` (core and `events.k8s.io`) | create, patch | the node pool's events |
 | the `kube-system` namespace only | get | its UID identifies the cluster in VM descriptions |
 
 A Role in its namespace covers the leader-election Lease. Later features add what they

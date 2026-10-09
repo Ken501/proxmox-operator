@@ -9,15 +9,15 @@ rules:
   - apiGroups: ["pvekit.dev"]
     resources: ["cloudinitconfigs"]
     verbs: ["get", "list", "watch"]
-  # update: the finalizer that deletes a claim's VMs before the claim
+  # update: the finalizer that deletes a node pool's VMs before the node pool
   - apiGroups: ["pvekit.dev"]
-    resources: ["vmclaims"]
+    resources: ["vmnodepools"]
     verbs: ["get", "list", "watch", "update", "patch"]
   - apiGroups: ["pvekit.dev"]
-    resources: ["vmclaims/finalizers"]
+    resources: ["vmnodepools/finalizers"]
     verbs: ["update"]
   - apiGroups: ["pvekit.dev"]
-    resources: ["cloudinitconfigs/status", "vmclaims/status"]
+    resources: ["cloudinitconfigs/status", "vmnodepools/status"]
     verbs: ["get", "patch", "update"]
   # The kube-system namespace's UID identifies the cluster in the VMs it owns.
   - apiGroups: [""]
