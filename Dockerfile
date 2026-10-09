@@ -19,6 +19,6 @@ FROM gcr.io/distroless/static-debian13:nonroot
 LABEL org.opencontainers.image.source="https://github.com/Ken501/proxmox-operator" \
       org.opencontainers.image.description="Kubernetes operator that creates Proxmox VE VMs, Karpenter style" \
       org.opencontainers.image.licenses="GPL-3.0"
-COPY --from=build /out/manager /manager
+COPY --from=build --chmod=0555 /out/manager /manager
 USER 65532:65532
 ENTRYPOINT ["/manager"]

@@ -22,9 +22,14 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `serviceAccount.create` | `true` | create the ServiceAccount |
 | `serviceAccount.name` | release full name | |
 | `serviceAccount.annotations` | `{}` | |
+| `serviceAccount.automountServiceAccountToken` | `false` | mount the token into every pod using the ServiceAccount; the operator's pod mounts it regardless |
 | `podAnnotations`, `podLabels` | `{}` | added to the pod |
-| `podSecurityContext` | non-root 65532, `RuntimeDefault` seccomp | |
-| `securityContext` | no privilege escalation, read-only root, drop ALL | |
+| `podSecurityContext.runAsUser` | `65532` | UID; `null` lets the platform choose |
+| `podSecurityContext.runAsGroup` | `65532` | primary GID; `null` lets the platform choose |
+| `podSecurityContext.fsGroup` | `65532` | GID of writable volumes; `null` lets the platform choose |
+| `podSecurityContext.supplementalGroups` | `[]` | extra GIDs |
+| `podSecurityContext` (rest) | `runAsNonRoot: true`, `RuntimeDefault` seccomp | |
+| `securityContext` | non-root, not privileged, no privilege escalation, read-only root, drop ALL, `RuntimeDefault` seccomp | see [Security](../security.md) |
 | `resources` | requests 50m CPU / 64Mi, limit 256Mi | |
 | `priorityClassName` | `""` | |
 | `nodeSelector`, `tolerations` | none | |
@@ -35,9 +40,10 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `metrics.serviceMonitor.interval` | `30s` | |
 | `metrics.serviceMonitor.labels` | `{}` | labels your Prometheus selects ServiceMonitors by |
 
-The pod runs with the Kubernetes **restricted** Pod Security profile and a read-only
-root file system; a small `emptyDir` at `/tmp` holds cloud-init ISOs while they are
-built.
+The pod meets the Kubernetes **restricted** Pod Security Standard, with no host
+network, PID, IPC or hostPath, and a read-only root file system; a small `emptyDir` at
+`/tmp` holds cloud-init ISOs while they are built. [Security](../security.md) explains
+each setting.
 
 ## Flags
 

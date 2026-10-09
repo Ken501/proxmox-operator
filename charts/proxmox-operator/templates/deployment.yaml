@@ -25,6 +25,13 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ include "proxmox-operator.serviceAccountName" . }}
+      # The operator talks to the Kubernetes API, so this pod alone mounts the token.
+      automountServiceAccountToken: true
+      # No access to the node: no host network, processes or IPC, and no hostPath.
+      hostNetwork: false
+      hostPID: false
+      hostIPC: false
+      enableServiceLinks: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

@@ -31,6 +31,11 @@ scheduled.
 - [Configuration](reference/configuration.md): Helm values, flags and environment
   variables.
 
+**Operating**
+
+- [Security](security.md): the pod's security defaults, running as another UID/GID,
+  Pod Security enforcement, and how the Proxmox token is protected.
+
 **Contributing**
 
 - [Development](development.md): building, testing, generating code and docs, releases.

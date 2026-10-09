@@ -44,23 +44,41 @@ serviceAccount:
   # -- Name of the ServiceAccount. Defaults to the release's full name.
   name: ""
   annotations: {}
+  # -- Mount the ServiceAccount's API token into every pod that uses it. The operator's
+  # own pod always mounts it (it talks to the API); other pods never need it.
+  automountServiceAccountToken: false
 
 podAnnotations: {}
 podLabels: {}
 
+# Security defaults: the pod meets the Kubernetes "restricted" Pod Security Standard.
+# Any UID and GID work: set runAsUser, runAsGroup and fsGroup to yours (for example
+# 1000), or to null to let the platform choose (OpenShift's restricted SCC).
+# docs/security.md explains each setting.
 podSecurityContext:
   runAsNonRoot: true
+  # -- UID of the operator's process. The image's own user is 65532 (distroless
+  # "nonroot").
   runAsUser: 65532
+  # -- Primary GID of the operator's process.
   runAsGroup: 65532
+  # -- GID that owns the pod's writable volumes.
+  fsGroup: 65532
+  # -- Extra GIDs of the operator's process.
+  supplementalGroups: []
   seccompProfile:
     type: RuntimeDefault
 
 securityContext:
+  runAsNonRoot: true
+  privileged: false
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
   capabilities:
     drop:
       - ALL
+  seccompProfile:
+    type: RuntimeDefault
 
 resources:
   requests:
