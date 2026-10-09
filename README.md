@@ -44,9 +44,10 @@ spec:
 
 ## Status
 
-Early development; the API is `v1alpha1`. Today the operator installs its CRDs,
-validates both resources and checks them against Proxmox. Creating VMs, cloud-init
-delivery, joining Kubernetes and scaling for pending pods are next. The
+Early development; the API is `v1alpha1`. Today the operator keeps each VMNodePool at
+its size: it clones, configures and starts VMs with their cloud-init, reports their
+addresses from the QEMU guest agent, and deletes them when the pool shrinks or goes
+away. Joining Kubernetes and scaling for pending pods are next. The
 [project status](docs/README.md#project-status) tracks each feature.
 
 ## Getting started
