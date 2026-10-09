@@ -4,18 +4,18 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: vmclaims.pvekit.dev
+  name: vmnodepools.pvekit.dev
 spec:
   group: pvekit.dev
   names:
     categories:
     - pvekit
-    kind: VMClaim
-    listKind: VMClaimList
-    plural: vmclaims
+    kind: VMNodePool
+    listKind: VMNodePoolList
+    plural: vmnodepools
     shortNames:
-    - vmc
-    singular: vmclaim
+    - vmnp
+    singular: vmnodepool
   scope: Cluster
   versions:
   - additionalPrinterColumns:
@@ -38,7 +38,7 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          VMClaim is a pool of identical Proxmox VMs built from a CloudInitConfig. The
+          VMNodePool is a pool of identical Proxmox VMs built from a CloudInitConfig. The
           operator keeps Replicas VMs and, when the VMs join Kubernetes, adds and removes VMs
           for pending pods within Limits. It is the operator's counterpart to Karpenter's
           NodePool.
@@ -61,7 +61,7 @@ spec:
           metadata:
             type: object
           spec:
-            description: VMClaimSpec describes a pool of identical Proxmox VMs.
+            description: VMNodePoolSpec describes a pool of identical Proxmox VMs.
             properties:
               cloudInitConfigRef:
                 description: CloudInitConfigRef names the CloudInitConfig the VMs
@@ -228,7 +228,7 @@ spec:
               rule: '!has(self.limits) || !has(self.limits.maxVMs) || !has(self.replicas)
                 || self.replicas <= self.limits.maxVMs'
           status:
-            description: VMClaimStatus is the observed state of a VMClaim.
+            description: VMNodePoolStatus is the observed state of a VMNodePool.
             properties:
               conditions:
                 description: |-

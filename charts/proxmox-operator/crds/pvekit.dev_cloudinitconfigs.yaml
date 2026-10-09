@@ -36,7 +36,7 @@ spec:
       openAPIV3Schema:
         description: |-
           CloudInitConfig describes how VMs are built: the template they are cloned from,
-          their storage and network, and their cloud-init. It is to a VMClaim what a NodeClass
+          their storage and network, and their cloud-init. It is to a VMNodePool what a NodeClass
           is to a NodePool in Karpenter.
         properties:
           apiVersion:
@@ -58,7 +58,7 @@ spec:
             type: object
           spec:
             description: |-
-              CloudInitConfigSpec describes how the VMs of a VMClaim are built: the template they
+              CloudInitConfigSpec describes how the VMs of a VMNodePool are built: the template they
               are cloned from, where their disks and cloud-init data go, their network, and what
               cloud-init does on first boot.
             properties:
@@ -73,7 +73,7 @@ spec:
                 description: |-
                   Kubernetes, when set, makes every VM join this Kubernetes cluster as a node
                   with `kubeadm join`. The image or UserData must install a container runtime,
-                  kubeadm and kubelet. VMClaims that use this config then also add VMs for pods
+                  kubeadm and kubelet. VMNodePools that use this config then also add VMs for pods
                   that can't be scheduled.
                 properties:
                   apiServerEndpoint:

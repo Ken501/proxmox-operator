@@ -22,37 +22,37 @@ import (
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
 
-// configRefIndex indexes VMClaims by the CloudInitConfig they use.
+// configRefIndex indexes VMNodePools by the CloudInitConfig they use.
 const configRefIndex = "spec.cloudInitConfigRef.name"
 
 // minMemory is the smallest memory Proxmox gives a VM.
 var minMemory = resource.MustParse("16Mi")
 
-// VMClaimReconciler manages the VMs of VMClaims.
-type VMClaimReconciler struct {
+// VMNodePoolReconciler manages the VMs of VMNodePools.
+type VMNodePoolReconciler struct {
 	client.Client
 	Proxmox ProxmoxAPI
-	// ResyncPeriod is how often a claim is checked again when nothing changed in
+	// ResyncPeriod is how often a node pool is checked again when nothing changed in
 	// Kubernetes, since Proxmox changes aren't watched.
 	ResyncPeriod time.Duration
 }
 
-// Reconcile checks one VMClaim and records the result in its status.
-func (r *VMClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	var claim v1alpha1.VMClaim
-	if err := r.Get(ctx, req.NamespacedName, &claim); err != nil {
+// Reconcile checks one VMNodePool and records the result in its status.
+func (r *VMNodePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	var nodePool v1alpha1.VMNodePool
+	if err := r.Get(ctx, req.NamespacedName, &nodePool); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	base := claim.DeepCopy()
+	base := nodePool.DeepCopy()
 
-	configCond, readyCond, checkErr := r.check(ctx, &claim)
+	configCond, readyCond, checkErr := r.check(ctx, &nodePool)
 	for _, c := range []metav1.Condition{configCond, readyCond} {
-		c.ObservedGeneration = claim.Generation
-		meta.SetStatusCondition(&claim.Status.Conditions, c)
+		c.ObservedGeneration = nodePool.Generation
+		meta.SetStatusCondition(&nodePool.Status.Conditions, c)
 	}
-	claim.Status.ObservedGeneration = claim.Generation
+	nodePool.Status.ObservedGeneration = nodePool.Generation
 
-	if err := r.Status().Patch(ctx, &claim, client.MergeFrom(base)); err != nil {
+	if err := r.Status().Patch(ctx, &nodePool, client.MergeFrom(base)); err != nil {
 		return ctrl.Result{}, err
 	}
 	if checkErr != nil {
@@ -61,9 +61,9 @@ func (r *VMClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	return ctrl.Result{RequeueAfter: r.ResyncPeriod}, nil
 }
 
-// check returns the claim's CloudInitConfigReady and Ready conditions. The error is
+// check returns the node pool's CloudInitConfigReady and Ready conditions. The error is
 // set only when the request should be retried.
-func (r *VMClaimReconciler) check(ctx context.Context, claim *v1alpha1.VMClaim) (metav1.Condition, metav1.Condition, error) {
+func (r *VMNodePoolReconciler) check(ctx context.Context, nodePool *v1alpha1.VMNodePool) (metav1.Condition, metav1.Condition, error) {
 	configCond := metav1.Condition{Type: v1alpha1.ConditionCloudInitConfigReady}
 	ready := func(c metav1.Condition) metav1.Condition {
 		c.Type = v1alpha1.ConditionReady
@@ -71,7 +71,7 @@ func (r *VMClaimReconciler) check(ctx context.Context, claim *v1alpha1.VMClaim) 
 	}
 
 	var cic v1alpha1.CloudInitConfig
-	name := claim.Spec.CloudInitConfigRef.Name
+	name := nodePool.Spec.CloudInitConfigRef.Name
 	if err := r.Get(ctx, types.NamespacedName{Name: name}, &cic); err != nil {
 		if client.IgnoreNotFound(err) != nil {
 			return configCond, ready(unknown(v1alpha1.ReasonCloudInitConfigNotFound, "reading CloudInitConfig %q: %v", name, err)), err
@@ -91,17 +91,17 @@ func (r *VMClaimReconciler) check(ctx context.Context, claim *v1alpha1.VMClaim) 
 	}
 	configCond.Status, configCond.Reason, configCond.Message = metav1.ConditionTrue, v1alpha1.ReasonReady, fmt.Sprintf("CloudInitConfig %q is ready", name)
 
-	if msg := validateVMSpec(claim.Spec.VM); msg != "" {
+	if msg := validateVMSpec(nodePool.Spec.VM); msg != "" {
 		return configCond, ready(notReady(v1alpha1.ReasonInvalidSpec, "%s", msg)), nil
 	}
 
-	if len(claim.Spec.Placement.Nodes) > 0 {
+	if len(nodePool.Spec.Placement.Nodes) > 0 {
 		nodes, err := r.Proxmox.Resources(ctx, proxmox.ResourceNode)
 		if err != nil {
 			return configCond, ready(unknown(v1alpha1.ReasonProxmoxError, "listing nodes: %v", err)), err
 		}
 		var missing []string
-		for _, want := range claim.Spec.Placement.Nodes {
+		for _, want := range nodePool.Spec.Placement.Nodes {
 			if !slices.ContainsFunc(nodes, func(n proxmox.Resource) bool { return n.Node == want }) {
 				missing = append(missing, want)
 			}
@@ -128,32 +128,32 @@ func validateVMSpec(vm v1alpha1.VMSpec) string {
 	return ""
 }
 
-// claimsForConfig maps a CloudInitConfig to the VMClaims that use it.
-func (r *VMClaimReconciler) claimsForConfig(ctx context.Context, obj client.Object) []reconcile.Request {
-	var claims v1alpha1.VMClaimList
-	if err := r.List(ctx, &claims, client.MatchingFields{configRefIndex: obj.GetName()}); err != nil {
-		ctrl.LoggerFrom(ctx).Error(err, "listing the VMClaims of a CloudInitConfig", "cloudInitConfig", obj.GetName())
+// nodePoolsForConfig maps a CloudInitConfig to the VMNodePools that use it.
+func (r *VMNodePoolReconciler) nodePoolsForConfig(ctx context.Context, obj client.Object) []reconcile.Request {
+	var nodePools v1alpha1.VMNodePoolList
+	if err := r.List(ctx, &nodePools, client.MatchingFields{configRefIndex: obj.GetName()}); err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, "listing the VMNodePools of a CloudInitConfig", "cloudInitConfig", obj.GetName())
 		return nil
 	}
-	reqs := make([]reconcile.Request, 0, len(claims.Items))
-	for _, c := range claims.Items {
+	reqs := make([]reconcile.Request, 0, len(nodePools.Items))
+	for _, c := range nodePools.Items {
 		reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Name: c.Name}})
 	}
 	return reqs
 }
 
 // SetupWithManager registers the reconciler.
-func (r *VMClaimReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &v1alpha1.VMClaim{}, configRefIndex, func(obj client.Object) []string {
-		return []string{obj.(*v1alpha1.VMClaim).Spec.CloudInitConfigRef.Name}
+func (r *VMNodePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &v1alpha1.VMNodePool{}, configRefIndex, func(obj client.Object) []string {
+		return []string{obj.(*v1alpha1.VMNodePool).Spec.CloudInitConfigRef.Name}
 	}); err != nil {
 		return err
 	}
 	return ctrl.NewControllerManagedBy(mgr).
 		// Status updates don't change the generation, so they don't trigger a check.
-		For(&v1alpha1.VMClaim{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
-		// A config's status matters too: claims wait for it to be Ready.
-		Watches(&v1alpha1.CloudInitConfig{}, handler.EnqueueRequestsFromMapFunc(r.claimsForConfig)).
-		Named("vmclaim").
+		For(&v1alpha1.VMNodePool{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		// A config's status matters too: node pools wait for it to be Ready.
+		Watches(&v1alpha1.CloudInitConfig{}, handler.EnqueueRequestsFromMapFunc(r.nodePoolsForConfig)).
+		Named("vmnodepool").
 		Complete(r)
 }

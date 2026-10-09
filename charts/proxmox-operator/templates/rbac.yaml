@@ -7,10 +7,10 @@ metadata:
     {{- include "proxmox-operator.labels" . | nindent 4 }}
 rules:
   - apiGroups: ["pvekit.dev"]
-    resources: ["cloudinitconfigs", "vmclaims"]
+    resources: ["cloudinitconfigs", "vmnodepools"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["pvekit.dev"]
-    resources: ["cloudinitconfigs/status", "vmclaims/status"]
+    resources: ["cloudinitconfigs/status", "vmnodepools/status"]
     verbs: ["get", "patch", "update"]
   - apiGroups: ["", "events.k8s.io"]
     resources: ["events"]

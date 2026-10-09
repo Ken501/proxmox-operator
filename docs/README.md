@@ -13,7 +13,7 @@ scheduled.
 1. [Prepare Proxmox](getting-started/proxmox-setup.md): a least-privilege user, its API
    token and the storage the operator needs.
 2. [Install the operator](getting-started/installation.md) with Helm.
-3. [Quickstart](getting-started/quickstart.md): your first CloudInitConfig and VMClaim.
+3. [Quickstart](getting-started/quickstart.md): your first CloudInitConfig and VMNodePool.
 
 **Concepts**
 
@@ -21,7 +21,7 @@ scheduled.
   maps to Karpenter.
 - [CloudInitConfig](concepts/cloudinitconfig.md): how VMs are built (template, storage,
   network, cloud-init, joining Kubernetes).
-- [VMClaim](concepts/vmclaim.md): pools of VMs (size, placement, replicas, limits,
+- [VMNodePool](concepts/vmnodepool.md): pools of VMs (size, placement, replicas, limits,
   scaling).
 
 **Reference**
@@ -43,8 +43,8 @@ The API is `v1alpha1`: fields may still change between minor releases.
 |---|---|
 | CRDs with validation, defaults and printer columns | Done |
 | CloudInitConfig: checks the template and storages against Proxmox | Done |
-| VMClaim: checks its CloudInitConfig, VM size and placement | Done |
-| VMClaim: creates, starts and deletes VMs to keep `replicas` | Planned |
+| VMNodePool: checks its CloudInitConfig, VM size and placement | Done |
+| VMNodePool: creates, starts and deletes VMs to keep `replicas` | Planned |
 | Cloud-init ISO generation and upload | Planned |
 | Joining VMs to Kubernetes with kubeadm | Planned |
 | Adding VMs for pending pods, removing empty ones | Planned |

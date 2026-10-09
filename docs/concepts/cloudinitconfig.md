@@ -3,7 +3,7 @@
 A CloudInitConfig describes how VMs are built: the template they are cloned from,
 where their disks and cloud-init data go, their network, what cloud-init does on first
 boot, and whether they join Kubernetes. It holds no sizes or counts; those are in the
-[VMClaims](vmclaim.md) that use it.
+[VMNodePools](vmnodepool.md) that use it.
 
 - **Scope:** cluster
 - **Short name:** `cic` (`kubectl get cic`)
@@ -134,7 +134,7 @@ With `kubernetes` set, the operator turns each VM into a node with `kubeadm join
    (`--discovery-token-ca-cert-hash`), and the API server address from `cluster-info`
    unless `apiServerEndpoint` is set.
 3. It writes a kubeadm `JoinConfiguration` with the node name, labels and taints from
-   the VMClaim, and appends `kubeadm join --config ...` to `runcmd`.
+   the VMNodePool, and appends `kubeadm join --config ...` to `runcmd`.
 4. Once the node registers, it deletes the token and marks the VM `Ready` when the node
    is.
 
@@ -142,8 +142,8 @@ The image or `userData` must provide a container runtime, `kubeadm` and `kubelet
 matching the cluster's version. A template with them pre-installed (a "golden image")
 joins in about a minute; installing them from `userData` takes a few more.
 
-VMClaims built from a config with `kubernetes` also
-[scale for pending pods](vmclaim.md#scaling-for-pending-pods).
+VMNodePools built from a config with `kubernetes` also
+[scale for pending pods](vmnodepool.md#scaling-for-pending-pods).
 
 ## Status
 
@@ -189,4 +189,4 @@ The API server rejects a CloudInitConfig when:
 ## Changing a CloudInitConfig
 
 Changes apply to VMs created afterwards. Existing VMs keep what they were built with;
-scale the VMClaim down and up, or delete VMs, to roll them.
+scale the VMNodePool down and up, or delete VMs, to roll them.

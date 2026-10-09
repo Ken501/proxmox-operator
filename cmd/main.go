@@ -75,12 +75,12 @@ func main() {
 		log.Error(err, "unable to set up the controller", "controller", "CloudInitConfig")
 		os.Exit(1)
 	}
-	if err := (&controller.VMClaimReconciler{
+	if err := (&controller.VMNodePoolReconciler{
 		Client:       mgr.GetClient(),
 		Proxmox:      pve,
 		ResyncPeriod: resyncPeriod,
 	}).SetupWithManager(mgr); err != nil {
-		log.Error(err, "unable to set up the controller", "controller", "VMClaim")
+		log.Error(err, "unable to set up the controller", "controller", "VMNodePool")
 		os.Exit(1)
 	}
 

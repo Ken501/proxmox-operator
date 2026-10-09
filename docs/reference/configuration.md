@@ -26,7 +26,7 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `resources` | requests 50m CPU / 64Mi, limit 256Mi | |
 | `priorityClassName` | `""` | |
 | `nodeSelector`, `tolerations` | none | |
-| `affinity` | not on nodes labelled `pvekit.dev/vmclaim` | keep this rule if you change it: the operator must not run on a VM it manages |
+| `affinity` | not on nodes labelled `pvekit.dev/vmnodepool` | keep this rule if you change it: the operator must not run on a VM it manages |
 | `metrics.enabled` | `true` | serve Prometheus metrics and create a Service |
 | `metrics.port` | `8080` | |
 | `metrics.serviceMonitor.enabled` | `false` | create a ServiceMonitor (Prometheus Operator) |
@@ -58,7 +58,7 @@ The pod runs with the Kubernetes **restricted** Pod Security profile.
 
 ## Kubernetes permissions
 
-The chart's ClusterRole lets the operator read CloudInitConfigs and VMClaims, write
+The chart's ClusterRole lets the operator read CloudInitConfigs and VMNodePools, write
 their status, and create Events; a Role in its namespace covers the leader-election
 Lease. Later features add what they need (Nodes, Pods, bootstrap token Secrets), and
 the release notes say so.

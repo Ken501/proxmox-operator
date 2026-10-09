@@ -5,15 +5,15 @@
 | Resource | Answers | Karpenter counterpart |
 |---|---|---|
 | [CloudInitConfig](cloudinitconfig.md) | *How* is a VM built? Template, disk storage, network, cloud-init, joining Kubernetes. | `EC2NodeClass` (a NodeClass) |
-| [VMClaim](vmclaim.md) | *How many* VMs, *how big*, *where*? Replicas, limits, size, placement, node labels and taints. | `NodePool` |
+| [VMNodePool](vmnodepool.md) | *How many* VMs, *how big*, *where*? Replicas, limits, size, placement, node labels and taints. | `NodePool` |
 
-Both are cluster-scoped. Many VMClaims can share one CloudInitConfig, for example a
+Both are cluster-scoped. Many VMNodePools can share one CloudInitConfig, for example a
 `small` and a `large` pool built the same way.
 
 ```mermaid
 flowchart LR
-  CIC[CloudInitConfig<br/>template, storage,<br/>network, cloud-init] --> VMC1[VMClaim web<br/>replicas: 2]
-  CIC --> VMC2[VMClaim workers<br/>replicas: 1, limits]
+  CIC[CloudInitConfig<br/>template, storage,<br/>network, cloud-init] --> VMC1[VMNodePool web<br/>replicas: 2]
+  CIC --> VMC2[VMNodePool workers<br/>replicas: 1, limits]
   VMC1 --> VM1[VM web-7xk2p]
   VMC1 --> VM2[VM web-q9d4m]
   VMC2 --> VM3[VM workers-2hs8c<br/>Kubernetes node]
@@ -23,14 +23,14 @@ The rest of Karpenter's vocabulary maps like this:
 
 | Karpenter | proxmox-operator |
 |---|---|
-| NodeClaim (one instance) | one entry in a VMClaim's `status.vms`, and the VM in Proxmox |
+| NodeClaim (one instance) | one entry in a VMNodePool's `status.vms`, and the VM in Proxmox |
 | AMI | `CloudInitConfig.spec.template`, a Proxmox VM template |
 | Subnets, security groups | `CloudInitConfig.spec.network`: bridge and VLAN |
 | User data | `CloudInitConfig.spec.userData`, delivered as a cloud-init ISO |
-| Instance types | none: each VMClaim has one VM size; create several VMClaims for several sizes |
-| Zones | Proxmox nodes, `VMClaim.spec.placement.nodes` |
-| `limits` | `VMClaim.spec.limits` |
-| `disruption.consolidateAfter` | `VMClaim.spec.disruption.consolidateAfter` |
+| Instance types | none: each VMNodePool has one VM size; create several VMNodePools for several sizes |
+| Zones | Proxmox nodes, `VMNodePool.spec.placement.nodes` |
+| `limits` | `VMNodePool.spec.limits` |
+| `disruption.consolidateAfter` | `VMNodePool.spec.disruption.consolidateAfter` |
 
 ## The controllers
 
@@ -39,16 +39,16 @@ checks that the disk storage accepts `images` and the ISO storage accepts `iso`,
 that `userData` is valid YAML. The result is the `Ready` condition and
 `status.templates`.
 
-**VMClaim controller.** Waits for its CloudInitConfig to be Ready, checks the VM size
+**VMNodePool controller.** Waits for its CloudInitConfig to be Ready, checks the VM size
 and placement, and then (planned) keeps the pool's VMs in line with the spec:
 
 1. **Create** missing VMs up to `replicas`: pick a node, clone the template there, set
    CPU, memory, disk size, network and tags, upload a cloud-init ISO and attach it,
    start the VM.
-2. **Follow** each VM through its [phases](vmclaim.md#vm-phases) until it is Ready.
+2. **Follow** each VM through its [phases](vmnodepool.md#vm-phases) until it is Ready.
 3. **Delete** VMs above the wanted number, drained first when they are Kubernetes
    nodes.
-4. **Scale for pending pods** (VMClaims whose CloudInitConfig joins Kubernetes): add VMs
+4. **Scale for pending pods** (VMNodePools whose CloudInitConfig joins Kubernetes): add VMs
    for pods that can't be scheduled anywhere, within `limits`, and remove VMs that have
    been empty for `consolidateAfter`.
 
@@ -57,16 +57,16 @@ every object again every `resyncPeriod` (5 minutes by default).
 
 ## How VMs are tracked (planned)
 
-Proxmox, not the VMClaim's status, is the source of truth for which VMs exist. Every VM
+Proxmox, not the VMNodePool's status, is the source of truth for which VMs exist. Every VM
 the operator creates:
 
 - is in the operator's **resource pool**, the only place its token can create or
   delete VMs;
-- carries the Proxmox **tags** `pvekit` and the claim's name, which also make them easy
+- carries the Proxmox **tags** `pvekit` and the node pool's name, which also make them easy
   to find in the web UI;
-- has a **description** naming the VMClaim that owns it.
+- has a **description** naming the VMNodePool that owns it.
 
-If the status is lost (a restore, a deleted and recreated claim), the operator finds
+If the status is lost (a restore, a deleted and recreated node pool), the operator finds
 its VMs again from these. It never deletes a VM it didn't create.
 
 ## How cloud-init gets in (planned)
@@ -82,5 +82,5 @@ has booted the ISO is detached and deleted, since it may hold a bootstrap token.
 - **Least privilege.** The [Proxmox setup](../getting-started/proxmox-setup.md) limits
   the token to one pool, the templates, two storages and one network.
 - **No self-harm.** The chart keeps the operator off the nodes it creates.
-- **Limits.** A VMClaim never grows past its `limits`, whatever is pending.
+- **Limits.** A VMNodePool never grows past its `limits`, whatever is pending.
 - **Leader election.** Only one replica of the operator acts at a time.

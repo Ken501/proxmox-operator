@@ -3,10 +3,10 @@ package v1alpha1
 // Condition types.
 const (
 	// ConditionReady is true when the object is fully usable: a CloudInitConfig's
-	// templates and storages exist, or a VMClaim's VMs are all Ready.
+	// templates and storages exist, or a VMNodePool's VMs are all Ready.
 	ConditionReady = "Ready"
 
-	// ConditionCloudInitConfigReady is true when a VMClaim's CloudInitConfig exists
+	// ConditionCloudInitConfigReady is true when a VMNodePool's CloudInitConfig exists
 	// and is Ready.
 	ConditionCloudInitConfigReady = "CloudInitConfigReady"
 )

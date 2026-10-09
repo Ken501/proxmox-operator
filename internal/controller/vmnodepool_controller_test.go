@@ -14,18 +14,18 @@ import (
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 )
 
-func TestVMClaimReconcile(t *testing.T) {
+func TestVMNodePoolReconcile(t *testing.T) {
 	tests := []struct {
 		name        string
 		configReady *bool // nil: no config
-		mutate      func(*v1alpha1.VMClaimSpec)
+		mutate      func(*v1alpha1.VMNodePoolSpec)
 		wantConfig  metav1.ConditionStatus
 		wantReason  string
 		wantMessage string
 	}{
 		{
 			name:        "config missing",
-			mutate:      func(*v1alpha1.VMClaimSpec) {},
+			mutate:      func(*v1alpha1.VMNodePoolSpec) {},
 			wantConfig:  metav1.ConditionFalse,
 			wantReason:  v1alpha1.ReasonCloudInitConfigNotFound,
 			wantMessage: "doesn't exist",
@@ -33,7 +33,7 @@ func TestVMClaimReconcile(t *testing.T) {
 		{
 			name:        "config not ready",
 			configReady: ptr(false),
-			mutate:      func(*v1alpha1.VMClaimSpec) {},
+			mutate:      func(*v1alpha1.VMNodePoolSpec) {},
 			wantConfig:  metav1.ConditionFalse,
 			wantReason:  v1alpha1.ReasonCloudInitConfigNotReady,
 			wantMessage: "template missing",
@@ -41,14 +41,14 @@ func TestVMClaimReconcile(t *testing.T) {
 		{
 			name:        "valid",
 			configReady: ptr(true),
-			mutate:      func(s *v1alpha1.VMClaimSpec) { s.Placement.Nodes = []string{"pve1", "pve3"} },
+			mutate:      func(s *v1alpha1.VMNodePoolSpec) { s.Placement.Nodes = []string{"pve1", "pve3"} },
 			wantConfig:  metav1.ConditionTrue,
 			wantReason:  v1alpha1.ReasonProvisioning,
 		},
 		{
 			name:        "unknown placement node",
 			configReady: ptr(true),
-			mutate:      func(s *v1alpha1.VMClaimSpec) { s.Placement.Nodes = []string{"pve1", "pve9"} },
+			mutate:      func(s *v1alpha1.VMNodePoolSpec) { s.Placement.Nodes = []string{"pve1", "pve9"} },
 			wantConfig:  metav1.ConditionTrue,
 			wantReason:  v1alpha1.ReasonNodeNotFound,
 			wantMessage: "pve9",
@@ -56,7 +56,7 @@ func TestVMClaimReconcile(t *testing.T) {
 		{
 			name:        "memory not in whole MiB",
 			configReady: ptr(true),
-			mutate:      func(s *v1alpha1.VMClaimSpec) { s.VM.Memory = resource.MustParse("1000M") },
+			mutate:      func(s *v1alpha1.VMNodePoolSpec) { s.VM.Memory = resource.MustParse("1000M") },
 			wantConfig:  metav1.ConditionTrue,
 			wantReason:  v1alpha1.ReasonInvalidSpec,
 			wantMessage: "whole number of MiB",
@@ -64,7 +64,7 @@ func TestVMClaimReconcile(t *testing.T) {
 		{
 			name:        "memory too small",
 			configReady: ptr(true),
-			mutate:      func(s *v1alpha1.VMClaimSpec) { s.VM.Memory = resource.MustParse("8Mi") },
+			mutate:      func(s *v1alpha1.VMNodePoolSpec) { s.VM.Memory = resource.MustParse("8Mi") },
 			wantConfig:  metav1.ConditionTrue,
 			wantReason:  v1alpha1.ReasonInvalidSpec,
 			wantMessage: "less than the 16Mi",
@@ -74,23 +74,23 @@ func TestVMClaimReconcile(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			suffix := fmt.Sprint(i)
-			configName := "claim-config-" + suffix
+			configName := "nodepool-config-" + suffix
 			if tt.configReady != nil {
 				cic := validCloudInitConfig(configName)
 				create(t, cic)
 				setReady(t, cic, *tt.configReady)
 			}
-			claim := validVMClaim("reconcile-vmc-"+suffix, configName)
-			tt.mutate(&claim.Spec)
-			create(t, claim)
+			nodePool := validVMNodePool("reconcile-vmnp-"+suffix, configName)
+			tt.mutate(&nodePool.Spec)
+			create(t, nodePool)
 
-			r := &VMClaimReconciler{Client: k8sClient, Proxmox: newFakeProxmox()}
-			if err := reconcileOnce(t, r, claim.Name); err != nil {
+			r := &VMNodePoolReconciler{Client: k8sClient, Proxmox: newFakeProxmox()}
+			if err := reconcileOnce(t, r, nodePool.Name); err != nil {
 				t.Fatalf("Reconcile: %v", err)
 			}
 
-			var got v1alpha1.VMClaim
-			if err := k8sClient.Get(ctx, types.NamespacedName{Name: claim.Name}, &got); err != nil {
+			var got v1alpha1.VMNodePool
+			if err := k8sClient.Get(ctx, types.NamespacedName{Name: nodePool.Name}, &got); err != nil {
 				t.Fatal(err)
 			}
 			if c := condition(t, got.Status.Conditions, v1alpha1.ConditionCloudInitConfigReady); c.Status != tt.wantConfig {

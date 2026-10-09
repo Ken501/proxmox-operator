@@ -117,7 +117,7 @@ VMs are full clones of a template. The template needs:
 
 - **cloud-init** installed (all distribution cloud images have it);
 - the **QEMU guest agent** installed and enabled (`agent: enabled=1`);
-- one boot disk. The operator grows it to the VMClaim's `diskSize`; the image's
+- one boot disk. The operator grows it to the VMNodePool's `diskSize`; the image's
   cloud-init grows the partition and file system on first boot.
 
 The Proxmox cloud-init drive of the template is replaced by the operator's own ISO in

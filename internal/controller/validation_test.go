@@ -77,16 +77,16 @@ func TestCloudInitConfigDefaults(t *testing.T) {
 	}
 }
 
-func TestVMClaimValidation(t *testing.T) {
+func TestVMNodePoolValidation(t *testing.T) {
 	tests := []struct {
 		name    string
-		mutate  func(*v1alpha1.VMClaimSpec)
+		mutate  func(*v1alpha1.VMNodePoolSpec)
 		wantErr string
 	}{
-		{name: "valid", mutate: func(*v1alpha1.VMClaimSpec) {}},
+		{name: "valid", mutate: func(*v1alpha1.VMNodePoolSpec) {}},
 		{
 			name: "replicas above maxVMs",
-			mutate: func(s *v1alpha1.VMClaimSpec) {
+			mutate: func(s *v1alpha1.VMNodePoolSpec) {
 				s.Replicas = ptr(int32(3))
 				s.Limits = &v1alpha1.Limits{MaxVMs: ptr(int32(2))}
 			},
@@ -94,39 +94,39 @@ func TestVMClaimValidation(t *testing.T) {
 		},
 		{
 			name:    "negative replicas",
-			mutate:  func(s *v1alpha1.VMClaimSpec) { s.Replicas = ptr(int32(-1)) },
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Replicas = ptr(int32(-1)) },
 			wantErr: "spec.replicas",
 		},
 		{
 			name:    "invalid consolidateAfter",
-			mutate:  func(s *v1alpha1.VMClaimSpec) { s.Disruption.ConsolidateAfter = "5 minutes" },
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Disruption.ConsolidateAfter = "5 minutes" },
 			wantErr: "spec.disruption.consolidateAfter",
 		},
 		{
 			name:    "no config name",
-			mutate:  func(s *v1alpha1.VMClaimSpec) { s.CloudInitConfigRef.Name = "" },
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.CloudInitConfigRef.Name = "" },
 			wantErr: "spec.cloudInitConfigRef.name",
 		},
 	}
 	for i, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			claim := validVMClaim(fmt.Sprintf("validation-vmc-%d", i), "any")
-			tt.mutate(&claim.Spec)
-			err := k8sClient.Create(context.Background(), claim)
+			nodePool := validVMNodePool(fmt.Sprintf("validation-vmnp-%d", i), "any")
+			tt.mutate(&nodePool.Spec)
+			err := k8sClient.Create(context.Background(), nodePool)
 			if err == nil {
-				t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), claim) })
+				t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), nodePool) })
 			}
 			checkCreateErr(t, err, tt.wantErr)
 		})
 	}
 }
 
-func TestVMClaimDefaults(t *testing.T) {
-	claim := validVMClaim("defaults-vmc", "any")
-	claim.Spec.VM.Cores = 0
-	create(t, claim)
+func TestVMNodePoolDefaults(t *testing.T) {
+	nodePool := validVMNodePool("defaults-vmnp", "any")
+	nodePool.Spec.VM.Cores = 0
+	create(t, nodePool)
 
-	s := claim.Spec
+	s := nodePool.Spec
 	if s.Replicas == nil || *s.Replicas != 0 {
 		t.Errorf("replicas = %v, want 0", s.Replicas)
 	}
@@ -164,10 +164,10 @@ func validCloudInitConfig(name string) *v1alpha1.CloudInitConfig {
 	}
 }
 
-func validVMClaim(name, config string) *v1alpha1.VMClaim {
-	return &v1alpha1.VMClaim{
+func validVMNodePool(name, config string) *v1alpha1.VMNodePool {
+	return &v1alpha1.VMNodePool{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Spec: v1alpha1.VMClaimSpec{
+		Spec: v1alpha1.VMNodePoolSpec{
 			CloudInitConfigRef: v1alpha1.CloudInitConfigReference{Name: config},
 			VM:                 v1alpha1.VMSpec{Cores: 2, Memory: resource.MustParse("2Gi")},
 		},
