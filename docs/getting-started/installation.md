@@ -8,12 +8,21 @@
 
 ## 1. Create the namespace and the credentials Secret
 
+The operator's pod meets the **restricted** Pod Security Standard, so the namespace can
+enforce it ([Security](../security.md) explains every setting):
+
+```bash
+kubectl create namespace proxmox-operator
+kubectl label namespace proxmox-operator \
+  pod-security.kubernetes.io/enforce=restricted \
+  pod-security.kubernetes.io/enforce-version=latest
+```
+
 The chart never creates the Secret, so the token secret stays out of Helm values and
 release history. Create it however you manage secrets (Sealed Secrets, External
 Secrets, SOPS); with plain kubectl:
 
 ```bash
-kubectl create namespace proxmox-operator
 kubectl -n proxmox-operator create secret generic proxmox-credentials \
   --from-literal=tokenID='proxmox-operator@pve!operator' \
   --from-literal=tokenSecret='<the token secret>'
@@ -44,6 +53,11 @@ helm upgrade proxmox-operator oci://ghcr.io/ken501/charts/proxmox-operator \
 
 `--set proxmox.insecureSkipVerify=true` turns verification off instead; avoid it outside
 of tests.
+
+### Running as another UID and GID
+
+The pod runs as UID and GID 65532 by default. To use others, or to let the platform
+assign them (OpenShift), see [Security → Running as another UID and GID](../security.md#running-as-another-uid-and-gid).
 
 ## 3. Check it
 

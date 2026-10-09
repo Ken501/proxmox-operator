@@ -1,0 +1,174 @@
+// Package chart tests the Helm chart's pod against a real API server: it must pass
+// the "restricted" Pod Security Standard with the default and with custom settings.
+package chart
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/kubernetes"
+	"sigs.k8s.io/controller-runtime/pkg/envtest"
+)
+
+var clientset *kubernetes.Clientset
+
+func TestMain(m *testing.M) {
+	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
+		fmt.Fprintln(os.Stderr, "KUBEBUILDER_ASSETS is not set: run the tests with `make test`")
+		os.Exit(1)
+	}
+	if _, err := exec.LookPath("helm"); err != nil {
+		fmt.Fprintln(os.Stderr, "helm is not installed; skipping the chart tests")
+		os.Exit(0)
+	}
+	env := &envtest.Environment{}
+	env.ControlPlane.GetAPIServer().Configure().Set("advertise-address", "127.0.0.1")
+	cfg, err := env.Start()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "starting the test API server:", err)
+		os.Exit(1)
+	}
+	clientset = kubernetes.NewForConfigOrDie(cfg)
+	code := m.Run()
+	_ = env.Stop()
+	os.Exit(code)
+}
+
+func TestPodMeetsRestrictedPodSecurity(t *testing.T) {
+	tests := []struct {
+		name    string
+		set     []string
+		wantErr string
+		check   func(*testing.T, corev1.PodSpec)
+	}{
+		{
+			name: "defaults",
+			check: func(t *testing.T, spec corev1.PodSpec) {
+				sc := spec.SecurityContext
+				if *sc.RunAsUser != 65532 || *sc.RunAsGroup != 65532 || *sc.FSGroup != 65532 || !*sc.RunAsNonRoot {
+					t.Errorf("pod security context = %+v", sc)
+				}
+				c := spec.Containers[0].SecurityContext
+				if *c.AllowPrivilegeEscalation || *c.Privileged || !*c.ReadOnlyRootFilesystem || !*c.RunAsNonRoot ||
+					len(c.Capabilities.Drop) != 1 || c.Capabilities.Drop[0] != "ALL" {
+					t.Errorf("container security context = %+v", c)
+				}
+				if spec.HostNetwork || spec.HostPID || spec.HostIPC || *spec.EnableServiceLinks || !*spec.AutomountServiceAccountToken {
+					t.Errorf("host access or token: %+v", spec)
+				}
+				for _, v := range spec.Volumes {
+					if v.HostPath != nil {
+						t.Errorf("volume %s is a hostPath", v.Name)
+					}
+				}
+			},
+		},
+		{
+			name: "custom UID and GIDs",
+			set: []string{
+				"podSecurityContext.runAsUser=1000", "podSecurityContext.runAsGroup=1000",
+				"podSecurityContext.fsGroup=1000", "podSecurityContext.supplementalGroups={2000}",
+			},
+			check: func(t *testing.T, spec corev1.PodSpec) {
+				sc := spec.SecurityContext
+				if *sc.RunAsUser != 1000 || *sc.RunAsGroup != 1000 || *sc.FSGroup != 1000 || len(sc.SupplementalGroups) != 1 || sc.SupplementalGroups[0] != 2000 {
+					t.Errorf("pod security context = %+v", sc)
+				}
+			},
+		},
+		{
+			name: "IDs left to the platform",
+			set:  []string{"podSecurityContext.runAsUser=null", "podSecurityContext.runAsGroup=null", "podSecurityContext.fsGroup=null"},
+			check: func(t *testing.T, spec corev1.PodSpec) {
+				if sc := spec.SecurityContext; sc.RunAsUser != nil || sc.RunAsGroup != nil || sc.FSGroup != nil || !*sc.RunAsNonRoot {
+					t.Errorf("pod security context = %+v, want no IDs and runAsNonRoot", sc)
+				}
+			},
+		},
+		{
+			// Proves the namespace really enforces the standard.
+			name:    "privilege escalation is refused",
+			set:     []string{"securityContext.allowPrivilegeEscalation=true"},
+			wantErr: "allowPrivilegeEscalation != false",
+		},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ns := fmt.Sprintf("restricted-%d", i)
+			spec := renderPodSpec(t, ns, tt.set...)
+			if tt.check != nil {
+				tt.check(t, spec)
+			}
+			err := createInRestrictedNamespace(t, ns, spec)
+			switch {
+			case tt.wantErr == "" && err != nil:
+				t.Fatalf("the pod was refused: %v", err)
+			case tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)):
+				t.Fatalf("create error = %v, want one containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// renderPodSpec renders the chart and returns its Deployment's pod spec.
+func renderPodSpec(t *testing.T, namespace string, set ...string) corev1.PodSpec {
+	t.Helper()
+	args := []string{"template", "proxmox-operator", "../../charts/proxmox-operator", "--namespace", namespace,
+		"--set", "proxmox.url=https://pve.example.com:8006", "--set", "proxmox.existingSecret=proxmox-credentials"}
+	for _, s := range set {
+		args = append(args, "--set", s)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command("helm", args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("helm template: %v: %s", err, stderr.String())
+	}
+	dec := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(out), 4096)
+	for {
+		var d appsv1.Deployment
+		if err := dec.Decode(&d); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if d.Kind == "Deployment" {
+			return d.Spec.Template.Spec
+		}
+	}
+	t.Fatal("the chart rendered no Deployment")
+	return corev1.PodSpec{}
+}
+
+// createInRestrictedNamespace creates the pod in a namespace that enforces the
+// restricted Pod Security Standard.
+func createInRestrictedNamespace(t *testing.T, namespace string, spec corev1.PodSpec) error {
+	t.Helper()
+	ctx := context.Background()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace, Labels: map[string]string{
+		"pod-security.kubernetes.io/enforce":         "restricted",
+		"pod-security.kubernetes.io/enforce-version": "latest",
+	}}}
+	if _, err := clientset.CoreV1().Namespaces().Create(ctx, ns, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: spec.ServiceAccountName}}
+	if _, err := clientset.CoreV1().ServiceAccounts(namespace).Create(ctx, sa, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "operator"}, Spec: spec}
+	_, err := clientset.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+	return err
+}

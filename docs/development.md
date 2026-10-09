@@ -21,6 +21,7 @@ setup-envtest) into `./bin` at pinned versions. `make help` lists the targets.
 | `charts/proxmox-operator/` | the Helm chart; `crds/` is generated |
 | `docs/` | this documentation; `reference/api.md` is generated |
 | `hack/` | generator configuration |
+| `test/chart/` | the chart's Pod Security test |
 
 ## Changing the API
 
@@ -49,7 +50,9 @@ make test
 
 Tests run against a real kube-apiserver and etcd started by
 [envtest](https://book.kubebuilder.io/reference/envtest), so CRD validation, defaults and
-the status subresource behave as in a cluster. Proxmox is replaced by a fake
+the status subresource behave as in a cluster. `test/chart` renders the Helm chart and
+creates its pod in a namespace that enforces the restricted Pod Security Standard,
+with default and custom UIDs; it needs `helm` on the `PATH`. Proxmox is replaced by a fake
 (`fakeProxmox` in `internal/controller/suite_test.go`); the client itself is tested
 against an `httptest` server.
 

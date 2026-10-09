@@ -57,6 +57,7 @@ delivery, joining Kubernetes and scaling for pending pods are next. The
 
    ```bash
    kubectl create namespace proxmox-operator
+   kubectl label namespace proxmox-operator pod-security.kubernetes.io/enforce=restricted
    kubectl -n proxmox-operator create secret generic proxmox-credentials \
      --from-literal=tokenID='proxmox-operator@pve!operator' \
      --from-literal=tokenSecret='<secret>'
@@ -70,7 +71,9 @@ delivery, joining Kubernetes and scaling for pending pods are next. The
    VMNodePool.
 
 The [documentation](docs/README.md) covers the concepts, every field of both resources,
-and configuration.
+configuration and [security](docs/security.md): the operator's pod meets the
+**restricted** Pod Security Standard, runs as any non-root UID/GID, and its Proxmox
+token is scoped to one resource pool.
 
 ## Contributing
 

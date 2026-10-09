@@ -22,6 +22,13 @@ Rules for working on this repository.
   the fake in `internal/controller/suite_test.go`.
 - Tests: `make test` (envtest), `make lint`, `make helm-lint`.
 
+## Chart security
+
+- The operator's pod must keep meeting the restricted Pod Security Standard;
+  `test/chart` enforces it. Don't loosen a security default without a reason written
+  in `docs/security.md`.
+- Every UID/GID stays configurable, including `null` (platform-assigned).
+
 ## Workflows
 
 - Bash only in workflow steps: no JavaScript or TypeScript actions of our own and no
