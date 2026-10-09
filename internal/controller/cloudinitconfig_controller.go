@@ -13,9 +13,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
-	"sigs.k8s.io/yaml"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/cloudinit"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
 
@@ -60,11 +60,8 @@ func (r *CloudInitConfigReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 // error is set only when Proxmox couldn't be asked, so the request is retried.
 func (r *CloudInitConfigReconciler) check(ctx context.Context, cic *v1alpha1.CloudInitConfig) (metav1.Condition, []v1alpha1.TemplateRef, error) {
 	spec := cic.Spec
-	if spec.UserData != "" {
-		var doc map[string]any
-		if err := yaml.Unmarshal([]byte(spec.UserData), &doc); err != nil {
-			return notReady(v1alpha1.ReasonInvalidUserData, "userData is not a valid YAML document: %v", err), nil, nil
-		}
+	if err := cloudinit.ValidateUserData(spec.UserData, spec.User); err != nil {
+		return notReady(v1alpha1.ReasonInvalidUserData, "%v", err), nil, nil
 	}
 
 	vms, err := r.Proxmox.Resources(ctx, proxmox.ResourceVM)

@@ -43,6 +43,10 @@ spec:
             - --metrics-bind-address={{ if .Values.metrics.enabled }}:{{ .Values.metrics.port }}{{ else }}0{{ end }}
             - --health-probe-bind-address=:8081
             - --proxmox-resync-period={{ .Values.resyncPeriod }}
+            - --proxmox-pool={{ .Values.proxmox.pool }}
+            {{- with .Values.proxmox.vmidRange }}
+            - --vmid-range={{ . }}
+            {{- end }}
             - --zap-log-level={{ .Values.logLevel }}
           env:
             - name: PROXMOX_URL
@@ -88,18 +92,24 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
-          {{- if .Values.proxmox.caConfigMap }}
           volumeMounts:
+            # Scratch space for building cloud-init ISOs; the root file system is read-only.
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.proxmox.caConfigMap }}
             - name: proxmox-ca
               mountPath: /etc/proxmox-operator/ca
               readOnly: true
-          {{- end }}
-      {{- if .Values.proxmox.caConfigMap }}
+            {{- end }}
       volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        {{- if .Values.proxmox.caConfigMap }}
         - name: proxmox-ca
           configMap:
             name: {{ .Values.proxmox.caConfigMap }}
-      {{- end }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

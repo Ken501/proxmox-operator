@@ -65,8 +65,8 @@ spec:
               isoStorage:
                 description: |-
                   ISOStorage is the Proxmox storage the operator uploads each VM's cloud-init ISO
-                  to. It must allow the `iso` content type. The operator deletes each ISO once its
-                  VM has booted, so a small, dedicated storage is enough.
+                  to, on the VM's node. It must allow the `iso` content type. Each ISO is a few
+                  kilobytes and is deleted with its VM, so a small, dedicated storage is enough.
                 minLength: 1
                 type: string
               kubernetes:
@@ -93,8 +93,8 @@ spec:
               network:
                 default: {}
                 description: |-
-                  Network configures the VM's first network interface. The interface gets its
-                  address from DHCP.
+                  Network configures the VM's first network interface, net0, which replaces the
+                  template's (with a new MAC address). The interface gets its address from DHCP.
                 properties:
                   bridge:
                     default: vmbr0
@@ -142,7 +142,8 @@ spec:
               template:
                 description: |-
                   Template selects the Proxmox VM template the VMs are cloned from. The template
-                  must have the QEMU guest agent and cloud-init installed.
+                  must have cloud-init installed; its own cloud-init drive is replaced by the
+                  operator's ISO.
                 properties:
                   name:
                     description: |-

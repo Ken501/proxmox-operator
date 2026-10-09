@@ -44,8 +44,9 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | CRDs with validation, defaults and printer columns | Done |
 | CloudInitConfig: checks the template and storages against Proxmox | Done |
 | VMClaim: checks its CloudInitConfig, VM size and placement | Done |
-| VMClaim: creates, starts and deletes VMs to keep `replicas` | Planned |
-| Cloud-init ISO generation and upload | Planned |
+| VMClaim: creates, configures, starts and deletes VMs to keep `replicas` | Done |
+| Cloud-init: merges `userData` with hostname, user and SSH keys, delivers it as a NoCloud ISO | Done |
+| Deleting a VMClaim deletes its VMs and ISOs (finalizer) | Done |
 | Joining VMs to Kubernetes with kubeadm | Planned |
 | Adding VMs for pending pods, removing empty ones | Planned |
 

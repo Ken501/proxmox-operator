@@ -18,7 +18,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
-	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
 
 // k8sClient talks to the API server envtest starts, with the operator's CRDs
@@ -58,45 +57,6 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "stopping the test API server:", err)
 	}
 	os.Exit(code)
-}
-
-// fakeProxmox serves fixed cluster resources and storages.
-type fakeProxmox struct {
-	resources map[proxmox.ResourceType][]proxmox.Resource
-	storages  []proxmox.Storage
-	err       error
-}
-
-func (f *fakeProxmox) Resources(_ context.Context, typ proxmox.ResourceType) ([]proxmox.Resource, error) {
-	return f.resources[typ], f.err
-}
-
-func (f *fakeProxmox) Storages(context.Context) ([]proxmox.Storage, error) {
-	return f.storages, f.err
-}
-
-// newFakeProxmox returns a three-node cluster with a template named ubuntu-24.04 on
-// pve1 and pve2, and the storages local (iso) and local-lvm (images).
-func newFakeProxmox() *fakeProxmox {
-	return &fakeProxmox{
-		resources: map[proxmox.ResourceType][]proxmox.Resource{
-			proxmox.ResourceVM: {
-				{ID: "qemu/9001", Type: "qemu", Node: "pve2", VMID: 9001, Name: "ubuntu-24.04", Template: 1},
-				{ID: "qemu/9000", Type: "qemu", Node: "pve1", VMID: 9000, Name: "ubuntu-24.04", Template: 1},
-				{ID: "qemu/100", Type: "qemu", Node: "pve1", VMID: 100, Name: "ubuntu-24.04"},
-				{ID: "lxc/101", Type: "lxc", Node: "pve3", VMID: 101, Name: "other"},
-			},
-			proxmox.ResourceNode: {
-				{ID: "node/pve1", Type: "node", Node: "pve1"},
-				{ID: "node/pve2", Type: "node", Node: "pve2"},
-				{ID: "node/pve3", Type: "node", Node: "pve3"},
-			},
-		},
-		storages: []proxmox.Storage{
-			{Storage: "local", Type: "dir", Content: "iso,vztmpl,backup"},
-			{Storage: "local-lvm", Type: "lvmthin", Content: "images,rootdir"},
-		},
-	}
 }
 
 var errProxmoxDown = errors.New("connection refused")

@@ -24,4 +24,10 @@ const (
 	ReasonInvalidSpec             = "InvalidSpec"
 	ReasonNodeNotFound            = "NodeNotFound"
 	ReasonProvisioning            = "Provisioning"
+	ReasonLimitReached            = "LimitReached"
+	ReasonVMFailed                = "VMFailed"
+	ReasonDeleting                = "Deleting"
 )
+
+// Finalizer keeps a VMClaim until its VMs are deleted.
+const Finalizer = "pvekit.dev/vms"

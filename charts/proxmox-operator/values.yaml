@@ -25,6 +25,12 @@ proxmox:
   caConfigMap: ""
   # -- Turn off TLS verification. Prefer caConfigMap.
   insecureSkipVerify: false
+  # -- Proxmox resource pool the operator creates its VMs in. The API token's VM
+  # rights should be granted on this pool only (docs/getting-started/proxmox-setup.md).
+  pool: proxmox-operator
+  # -- VMIDs for new VMs, as MIN-MAX (for example 8000-8999). Empty uses the next free
+  # VMID.
+  vmidRange: ""
 
 # -- How often objects are checked against Proxmox again when nothing changed in
 # Kubernetes.

@@ -3,10 +3,6 @@
 This creates a pool of two plain Ubuntu VMs. You need the operator
 [installed](installation.md) and an Ubuntu cloud image template in Proxmox.
 
-> **Status:** this version checks both resources against Proxmox and reports their
-> conditions; creating the VMs is the next feature on the [roadmap](../README.md#project-status).
-> The VMClaim stops at `Ready: False` with the reason `Provisioning` until then.
-
 ## 1. Describe how VMs are built
 
 A [CloudInitConfig](../concepts/cloudinitconfig.md) names the template, where disks
@@ -86,11 +82,24 @@ web    ubuntu   2          2     2       3m
 ```
 
 Each VM is named after the claim with a random suffix (`web-7xk2p`), lives in the
-operator's Proxmox pool, and is listed in the claim's status:
+operator's Proxmox pool, and is listed in the claim's status. The claim's events show
+each step:
 
 ```bash
 kubectl get vmclaim web -o yaml
+kubectl describe vmclaim web
 ```
+
+```text
+Events:
+  Type    Reason    From              Message
+  Normal  Creating  proxmox-operator  cloning template 9000 to VM web-7xk2p (VMID 8001) on pve1
+  Normal  Started   proxmox-operator  started VM web-7xk2p (VMID 8001) on pve1
+  Normal  Ready     proxmox-operator  VM web-7xk2p (VMID 8001) is running on pve1
+```
+
+The VMs get their addresses from DHCP, with their name as hostname, and accept the
+SSH keys of the CloudInitConfig.
 
 ## 3. Scale and clean up
 

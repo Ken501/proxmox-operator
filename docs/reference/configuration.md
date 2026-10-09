@@ -10,6 +10,8 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `proxmox.existingSecret` | required | Secret in the release namespace with the keys `tokenID` and `tokenSecret` |
 | `proxmox.caConfigMap` | `""` | ConfigMap whose `ca.crt` key holds the CA of the API's certificate |
 | `proxmox.insecureSkipVerify` | `false` | turn off TLS verification |
+| `proxmox.pool` | `proxmox-operator` | resource pool the operator creates its VMs in, and the only place it looks for them |
+| `proxmox.vmidRange` | `""` | VMIDs for new VMs, `MIN-MAX` (for example `8000-8999`); empty uses Proxmox's next free VMID |
 | `resyncPeriod` | `5m` | how often objects are checked against Proxmox again when nothing changed in Kubernetes |
 | `logLevel` | `info` | `debug`, `info` or `error` |
 | `replicaCount` | `1` | operator replicas; one leader acts, the others wait |
@@ -33,7 +35,9 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `metrics.serviceMonitor.interval` | `30s` | |
 | `metrics.serviceMonitor.labels` | `{}` | labels your Prometheus selects ServiceMonitors by |
 
-The pod runs with the Kubernetes **restricted** Pod Security profile.
+The pod runs with the Kubernetes **restricted** Pod Security profile and a read-only
+root file system; a small `emptyDir` at `/tmp` holds cloud-init ISOs while they are
+built.
 
 ## Flags
 
@@ -43,6 +47,8 @@ The pod runs with the Kubernetes **restricted** Pod Security profile.
 | `--health-probe-bind-address` | `:8081` | `/healthz` and `/readyz` |
 | `--leader-elect` | `false` (the chart sets it) | elect a leader among replicas |
 | `--proxmox-resync-period` | `5m` | see `resyncPeriod` |
+| `--proxmox-pool` | `proxmox-operator` | see `proxmox.pool` |
+| `--vmid-range` | `""` | see `proxmox.vmidRange` |
 | `--zap-log-level` | `info` | log level |
 | `--zap-devel` | `false` | human-readable development logs |
 
@@ -58,7 +64,16 @@ The pod runs with the Kubernetes **restricted** Pod Security profile.
 
 ## Kubernetes permissions
 
-The chart's ClusterRole lets the operator read CloudInitConfigs and VMClaims, write
-their status, and create Events; a Role in its namespace covers the leader-election
-Lease. Later features add what they need (Nodes, Pods, bootstrap token Secrets), and
-the release notes say so.
+The chart's ClusterRole lets the operator:
+
+| Resource | Verbs | Why |
+|---|---|---|
+| `cloudinitconfigs` | get, list, watch | read configs |
+| `vmclaims` | get, list, watch, update, patch | read claims, add and remove the `pvekit.dev/vms` finalizer |
+| `vmclaims/finalizers` | update | the same, where the API server checks it |
+| `cloudinitconfigs/status`, `vmclaims/status` | get, patch, update | report status |
+| `events` (core and `events.k8s.io`) | create, patch | the claim's events |
+| the `kube-system` namespace only | get | its UID identifies the cluster in VM descriptions |
+
+A Role in its namespace covers the leader-election Lease. Later features add what they
+need (Nodes, Pods, bootstrap token Secrets), and the release notes say so.

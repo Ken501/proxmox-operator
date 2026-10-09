@@ -10,7 +10,8 @@ import (
 // +kubebuilder:validation:XValidation:rule="!has(self.userData) || self.userData.startsWith('#cloud-config')",message="userData must be a cloud-config document starting with #cloud-config"
 type CloudInitConfigSpec struct {
 	// Template selects the Proxmox VM template the VMs are cloned from. The template
-	// must have the QEMU guest agent and cloud-init installed.
+	// must have cloud-init installed; its own cloud-init drive is replaced by the
+	// operator's ISO.
 	Template TemplateSelector `json:"template"`
 
 	// Storage is the Proxmox storage the cloned disks are written to. It must allow
@@ -19,13 +20,13 @@ type CloudInitConfigSpec struct {
 	Storage string `json:"storage"`
 
 	// ISOStorage is the Proxmox storage the operator uploads each VM's cloud-init ISO
-	// to. It must allow the `iso` content type. The operator deletes each ISO once its
-	// VM has booted, so a small, dedicated storage is enough.
+	// to, on the VM's node. It must allow the `iso` content type. Each ISO is a few
+	// kilobytes and is deleted with its VM, so a small, dedicated storage is enough.
 	// +kubebuilder:validation:MinLength=1
 	ISOStorage string `json:"isoStorage"`
 
-	// Network configures the VM's first network interface. The interface gets its
-	// address from DHCP.
+	// Network configures the VM's first network interface, net0, which replaces the
+	// template's (with a new MAC address). The interface gets its address from DHCP.
 	// +kubebuilder:default={}
 	// +optional
 	Network NetworkSpec `json:"network,omitempty"`

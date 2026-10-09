@@ -58,6 +58,32 @@ make lint        # golangci-lint
 make helm-lint   # lint and render the chart
 ```
 
+## End-to-end tests
+
+`make e2e` runs the operator in-process against a local API server (envtest) and a
+**real Proxmox VE cluster**. It creates a CloudInitConfig and a VMClaim of two small
+VMs, waits for both to be Ready, scales down to one, then deletes the claim and waits
+until its VMs are gone. It needs a token set up as in
+[Prepare Proxmox](getting-started/proxmox-setup.md), and skips itself without one:
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `PROXMOX_URL`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET` | yes | the API and token |
+| `PROXMOX_CA_FILE`, `PROXMOX_INSECURE_SKIP_VERIFY` | no | TLS, as for the operator |
+| `E2E_TEMPLATE` | yes | template name |
+| `E2E_STORAGE`, `E2E_ISO_STORAGE` | yes | disk and ISO storages |
+| `E2E_BRIDGE`, `E2E_VLAN` | no | network (default `vmbr0`, untagged) |
+| `E2E_POOL` | no | resource pool (default `proxmox-operator`) |
+| `E2E_NODES` | no | comma-separated placement nodes |
+| `E2E_VMID_RANGE` | no | for example `8000-8099` |
+| `E2E_USERDATA_FILE` | no | a cloud-config file for the VMs |
+| `E2E_HOLD` | no | keep the last VM this long before cleaning up, for example `5m` |
+
+```bash
+set -a; . ./e2e.env; set +a   # your settings, kept out of git
+make e2e
+```
+
 ## Running the operator locally
 
 The operator can run on your machine against any cluster in your kubeconfig and a real

@@ -40,42 +40,54 @@ that `userData` is valid YAML. The result is the `Ready` condition and
 `status.templates`.
 
 **VMClaim controller.** Waits for its CloudInitConfig to be Ready, checks the VM size
-and placement, and then (planned) keeps the pool's VMs in line with the spec:
+and placement, and then keeps the pool's VMs in line with the spec:
 
-1. **Create** missing VMs up to `replicas`: pick a node, clone the template there, set
-   CPU, memory, disk size, network and tags, upload a cloud-init ISO and attach it,
-   start the VM.
+1. **Create** missing VMs up to `replicas`: pick a node, record the VM in the claim's
+   status, clone the template there, set CPU, memory, network and tags, grow the boot
+   disk, upload a cloud-init ISO and attach it, start the VM.
 2. **Follow** each VM through its [phases](vmclaim.md#vm-phases) until it is Ready.
-3. **Delete** VMs above the wanted number, drained first when they are Kubernetes
-   nodes.
-4. **Scale for pending pods** (VMClaims whose CloudInitConfig joins Kubernetes): add VMs
-   for pods that can't be scheduled anywhere, within `limits`, and remove VMs that have
-   been empty for `consolidateAfter`.
+3. **Delete** VMs above the wanted number: power them off, destroy them with their
+   disks, delete their ISOs. (Draining Kubernetes nodes first is planned.)
+4. **Scale for pending pods** (planned; VMClaims whose CloudInitConfig joins
+   Kubernetes): add VMs for pods that can't be scheduled anywhere, within `limits`, and
+   remove VMs that have been empty for `consolidateAfter`.
+
+Each step checks Proxmox before acting, so a pass interrupted half-way, or an operator
+restart, picks up where it was.
 
 Proxmox isn't watched: besides reacting to Kubernetes changes, both controllers check
 every object again every `resyncPeriod` (5 minutes by default).
 
-## How VMs are tracked (planned)
+## How VMs are tracked
 
 Proxmox, not the VMClaim's status, is the source of truth for which VMs exist. Every VM
 the operator creates:
 
 - is in the operator's **resource pool**, the only place its token can create or
   delete VMs;
-- carries the Proxmox **tags** `pvekit` and the claim's name, which also make them easy
-  to find in the web UI;
-- has a **description** naming the VMClaim that owns it.
+- is named after its claim, `<claim>-<5 random characters>`;
+- carries the Proxmox **tags** `pvekit`, the claim's name and the CloudInitConfig's
+  tags, which also make it easy to find in the web UI;
+- has a **description** naming the Kubernetes cluster (the UID of its `kube-system`
+  namespace) and the VMClaim that own it.
 
 If the status is lost (a restore, a deleted and recreated claim), the operator finds
-its VMs again from these. It never deletes a VM it didn't create.
+its VMs again from these and adopts them. It never touches a VM whose description
+names another cluster or claim, so several clusters can share a pool.
 
-## How cloud-init gets in (planned)
+One moment escapes Proxmox: while a clone runs, the new VM isn't in the pool yet and
+the token can't see it. The operator records the VM's VMID in the claim's status
+*before* it starts the clone, and follows the clone through its task until the VM
+appears. A VMID is never cloned twice.
+
+## How cloud-init gets in
 
 The Proxmox API can't upload cloud-init snippets, so the operator builds a small ISO
-per VM with the NoCloud layout (`user-data`, `meta-data`, `network-config`, volume
-label `cidata`), uploads it to the CloudInitConfig's `isoStorage` on the VM's node and
-attaches it as a CD-ROM. It replaces the template's own cloud-init drive. Once the VM
-has booted the ISO is detached and deleted, since it may hold a bootstrap token.
+per VM with the NoCloud layout (`user-data` and `meta-data`, volume label `cidata`),
+uploads it to the CloudInitConfig's `isoStorage` on the VM's node as
+`pvekit-<vm>.iso`, and attaches it as the CD-ROM `ide2`, in place of the template's
+own cloud-init drive. Without `network-config`, cloud-init configures DHCP on the first
+interface. The ISO stays attached for the VM's life and is deleted with the VM.
 
 ## Safety
 

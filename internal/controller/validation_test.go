@@ -79,10 +79,23 @@ func TestCloudInitConfigDefaults(t *testing.T) {
 
 func TestVMClaimValidation(t *testing.T) {
 	tests := []struct {
-		name    string
-		mutate  func(*v1alpha1.VMClaimSpec)
-		wantErr string
+		name      string
+		claimName string
+		mutate    func(*v1alpha1.VMClaimSpec)
+		wantErr   string
 	}{
+		{
+			name:      "name with dots",
+			claimName: "web.example",
+			mutate:    func(*v1alpha1.VMClaimSpec) {},
+			wantErr:   "must be a DNS label of at most 57 characters",
+		},
+		{
+			name:      "name too long",
+			claimName: strings.Repeat("a", 58),
+			mutate:    func(*v1alpha1.VMClaimSpec) {},
+			wantErr:   "must be a DNS label of at most 57 characters",
+		},
 		{name: "valid", mutate: func(*v1alpha1.VMClaimSpec) {}},
 		{
 			name: "replicas above maxVMs",
@@ -111,6 +124,9 @@ func TestVMClaimValidation(t *testing.T) {
 	for i, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			claim := validVMClaim(fmt.Sprintf("validation-vmc-%d", i), "any")
+			if tt.claimName != "" {
+				claim.Name = tt.claimName
+			}
 			tt.mutate(&claim.Spec)
 			err := k8sClient.Create(context.Background(), claim)
 			if err == nil {

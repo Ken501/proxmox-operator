@@ -118,17 +118,16 @@ func IsStatus(err error, code int) bool {
 // do calls the API. GET and DELETE send params in the query string, POST and PUT as
 // a form. The response's `data` field is decoded into out, which may be nil.
 func (c *Client) do(ctx context.Context, method, path string, params url.Values, out any) error {
-	u := *c.base
-	u.Path += path
+	target := c.url(path)
 	var body io.Reader
 	if len(params) > 0 {
 		if method == http.MethodGet || method == http.MethodDelete {
-			u.RawQuery = params.Encode()
+			target += "?" + params.Encode()
 		} else {
 			body = strings.NewReader(params.Encode())
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return err
 	}
@@ -138,6 +137,11 @@ func (c *Client) do(ctx context.Context, method, path string, params url.Values,
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	return c.send(req, path, out)
+}
+
+// url returns the full URL of an API path whose parts are already escaped.
+func (c *Client) url(path string) string {
+	return c.base.String() + path
 }
 
 // send sends req and decodes the response.

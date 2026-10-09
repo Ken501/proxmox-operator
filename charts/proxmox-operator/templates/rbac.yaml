@@ -7,11 +7,23 @@ metadata:
     {{- include "proxmox-operator.labels" . | nindent 4 }}
 rules:
   - apiGroups: ["pvekit.dev"]
-    resources: ["cloudinitconfigs", "vmclaims"]
+    resources: ["cloudinitconfigs"]
     verbs: ["get", "list", "watch"]
+  # update: the finalizer that deletes a claim's VMs before the claim
+  - apiGroups: ["pvekit.dev"]
+    resources: ["vmclaims"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["pvekit.dev"]
+    resources: ["vmclaims/finalizers"]
+    verbs: ["update"]
   - apiGroups: ["pvekit.dev"]
     resources: ["cloudinitconfigs/status", "vmclaims/status"]
     verbs: ["get", "patch", "update"]
+  # The kube-system namespace's UID identifies the cluster in the VMs it owns.
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    resourceNames: ["kube-system"]
+    verbs: ["get"]
   - apiGroups: ["", "events.k8s.io"]
     resources: ["events"]
     verbs: ["create", "patch"]

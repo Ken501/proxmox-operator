@@ -1,0 +1,390 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Ken501/proxmox-operator/internal/proxmox"
+)
+
+// fakeProxmox is an in-memory Proxmox cluster. It behaves like the real API where the
+// operator depends on it: clones run until completeClones, a clone joins its pool
+// only when it finishes, and VMs outside a pool are invisible to the token.
+type fakeProxmox struct {
+	mu       sync.Mutex
+	nodes    []proxmox.Resource
+	storages []proxmox.Storage
+	vms      map[int]*fakeVM
+	// extra are listed as they are, for example containers.
+	extra []proxmox.Resource
+	isos  map[string][]byte // node/volid → content
+	tasks map[string]proxmox.TaskStatus
+	// err fails every call; cloneErr fails clones.
+	err, cloneErr error
+	// instantClone finishes clones immediately.
+	instantClone bool
+	calls        []string
+	nextTask     int
+}
+
+type fakeVM struct {
+	vmid     int
+	node     string
+	pool     string
+	running  bool
+	template bool
+	// hidden VMs exist but the token can't see them, like VMs of other users.
+	hidden bool
+	// clonePool is the pool a clone in flight joins when it finishes.
+	clonePool string
+	cloneTask string
+	cfg       proxmox.VMConfig
+}
+
+func (v *fakeVM) visible() bool { return !v.hidden && (v.template || v.pool != "") }
+
+// newFakeProxmox returns three online nodes, a template named ubuntu-24.04 on pve1
+// (9000) and pve2 (9001), and the storages local (iso) and local-lvm (images).
+func newFakeProxmox() *fakeProxmox {
+	f := &fakeProxmox{
+		nodes: []proxmox.Resource{
+			{ID: "node/pve1", Type: "node", Node: "pve1", Status: "online", MaxMem: 32 << 30, Mem: 8 << 30},
+			{ID: "node/pve2", Type: "node", Node: "pve2", Status: "online", MaxMem: 32 << 30, Mem: 4 << 30},
+			{ID: "node/pve3", Type: "node", Node: "pve3", Status: "online", MaxMem: 32 << 30, Mem: 16 << 30},
+		},
+		storages: []proxmox.Storage{
+			{Storage: "local", Type: "dir", Content: "iso,vztmpl,backup"},
+			{Storage: "local-lvm", Type: "lvmthin", Content: "images,rootdir"},
+		},
+		vms:   map[int]*fakeVM{},
+		isos:  map[string][]byte{},
+		tasks: map[string]proxmox.TaskStatus{},
+		extra: []proxmox.Resource{{ID: "lxc/101", Type: "lxc", Node: "pve3", VMID: 101, Name: "other"}},
+	}
+	for vmid, node := range map[int]string{9000: "pve1", 9001: "pve2"} {
+		f.vms[vmid] = &fakeVM{vmid: vmid, node: node, template: true, cfg: proxmox.VMConfig{
+			"name":     "ubuntu-24.04",
+			"template": "1",
+			"cores":    "1",
+			"memory":   "1024",
+			"scsi0":    fmt.Sprintf("local-lvm:base-%d-disk-0,size=3584M", vmid),
+			"ide2":     fmt.Sprintf("local-lvm:vm-%d-cloudinit,media=cdrom", vmid),
+			"boot":     "order=scsi0;ide2;net0",
+			"net0":     "virtio=BC:24:11:00:00:01,bridge=vmbr0,tag=70",
+			"agent":    "enabled=1",
+		}}
+	}
+	f.vms[100] = &fakeVM{vmid: 100, node: "pve1", pool: "other", cfg: proxmox.VMConfig{"name": "ubuntu-24.04"}}
+	return f
+}
+
+func (f *fakeProxmox) call(format string, args ...any) error {
+	f.calls = append(f.calls, fmt.Sprintf(format, args...))
+	return f.err
+}
+
+// task records a task that finished successfully.
+func (f *fakeProxmox) task(kind string, node string) string {
+	f.nextTask++
+	upid := fmt.Sprintf("UPID:%s:%08X:00000000:00000000:%s:0:test@pve!t:", node, f.nextTask, kind)
+	f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: "OK"}
+	return upid
+}
+
+func notFound(what string) error {
+	return &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: what + " does not exist"}
+}
+
+// vm returns a VM the token may act on.
+func (f *fakeProxmox) vm(node string, vmid int) (*fakeVM, error) {
+	v, ok := f.vms[vmid]
+	if !ok || v.node != node {
+		return nil, notFound(fmt.Sprintf("Configuration file 'nodes/%s/qemu-server/%d.conf'", node, vmid))
+	}
+	if !v.visible() {
+		return nil, &proxmox.APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed"}
+	}
+	return v, nil
+}
+
+func (f *fakeProxmox) Resources(_ context.Context, typ proxmox.ResourceType) ([]proxmox.Resource, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("Resources %s", typ); err != nil {
+		return nil, err
+	}
+	switch typ {
+	case proxmox.ResourceNode:
+		return slices.Clone(f.nodes), nil
+	case proxmox.ResourceVM:
+		var out []proxmox.Resource
+		for _, id := range slices.Sorted(maps.Keys(f.vms)) {
+			v := f.vms[id]
+			if !v.visible() {
+				continue
+			}
+			status := "stopped"
+			if v.running {
+				status = "running"
+			}
+			tpl := proxmox.Int(0)
+			if v.template {
+				tpl = 1
+			}
+			out = append(out, proxmox.Resource{ID: fmt.Sprintf("qemu/%d", id), Type: "qemu", Node: v.node, VMID: proxmox.Int(id),
+				Name: v.cfg["name"], Template: tpl, Pool: v.pool, Status: status, Tags: v.cfg["tags"]})
+		}
+		return append(out, f.extra...), nil
+	}
+	return nil, nil
+}
+
+func (f *fakeProxmox) Storages(context.Context) ([]proxmox.Storage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("Storages"); err != nil {
+		return nil, err
+	}
+	return slices.Clone(f.storages), nil
+}
+
+func (f *fakeProxmox) NextID(context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := 100
+	for f.vms[id] != nil {
+		id++
+	}
+	return id, f.call("NextID")
+}
+
+func (f *fakeProxmox) VMIDFree(_ context.Context, vmid int) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.vms[vmid] == nil, f.call("VMIDFree %d", vmid)
+}
+
+func (f *fakeProxmox) VMConfig(_ context.Context, node string, vmid int) (proxmox.VMConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("VMConfig %d", vmid); err != nil {
+		return nil, err
+	}
+	v, err := f.vm(node, vmid)
+	if err != nil {
+		return nil, err
+	}
+	return maps.Clone(v.cfg), nil
+}
+
+func (f *fakeProxmox) UpdateVMConfig(_ context.Context, node string, vmid int, params url.Values) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("UpdateVMConfig %d %s", vmid, params.Encode()); err != nil {
+		return err
+	}
+	v, err := f.vm(node, vmid)
+	if err != nil {
+		return err
+	}
+	for k := range params {
+		if k != "delete" {
+			v.cfg[k] = params.Get(k)
+		}
+	}
+	for _, k := range strings.Split(params.Get("delete"), ",") {
+		delete(v.cfg, k)
+	}
+	return nil
+}
+
+func (f *fakeProxmox) CloneVM(_ context.Context, node string, vmid int, opts proxmox.CloneOptions) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("CloneVM %d -> %d on %s", vmid, opts.NewID, opts.Target); err != nil {
+		return "", err
+	}
+	if f.cloneErr != nil {
+		return "", f.cloneErr
+	}
+	tpl, err := f.vm(node, vmid)
+	if err != nil {
+		return "", err
+	}
+	if f.vms[opts.NewID] != nil {
+		return "", &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: fmt.Sprintf("VM %d already exists", opts.NewID)}
+	}
+	target := node
+	if opts.Target != "" {
+		target = opts.Target
+	}
+	cfg := maps.Clone(tpl.cfg)
+	delete(cfg, "template")
+	cfg["name"], cfg["description"], cfg["lock"] = opts.Name, opts.Description, "clone"
+	cfg["scsi0"] = strings.Replace(cfg["scsi0"], fmt.Sprintf("base-%d", vmid), fmt.Sprintf("vm-%d", opts.NewID), 1)
+	cfg["ide2"] = fmt.Sprintf("%s:vm-%d-cloudinit,media=cdrom", opts.Storage, opts.NewID)
+	upid := f.task("qmclone", node)
+	f.tasks[upid] = proxmox.TaskStatus{Status: "running"}
+	f.vms[opts.NewID] = &fakeVM{vmid: opts.NewID, node: target, clonePool: opts.Pool, cloneTask: upid, cfg: cfg}
+	if f.instantClone {
+		f.finishClone(f.vms[opts.NewID])
+	}
+	return upid, nil
+}
+
+// completeClones finishes every clone in flight.
+func (f *fakeProxmox) completeClones() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, v := range f.vms {
+		if v.cfg["lock"] == "clone" {
+			f.finishClone(v)
+		}
+	}
+}
+
+func (f *fakeProxmox) finishClone(v *fakeVM) {
+	delete(v.cfg, "lock")
+	v.pool = v.clonePool
+	f.tasks[v.cloneTask] = proxmox.TaskStatus{Status: "stopped", ExitStatus: "OK"}
+}
+
+func (f *fakeProxmox) ResizeDisk(_ context.Context, node string, vmid int, disk, size string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("ResizeDisk %d %s %s", vmid, disk, size); err != nil {
+		return "", err
+	}
+	v, err := f.vm(node, vmid)
+	if err != nil {
+		return "", err
+	}
+	opts := strings.Split(v.cfg[disk], ",")
+	for i, o := range opts {
+		if strings.HasPrefix(o, "size=") {
+			opts[i] = "size=" + size
+		}
+	}
+	v.cfg[disk] = strings.Join(opts, ",")
+	return f.task("resize", node), nil
+}
+
+func (f *fakeProxmox) StartVM(_ context.Context, node string, vmid int) (string, error) {
+	return f.power(node, vmid, true)
+}
+
+func (f *fakeProxmox) StopVM(_ context.Context, node string, vmid int) (string, error) {
+	return f.power(node, vmid, false)
+}
+
+func (f *fakeProxmox) power(node string, vmid int, on bool) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("Power %d %v", vmid, on); err != nil {
+		return "", err
+	}
+	v, err := f.vm(node, vmid)
+	if err != nil {
+		return "", err
+	}
+	v.running = on
+	return f.task("qmstart", node), nil
+}
+
+func (f *fakeProxmox) DeleteVM(_ context.Context, node string, vmid int) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("DeleteVM %d", vmid); err != nil {
+		return "", err
+	}
+	v, err := f.vm(node, vmid)
+	if err != nil {
+		return "", err
+	}
+	if v.running {
+		return "", errors.New("VM is running")
+	}
+	delete(f.vms, vmid)
+	return f.task("qmdestroy", node), nil
+}
+
+func (f *fakeProxmox) StorageContent(_ context.Context, node, storage, content string) ([]proxmox.Volume, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("StorageContent %s %s", node, storage); err != nil {
+		return nil, err
+	}
+	var out []proxmox.Volume
+	for key, data := range f.isos {
+		n, volid, _ := strings.Cut(key, "/")
+		if n == node && strings.HasPrefix(volid, storage+":") {
+			out = append(out, proxmox.Volume{VolID: volid, Content: content, Size: proxmox.Int(len(data))})
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeProxmox) UploadISO(_ context.Context, node, storage, filename string, data []byte) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("UploadISO %s %s %s", node, storage, filename); err != nil {
+		return "", err
+	}
+	f.isos[node+"/"+storage+":iso/"+filename] = data
+	return f.task("imgcopy", node), nil
+}
+
+func (f *fakeProxmox) DeleteVolume(_ context.Context, node, storage, volid string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("DeleteVolume %s %s", node, volid); err != nil {
+		return "", err
+	}
+	if _, ok := f.isos[node+"/"+volid]; !ok {
+		return "", notFound("volume " + volid)
+	}
+	delete(f.isos, node+"/"+volid)
+	return "", nil
+}
+
+func (f *fakeProxmox) TaskStatus(_ context.Context, upid string) (proxmox.TaskStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ts, ok := f.tasks[upid]
+	if !ok {
+		return ts, notFound("task " + upid)
+	}
+	return ts, nil
+}
+
+func (f *fakeProxmox) WaitTask(ctx context.Context, upid string, _ time.Duration) error {
+	if upid == "" {
+		return nil
+	}
+	ts, err := f.TaskStatus(ctx, upid)
+	if err != nil {
+		return err
+	}
+	return ts.Err()
+}
+
+// clones counts the clones started.
+func (f *fakeProxmox) clones() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "CloneVM") {
+			n++
+		}
+	}
+	return n
+}

@@ -54,6 +54,10 @@ lint: golangci-lint ## Lint the code.
 test: setup-envtest ## Run the tests against a local API server.
 	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test ./... -coverprofile cover.out
 
+.PHONY: e2e
+e2e: setup-envtest ## Run the end-to-end test against a real Proxmox (creates VMs; see docs/development.md).
+	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -tags e2e ./test/e2e/ -v -count=1 -timeout 30m
+
 .PHONY: build
 build: ## Build the operator binary into ./bin.
 	go build -o $(LOCALBIN)/manager ./cmd

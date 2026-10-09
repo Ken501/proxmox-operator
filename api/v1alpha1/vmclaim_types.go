@@ -227,6 +227,7 @@ type VMClaimStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:subresource:scale:specpath=.spec.replicas,statuspath=.status.replicas
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 57 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="the name must be a DNS label of at most 57 characters: VM names add a 6-character suffix and are used as hostnames"
 // +kubebuilder:resource:scope=Cluster,shortName=vmc,categories=pvekit
 // +kubebuilder:printcolumn:name="Config",type=string,JSONPath=`.spec.cloudInitConfigRef.name`
 // +kubebuilder:printcolumn:name="Replicas",type=integer,JSONPath=`.spec.replicas`

@@ -93,8 +93,13 @@ user. The user has no password and can't log in to the web UI.
 | `/storage/<ISO storage>` | ProxmoxOperatorISO | `Datastore.AllocateTemplate` | upload cloud-init ISOs |
 | | | `Datastore.Allocate` | delete them again |
 | | | `Datastore.Audit` | check the storage |
-| `/sdn/zones/localnetwork/<bridge>[/<vlan>]` | ProxmoxOperatorNetwork | `SDN.Use` | attach VMs to the bridge (and VLAN) |
+| `/sdn/zones/localnetwork/<bridge>[/<vlan>]` | ProxmoxOperatorNetwork | `SDN.Use` | attach VMs to the bridge (and VLAN); see the note below |
 | `/nodes` | ProxmoxOperatorNodeAudit | `Sys.Audit` | read nodes' free memory to place VMs (read-only) |
+
+**Network note.** Proxmox checks `SDN.Use` for the template's network when cloning,
+before the operator sets the VM's own. If the template's `net0` uses another VLAN than
+the VMs, grant the role on that VLAN too, or on the whole bridge
+(`/sdn/zones/localnetwork/<bridge>`).
 
 Because VM rights apply to the pool, the token can't see or touch any VM outside it,
 and every VM it creates goes into it. The operator only ever deletes VMs it created,
