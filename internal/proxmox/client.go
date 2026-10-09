@@ -1,0 +1,183 @@
+// Package proxmox is a small client for the parts of the Proxmox VE API the operator
+// uses. It authenticates with an API token.
+package proxmox
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+// Config holds what the client needs to reach the Proxmox VE API.
+type Config struct {
+	// URL of the API, for example https://pve.example.com:8006. A path is ignored.
+	URL string
+	// TokenID is the API token's ID, `user@realm!token`.
+	TokenID string
+	// TokenSecret is the API token's secret.
+	TokenSecret string
+	// CAFile is a PEM file of CAs to trust besides the system ones.
+	CAFile string
+	// InsecureSkipVerify turns off TLS certificate verification.
+	InsecureSkipVerify bool
+	// Timeout of each request. Zero means 30 seconds.
+	Timeout time.Duration
+}
+
+// Client calls the Proxmox VE API.
+type Client struct {
+	base *url.URL
+	auth string
+	http *http.Client
+}
+
+// NewClient checks cfg and returns a client.
+func NewClient(cfg Config) (*Client, error) {
+	if cfg.URL == "" {
+		return nil, errors.New("proxmox: URL is required")
+	}
+	u, err := url.Parse(cfg.URL)
+	if err != nil {
+		return nil, fmt.Errorf("proxmox: parse URL: %w", err)
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return nil, fmt.Errorf("proxmox: URL %q must start with https://", cfg.URL)
+	}
+	if !strings.Contains(cfg.TokenID, "!") || !strings.Contains(cfg.TokenID, "@") {
+		return nil, fmt.Errorf("proxmox: token ID %q must look like user@realm!token", cfg.TokenID)
+	}
+	if cfg.TokenSecret == "" {
+		return nil, errors.New("proxmox: token secret is required")
+	}
+
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: cfg.InsecureSkipVerify} //nolint:gosec // opt-in, documented
+	if cfg.CAFile != "" {
+		pem, err := os.ReadFile(cfg.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("proxmox: read CA file: %w", err)
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("proxmox: no certificates found in %s", cfg.CAFile)
+		}
+		tlsConfig.RootCAs = pool
+	}
+	timeout := cfg.Timeout
+	if timeout == 0 {
+		timeout = 30 * time.Second
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = tlsConfig
+
+	base := &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/api2/json"}
+	return &Client{
+		base: base,
+		auth: "PVEAPIToken=" + cfg.TokenID + "=" + cfg.TokenSecret,
+		http: &http.Client{Transport: transport, Timeout: timeout},
+	}, nil
+}
+
+// APIError is an error response from the API.
+type APIError struct {
+	Method     string
+	Path       string
+	StatusCode int
+	// Message is the reason Proxmox puts in the status line, for example
+	// "Configuration file 'nodes/pve1/qemu-server/100.conf' does not exist".
+	Message string
+	// Errors are per-parameter validation errors.
+	Errors map[string]string
+}
+
+func (e *APIError) Error() string {
+	msg := fmt.Sprintf("proxmox: %s %s: %d %s", e.Method, e.Path, e.StatusCode, e.Message)
+	for param, err := range e.Errors {
+		msg += fmt.Sprintf("; %s: %s", param, strings.TrimSpace(err))
+	}
+	return msg
+}
+
+// IsStatus reports whether err is an APIError with the given HTTP status code.
+func IsStatus(err error, code int) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == code
+}
+
+// do calls the API. GET and DELETE send params in the query string, POST and PUT as
+// a form. The response's `data` field is decoded into out, which may be nil.
+func (c *Client) do(ctx context.Context, method, path string, params url.Values, out any) error {
+	u := *c.base
+	u.Path += path
+	var body io.Reader
+	if len(params) > 0 {
+		if method == http.MethodGet || method == http.MethodDelete {
+			u.RawQuery = params.Encode()
+		} else {
+			body = strings.NewReader(params.Encode())
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", c.auth)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	return c.send(req, path, out)
+}
+
+// send sends req and decodes the response.
+func (c *Client) send(req *http.Request, path string, out any) error {
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("proxmox: %s %s: %w", req.Method, path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return fmt.Errorf("proxmox: %s %s: read response: %w", req.Method, path, err)
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		apiErr := &APIError{
+			Method:     req.Method,
+			Path:       path,
+			StatusCode: resp.StatusCode,
+			Message:    strings.TrimSpace(strings.TrimPrefix(resp.Status, fmt.Sprint(resp.StatusCode))),
+		}
+		var envelope struct {
+			Errors map[string]string `json:"errors"`
+		}
+		if json.Unmarshal(raw, &envelope) == nil {
+			apiErr.Errors = envelope.Errors
+		}
+		return apiErr
+	}
+	if out == nil {
+		return nil
+	}
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return fmt.Errorf("proxmox: %s %s: decode response: %w", req.Method, path, err)
+	}
+	if err := json.Unmarshal(envelope.Data, out); err != nil {
+		return fmt.Errorf("proxmox: %s %s: decode data: %w", req.Method, path, err)
+	}
+	return nil
+}

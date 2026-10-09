@@ -1,0 +1,61 @@
+# What the operator may do cluster-wide.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["pvekit.dev"]
+    resources: ["cloudinitconfigs", "vmclaims"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["pvekit.dev"]
+    resources: ["cloudinitconfigs/status", "vmclaims/status"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: ["", "events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "proxmox-operator.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "proxmox-operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Leader election, in the release namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "proxmox-operator.fullname" . }}-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "proxmox-operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}

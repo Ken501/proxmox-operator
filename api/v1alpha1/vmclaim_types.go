@@ -1,0 +1,250 @@
+package v1alpha1
+
+import (
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// VMClaimSpec describes a pool of identical Proxmox VMs.
+// +kubebuilder:validation:XValidation:rule="!has(self.limits) || !has(self.limits.maxVMs) || !has(self.replicas) || self.replicas <= self.limits.maxVMs",message="replicas must not exceed limits.maxVMs"
+type VMClaimSpec struct {
+	// CloudInitConfigRef names the CloudInitConfig the VMs are built from.
+	CloudInitConfigRef CloudInitConfigReference `json:"cloudInitConfigRef"`
+
+	// Replicas is the number of VMs the operator always keeps. When the
+	// CloudInitConfig joins VMs to Kubernetes, the operator adds VMs above this
+	// number for pods that can't be scheduled, up to Limits, and removes them again
+	// once they are empty. Otherwise the pool has exactly this many VMs.
+	// +kubebuilder:default=0
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Replicas *int32 `json:"replicas,omitempty"`
+
+	// Limits cap the pool's total size. The operator never creates a VM that would
+	// take the pool over any of them.
+	// +optional
+	Limits *Limits `json:"limits,omitempty"`
+
+	// VM is the size of every VM in the pool.
+	VM VMSpec `json:"vm"`
+
+	// Placement chooses the Proxmox nodes the VMs run on.
+	// +optional
+	Placement Placement `json:"placement,omitempty"`
+
+	// Kubernetes sets the labels and taints of the nodes the VMs register as. It
+	// only applies when the CloudInitConfig joins VMs to Kubernetes.
+	// +optional
+	Kubernetes *KubernetesNode `json:"kubernetes,omitempty"`
+
+	// Disruption controls when the operator removes VMs it added for pending pods.
+	// +kubebuilder:default={}
+	// +optional
+	Disruption Disruption `json:"disruption,omitempty"`
+}
+
+// CloudInitConfigReference names a CloudInitConfig.
+type CloudInitConfigReference struct {
+	// Name of the CloudInitConfig.
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+}
+
+// Limits cap the total size of a pool. Unset fields have no limit.
+type Limits struct {
+	// MaxVMs is the most VMs the pool may have.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MaxVMs *int32 `json:"maxVMs,omitempty"`
+
+	// Cores is the most CPU cores the pool's VMs may have in total.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Cores *int32 `json:"cores,omitempty"`
+
+	// Memory is the most memory the pool's VMs may have in total.
+	// +optional
+	Memory *resource.Quantity `json:"memory,omitempty"`
+}
+
+// VMSpec is the size and hardware of a VM.
+type VMSpec struct {
+	// Cores is the number of CPU cores.
+	// +kubebuilder:default=2
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=512
+	// +optional
+	Cores int32 `json:"cores,omitempty"`
+
+	// Memory is the VM's memory, a whole number of MiB (for example `4Gi` or
+	// `3072Mi`).
+	Memory resource.Quantity `json:"memory"`
+
+	// DiskSize grows the template's boot disk to this size. Disks are never shrunk;
+	// when unset or smaller than the template's disk, the disk keeps its size.
+	// +optional
+	DiskSize *resource.Quantity `json:"diskSize,omitempty"`
+
+	// CPUType is the Proxmox CPU type, for example `host` or `x86-64-v2-AES`. When
+	// unset, the template's CPU type is kept.
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	CPUType string `json:"cpuType,omitempty"`
+
+	// StartOnBoot starts the VM when its Proxmox node boots.
+	// +kubebuilder:default=true
+	// +optional
+	StartOnBoot *bool `json:"startOnBoot,omitempty"`
+}
+
+// Placement chooses the Proxmox nodes VMs run on.
+type Placement struct {
+	// Nodes are the Proxmox nodes VMs may run on. When empty, any node the operator
+	// can see may be used. The operator spreads a pool's VMs across these nodes,
+	// preferring the node with the most free memory.
+	// +listType=set
+	// +optional
+	Nodes []string `json:"nodes,omitempty"`
+}
+
+// KubernetesNode sets the labels and taints of the nodes VMs register as.
+type KubernetesNode struct {
+	// Labels are added to every node.
+	// +optional
+	Labels map[string]string `json:"labels,omitempty"`
+
+	// Taints are added to every node.
+	// +optional
+	Taints []corev1.Taint `json:"taints,omitempty"`
+}
+
+// Disruption controls when the operator removes VMs it added for pending pods.
+type Disruption struct {
+	// ConsolidateAfter is how long a node must run nothing but DaemonSet pods before
+	// the operator drains it and deletes its VM. The pool never shrinks below
+	// Replicas. `Never` turns scale-down off.
+	// +kubebuilder:default="5m"
+	// +kubebuilder:validation:Pattern=`^(([0-9]+(s|m|h))+|Never)$`
+	// +optional
+	ConsolidateAfter string `json:"consolidateAfter,omitempty"`
+}
+
+// VMPhase is where a VM is in its life.
+// +kubebuilder:validation:Enum=Creating;Starting;Joining;Ready;Deleting;Failed
+type VMPhase string
+
+const (
+	// VMPhaseCreating means the VM is being cloned and configured.
+	VMPhaseCreating VMPhase = "Creating"
+	// VMPhaseStarting means the VM has been started and is booting.
+	VMPhaseStarting VMPhase = "Starting"
+	// VMPhaseJoining means the VM is running and joining Kubernetes.
+	VMPhaseJoining VMPhase = "Joining"
+	// VMPhaseReady means the VM is running and, when it joins Kubernetes, its node is
+	// Ready.
+	VMPhaseReady VMPhase = "Ready"
+	// VMPhaseDeleting means the VM is being drained and deleted.
+	VMPhaseDeleting VMPhase = "Deleting"
+	// VMPhaseFailed means the VM could not be created or started; see its message.
+	VMPhaseFailed VMPhase = "Failed"
+)
+
+// VMStatus is the observed state of one VM in a pool.
+type VMStatus struct {
+	// Name of the VM in Proxmox. It is also the hostname and, when the VM joins
+	// Kubernetes, the node name.
+	Name string `json:"name"`
+
+	// VMID of the VM in Proxmox.
+	VMID int32 `json:"vmid"`
+
+	// Node is the Proxmox node the VM runs on.
+	Node string `json:"node"`
+
+	// Phase is where the VM is in its life.
+	Phase VMPhase `json:"phase"`
+
+	// NodeName is the name of the Kubernetes node the VM registered as.
+	// +optional
+	NodeName string `json:"nodeName,omitempty"`
+
+	// CreatedAt is when the operator created the VM.
+	// +optional
+	CreatedAt *metav1.Time `json:"createdAt,omitempty"`
+
+	// Message explains the phase, for example why the VM failed.
+	// +optional
+	Message string `json:"message,omitempty"`
+}
+
+// PoolResources are the resources a pool's VMs have in total.
+type PoolResources struct {
+	// Cores is the total number of CPU cores.
+	Cores int32 `json:"cores"`
+
+	// Memory is the total memory.
+	Memory resource.Quantity `json:"memory"`
+}
+
+// VMClaimStatus is the observed state of a VMClaim.
+type VMClaimStatus struct {
+	// Replicas is the number of VMs in the pool, in any phase.
+	// +optional
+	Replicas int32 `json:"replicas"`
+
+	// ReadyReplicas is the number of VMs in the Ready phase.
+	// +optional
+	ReadyReplicas int32 `json:"readyReplicas"`
+
+	// Resources are the resources the pool's VMs have in total; Limits are checked
+	// against them.
+	// +optional
+	Resources *PoolResources `json:"resources,omitempty"`
+
+	// VMs are the pool's VMs.
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	VMs []VMStatus `json:"vms,omitempty"`
+
+	// Conditions describe the pool's state. `Ready` is true when every VM is Ready
+	// and the pool has at least Replicas VMs.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// ObservedGeneration is the generation the status was computed for.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+}
+
+// VMClaim is a pool of identical Proxmox VMs built from a CloudInitConfig. The
+// operator keeps Replicas VMs and, when the VMs join Kubernetes, adds and removes VMs
+// for pending pods within Limits. It is the operator's counterpart to Karpenter's
+// NodePool.
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:subresource:scale:specpath=.spec.replicas,statuspath=.status.replicas
+// +kubebuilder:resource:scope=Cluster,shortName=vmc,categories=pvekit
+// +kubebuilder:printcolumn:name="Config",type=string,JSONPath=`.spec.cloudInitConfigRef.name`
+// +kubebuilder:printcolumn:name="Replicas",type=integer,JSONPath=`.spec.replicas`
+// +kubebuilder:printcolumn:name="VMs",type=integer,JSONPath=`.status.replicas`
+// +kubebuilder:printcolumn:name="Ready",type=integer,JSONPath=`.status.readyReplicas`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+type VMClaim struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   VMClaimSpec   `json:"spec,omitempty"`
+	Status VMClaimStatus `json:"status,omitempty"`
+}
+
+// VMClaimList is a list of VMClaims.
+// +kubebuilder:object:root=true
+type VMClaimList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []VMClaim `json:"items"`
+}

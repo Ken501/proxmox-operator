@@ -1,0 +1,16 @@
+apiVersion: v2
+name: proxmox-operator
+description: Kubernetes operator that creates Proxmox VE VMs, Karpenter style
+type: application
+# The Publish workflow sets both versions from the release tag. From a checkout, the
+# chart installs the image built from main.
+version: 0.0.0-main
+appVersion: main
+home: https://github.com/Ken501/proxmox-operator
+sources:
+  - https://github.com/Ken501/proxmox-operator
+keywords:
+  - proxmox
+  - operator
+  - autoscaling
+  - cloud-init

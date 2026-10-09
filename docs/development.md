@@ -1,0 +1,109 @@
+# Development
+
+## Prerequisites
+
+- Go 1.26 or later
+- `make`, `git`
+- Helm, to lint the chart
+- Docker with buildx, only to build the image locally
+
+`make` installs everything else (controller-gen, crd-ref-docs, golangci-lint,
+setup-envtest) into `./bin` at pinned versions. `make help` lists the targets.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `api/v1alpha1/` | the CRD types; their comments and `+kubebuilder` markers become the CRDs and the API reference |
+| `cmd/` | the operator's `main` |
+| `internal/controller/` | the reconcilers and their tests |
+| `internal/proxmox/` | the Proxmox VE API client |
+| `charts/proxmox-operator/` | the Helm chart; `crds/` is generated |
+| `docs/` | this documentation; `reference/api.md` is generated |
+| `hack/` | generator configuration |
+
+## Changing the API
+
+Every change to `api/` must update the generated files and the docs in the same pull
+request:
+
+1. Edit the types in `api/v1alpha1/`. The doc comment of each field is its user-facing
+   description: say what it does, its unit and default, and what happens when it's
+   unset. Add validation as `+kubebuilder` markers or CEL rules
+   (`+kubebuilder:validation:XValidation`).
+2. Run `make generate`. It rewrites the DeepCopy code, the CRDs in
+   `charts/proxmox-operator/crds/` and `docs/reference/api.md`.
+3. Update the concept page of the resource (`docs/concepts/cloudinitconfig.md` or
+   `docs/concepts/vmclaim.md`): examples, the field's section, conditions and the
+   validation list.
+4. Add tests: validation rules and defaults go in `internal/controller/validation_test.go`,
+   which runs them against a real API server.
+
+CI runs `make verify`, which fails when the generated files don't match the types.
+
+## Testing
+
+```bash
+make test
+```
+
+Tests run against a real kube-apiserver and etcd started by
+[envtest](https://book.kubebuilder.io/reference/envtest), so CRD validation, defaults and
+the status subresource behave as in a cluster. Proxmox is replaced by a fake
+(`fakeProxmox` in `internal/controller/suite_test.go`); the client itself is tested
+against an `httptest` server.
+
+```bash
+make lint        # golangci-lint
+make helm-lint   # lint and render the chart
+```
+
+## Running the operator locally
+
+The operator can run on your machine against any cluster in your kubeconfig and a real
+Proxmox:
+
+```bash
+kubectl apply --server-side -f charts/proxmox-operator/crds/
+export PROXMOX_URL=https://pve.example.com:8006
+export PROXMOX_TOKEN_ID='proxmox-operator@pve!operator'
+export PROXMOX_TOKEN_SECRET=...
+make run ARGS=--zap-devel
+```
+
+Use a test cluster: a running operator acts on every VMClaim it sees.
+
+## Building the image
+
+```bash
+make docker-build IMG=ghcr.io/<you>/proxmox-operator:dev
+```
+
+The Dockerfile cross-compiles, so `docker buildx build --platform linux/amd64,linux/arm64 .`
+needs no emulation.
+
+## Pull requests
+
+- One topic per pull request, with tests and docs.
+- Add exactly one release label (see [Releases](#releases)).
+- CI must pass: generated files, lint, tests, the chart and the image build.
+
+## Releases
+
+Every merge to `main` makes a release, picked by the pull request's label:
+
+| Label | Bump | When |
+|---|---|---|
+| `release:major` | `v1.4.2` → `v2.0.0` | breaking change |
+| `release:minor` | `v1.4.2` → `v1.5.0` | new feature |
+| `release:patch` | `v1.4.2` → `v1.4.3` | bug fix or CVE patch; also the default |
+| `release:skip` | none | docs or CI only |
+
+The [Release](../.github/workflows/release.yml) workflow tags `vX.Y.Z` and publishes
+the GitHub Release. The [Publish](../.github/workflows/publish.yml) workflow then
+pushes:
+
+| Artifact | Tags |
+|---|---|
+| `ghcr.io/ken501/proxmox-operator` | `vX.Y.Z`, `latest`, and on every merge `main` and `sha-<commit>` |
+| `oci://ghcr.io/ken501/charts/proxmox-operator` | `X.Y.Z` (appVersion `vX.Y.Z`) |

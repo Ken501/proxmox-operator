@@ -1,0 +1,88 @@
+# Default values for proxmox-operator. docs/reference/configuration.md describes them.
+
+# -- Operator replicas. Only the elected leader reconciles; more replicas only make
+# failover faster.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/ken501/proxmox-operator
+  # -- Image tag. Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+proxmox:
+  # -- URL of the Proxmox VE API, for example https://pve.example.com:8006. Required.
+  url: ""
+  # -- Name of a Secret in the release namespace with the keys `tokenID`
+  # (user@realm!token) and `tokenSecret`. Required; the chart never creates it.
+  existingSecret: ""
+  # -- Name of a ConfigMap in the release namespace whose `ca.crt` key holds the CA
+  # that signed the API's certificate. Use it for self-signed certificates.
+  caConfigMap: ""
+  # -- Turn off TLS verification. Prefer caConfigMap.
+  insecureSkipVerify: false
+
+# -- How often objects are checked against Proxmox again when nothing changed in
+# Kubernetes.
+resyncPeriod: 5m
+
+# -- Log level: debug, info or error.
+logLevel: info
+
+serviceAccount:
+  create: true
+  # -- Name of the ServiceAccount. Defaults to the release's full name.
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+
+# -- Keeps the operator off the nodes it creates, so it never deletes the VM it
+# runs on.
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: pvekit.dev/vmclaim
+              operator: DoesNotExist
+
+metrics:
+  # -- Serve Prometheus metrics and create a Service for them.
+  enabled: true
+  port: 8080
+  serviceMonitor:
+    # -- Create a ServiceMonitor (needs the Prometheus Operator CRDs).
+    enabled: false
+    interval: 30s
+    labels: {}

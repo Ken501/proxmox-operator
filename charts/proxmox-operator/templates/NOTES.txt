@@ -1,0 +1,7 @@
+proxmox-operator {{ .Chart.AppVersion }} is installed in {{ .Release.Namespace }}.
+
+Check that it reached Proxmox:
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "proxmox-operator.fullname" . }} | grep -i proxmox
+
+Then create a CloudInitConfig and a VMClaim:
+  https://github.com/Ken501/proxmox-operator/blob/main/docs/getting-started/quickstart.md

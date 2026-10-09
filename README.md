@@ -1,0 +1,105 @@
+# proxmox-operator
+
+A Kubernetes operator that creates and manages [Proxmox VE](https://www.proxmox.com/en/proxmox-virtual-environment)
+virtual machines from custom resources, inspired by [Karpenter](https://karpenter.sh).
+
+You describe once how VMs are built (a template, storage, network and cloud-init) in a
+**CloudInitConfig**, and pools of VMs in **VMClaims**. The operator keeps each pool at
+its size, and for pools that join your cluster, adds nodes when pods can't be scheduled
+and removes them when they are empty.
+
+```yaml
+apiVersion: pvekit.dev/v1alpha1
+kind: CloudInitConfig
+metadata:
+  name: ubuntu
+spec:
+  template:
+    name: ubuntu-24.04
+  storage: local-lvm
+  isoStorage: operator-cloudinit
+  network:
+    bridge: vmbr0
+---
+apiVersion: pvekit.dev/v1alpha1
+kind: VMClaim
+metadata:
+  name: web
+spec:
+  cloudInitConfigRef:
+    name: ubuntu
+  replicas: 2
+  vm:
+    cores: 2
+    memory: 4Gi
+    diskSize: 32Gi
+```
+
+| Karpenter | proxmox-operator |
+|---|---|
+| NodePool | VMClaim |
+| EC2NodeClass | CloudInitConfig |
+| AMI | Proxmox VM template |
+| Zones | Proxmox nodes |
+
+## Status
+
+Early development; the API is `v1alpha1`. Today the operator installs its CRDs,
+validates both resources and checks them against Proxmox. Creating VMs, cloud-init
+delivery, joining Kubernetes and scaling for pending pods are next. The
+[project status](docs/README.md#project-status) tracks each feature.
+
+## Getting started
+
+1. [Prepare Proxmox](docs/getting-started/proxmox-setup.md): a least-privilege user and
+   API token.
+2. [Install the operator](docs/getting-started/installation.md):
+
+   ```bash
+   kubectl create namespace proxmox-operator
+   kubectl -n proxmox-operator create secret generic proxmox-credentials \
+     --from-literal=tokenID='proxmox-operator@pve!operator' \
+     --from-literal=tokenSecret='<secret>'
+   helm install proxmox-operator oci://ghcr.io/ken501/charts/proxmox-operator \
+     --namespace proxmox-operator \
+     --set proxmox.url=https://pve.example.com:8006 \
+     --set proxmox.existingSecret=proxmox-credentials
+   ```
+
+3. [Quickstart](docs/getting-started/quickstart.md): your first CloudInitConfig and
+   VMClaim.
+
+The [documentation](docs/README.md) covers the concepts, every field of both resources,
+and configuration.
+
+## Contributing
+
+Issues and pull requests are welcome. [docs/development.md](docs/development.md) explains
+how to build, test and change the API.
+
+## Versioning
+
+Releases follow [semantic versioning](https://semver.org) and are made by the
+[Release](.github/workflows/release.yml) workflow on every push to `main`. The merged pull
+request's label picks the bump:
+
+| Label | Bump | When |
+|---|---|---|
+| `release:major` | `v1.4.2` → `v2.0.0` | Breaking change: something removed, renamed or behaving differently |
+| `release:minor` | `v1.4.2` → `v1.5.0` | New feature |
+| `release:patch` | `v1.4.2` → `v1.4.3` | Bug fix or CVE patch. Also used when no label is set |
+| `release:skip` | none | Docs or CI only |
+
+The workflow creates the tag `vX.Y.Z` on the merge commit, bumping the highest existing
+`vX.Y.Z` tag (the first release is `v1.0.0` when there's none), moves the major tag `vX`
+to it, and publishes a GitHub Release with generated notes. Releases run one at a time in
+merge order, and re-running one for an already-tagged commit does nothing. Never create,
+move or delete these tags by hand.
+
+Each release publishes the image `ghcr.io/ken501/proxmox-operator:vX.Y.Z` and the Helm
+chart `oci://ghcr.io/ken501/charts/proxmox-operator` version `X.Y.Z`; every merge also
+refreshes the `main` image.
+
+## License
+
+[GPL-3.0](LICENSE)

@@ -1,0 +1,385 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: vmclaims.pvekit.dev
+spec:
+  group: pvekit.dev
+  names:
+    categories:
+    - pvekit
+    kind: VMClaim
+    listKind: VMClaimList
+    plural: vmclaims
+    shortNames:
+    - vmc
+    singular: vmclaim
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.cloudInitConfigRef.name
+      name: Config
+      type: string
+    - jsonPath: .spec.replicas
+      name: Replicas
+      type: integer
+    - jsonPath: .status.replicas
+      name: VMs
+      type: integer
+    - jsonPath: .status.readyReplicas
+      name: Ready
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          VMClaim is a pool of identical Proxmox VMs built from a CloudInitConfig. The
+          operator keeps Replicas VMs and, when the VMs join Kubernetes, adds and removes VMs
+          for pending pods within Limits. It is the operator's counterpart to Karpenter's
+          NodePool.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: VMClaimSpec describes a pool of identical Proxmox VMs.
+            properties:
+              cloudInitConfigRef:
+                description: CloudInitConfigRef names the CloudInitConfig the VMs
+                  are built from.
+                properties:
+                  name:
+                    description: Name of the CloudInitConfig.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              disruption:
+                default: {}
+                description: Disruption controls when the operator removes VMs it
+                  added for pending pods.
+                properties:
+                  consolidateAfter:
+                    default: 5m
+                    description: |-
+                      ConsolidateAfter is how long a node must run nothing but DaemonSet pods before
+                      the operator drains it and deletes its VM. The pool never shrinks below
+                      Replicas. `Never` turns scale-down off.
+                    pattern: ^(([0-9]+(s|m|h))+|Never)$
+                    type: string
+                type: object
+              kubernetes:
+                description: |-
+                  Kubernetes sets the labels and taints of the nodes the VMs register as. It
+                  only applies when the CloudInitConfig joins VMs to Kubernetes.
+                properties:
+                  labels:
+                    additionalProperties:
+                      type: string
+                    description: Labels are added to every node.
+                    type: object
+                  taints:
+                    description: Taints are added to every node.
+                    items:
+                      description: |-
+                        The node this Taint is attached to has the "effect" on
+                        any pod that does not tolerate the Taint.
+                      properties:
+                        effect:
+                          description: |-
+                            Required. The effect of the taint on pods
+                            that do not tolerate the taint.
+                            Valid effects are NoSchedule, PreferNoSchedule and NoExecute.
+                          type: string
+                        key:
+                          description: Required. The taint key to be applied to a
+                            node.
+                          type: string
+                        timeAdded:
+                          description: TimeAdded represents the time at which the
+                            taint was added.
+                          format: date-time
+                          type: string
+                        value:
+                          description: The taint value corresponding to the taint
+                            key.
+                          type: string
+                      required:
+                      - effect
+                      - key
+                      type: object
+                    type: array
+                type: object
+              limits:
+                description: |-
+                  Limits cap the pool's total size. The operator never creates a VM that would
+                  take the pool over any of them.
+                properties:
+                  cores:
+                    description: Cores is the most CPU cores the pool's VMs may have
+                      in total.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  maxVMs:
+                    description: MaxVMs is the most VMs the pool may have.
+                    format: int32
+                    minimum: 0
+                    type: integer
+                  memory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Memory is the most memory the pool's VMs may have
+                      in total.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                type: object
+              placement:
+                description: Placement chooses the Proxmox nodes the VMs run on.
+                properties:
+                  nodes:
+                    description: |-
+                      Nodes are the Proxmox nodes VMs may run on. When empty, any node the operator
+                      can see may be used. The operator spreads a pool's VMs across these nodes,
+                      preferring the node with the most free memory.
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: set
+                type: object
+              replicas:
+                default: 0
+                description: |-
+                  Replicas is the number of VMs the operator always keeps. When the
+                  CloudInitConfig joins VMs to Kubernetes, the operator adds VMs above this
+                  number for pods that can't be scheduled, up to Limits, and removes them again
+                  once they are empty. Otherwise the pool has exactly this many VMs.
+                format: int32
+                minimum: 0
+                type: integer
+              vm:
+                description: VM is the size of every VM in the pool.
+                properties:
+                  cores:
+                    default: 2
+                    description: Cores is the number of CPU cores.
+                    format: int32
+                    maximum: 512
+                    minimum: 1
+                    type: integer
+                  cpuType:
+                    description: |-
+                      CPUType is the Proxmox CPU type, for example `host` or `x86-64-v2-AES`. When
+                      unset, the template's CPU type is kept.
+                    minLength: 1
+                    type: string
+                  diskSize:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      DiskSize grows the template's boot disk to this size. Disks are never shrunk;
+                      when unset or smaller than the template's disk, the disk keeps its size.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  memory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      Memory is the VM's memory, a whole number of MiB (for example `4Gi` or
+                      `3072Mi`).
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  startOnBoot:
+                    default: true
+                    description: StartOnBoot starts the VM when its Proxmox node boots.
+                    type: boolean
+                required:
+                - memory
+                type: object
+            required:
+            - cloudInitConfigRef
+            - vm
+            type: object
+            x-kubernetes-validations:
+            - message: replicas must not exceed limits.maxVMs
+              rule: '!has(self.limits) || !has(self.limits.maxVMs) || !has(self.replicas)
+                || self.replicas <= self.limits.maxVMs'
+          status:
+            description: VMClaimStatus is the observed state of a VMClaim.
+            properties:
+              conditions:
+                description: |-
+                  Conditions describe the pool's state. `Ready` is true when every VM is Ready
+                  and the pool has at least Replicas VMs.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: ObservedGeneration is the generation the status was computed
+                  for.
+                format: int64
+                type: integer
+              readyReplicas:
+                description: ReadyReplicas is the number of VMs in the Ready phase.
+                format: int32
+                type: integer
+              replicas:
+                description: Replicas is the number of VMs in the pool, in any phase.
+                format: int32
+                type: integer
+              resources:
+                description: |-
+                  Resources are the resources the pool's VMs have in total; Limits are checked
+                  against them.
+                properties:
+                  cores:
+                    description: Cores is the total number of CPU cores.
+                    format: int32
+                    type: integer
+                  memory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Memory is the total memory.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                required:
+                - cores
+                - memory
+                type: object
+              vms:
+                description: VMs are the pool's VMs.
+                items:
+                  description: VMStatus is the observed state of one VM in a pool.
+                  properties:
+                    createdAt:
+                      description: CreatedAt is when the operator created the VM.
+                      format: date-time
+                      type: string
+                    message:
+                      description: Message explains the phase, for example why the
+                        VM failed.
+                      type: string
+                    name:
+                      description: |-
+                        Name of the VM in Proxmox. It is also the hostname and, when the VM joins
+                        Kubernetes, the node name.
+                      type: string
+                    node:
+                      description: Node is the Proxmox node the VM runs on.
+                      type: string
+                    nodeName:
+                      description: NodeName is the name of the Kubernetes node the
+                        VM registered as.
+                      type: string
+                    phase:
+                      description: Phase is where the VM is in its life.
+                      enum:
+                      - Creating
+                      - Starting
+                      - Joining
+                      - Ready
+                      - Deleting
+                      - Failed
+                      type: string
+                    vmid:
+                      description: VMID of the VM in Proxmox.
+                      format: int32
+                      type: integer
+                  required:
+                  - name
+                  - node
+                  - phase
+                  - vmid
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      scale:
+        specReplicasPath: .spec.replicas
+        statusReplicasPath: .status.replicas
+      status: {}

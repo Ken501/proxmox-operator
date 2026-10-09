@@ -1,0 +1,175 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+)
+
+// These tests check the CRDs' validation rules and defaults against a real API
+// server.
+
+func TestCloudInitConfigValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*v1alpha1.CloudInitConfigSpec)
+		wantErr string
+	}{
+		{name: "valid", mutate: func(*v1alpha1.CloudInitConfigSpec) {}},
+		{
+			name:    "name and vmid",
+			mutate:  func(s *v1alpha1.CloudInitConfigSpec) { s.Template.VMID = ptr(int32(9000)) },
+			wantErr: "set exactly one of name or vmid",
+		},
+		{
+			name:    "neither name nor vmid",
+			mutate:  func(s *v1alpha1.CloudInitConfigSpec) { s.Template.Name = "" },
+			wantErr: "set exactly one of name or vmid",
+		},
+		{
+			name:    "userData without header",
+			mutate:  func(s *v1alpha1.CloudInitConfigSpec) { s.UserData = "packages: [htop]" },
+			wantErr: "must be a cloud-config document",
+		},
+		{
+			name:    "invalid tag",
+			mutate:  func(s *v1alpha1.CloudInitConfigSpec) { s.Tags = []string{"Has Space"} },
+			wantErr: "spec.tags[0]",
+		},
+		{
+			name: "invalid API server endpoint",
+			mutate: func(s *v1alpha1.CloudInitConfigSpec) {
+				s.Kubernetes = &v1alpha1.KubernetesJoin{APIServerEndpoint: "https://10.0.0.1:6443"}
+			},
+			wantErr: "spec.kubernetes.apiServerEndpoint",
+		},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cic := validCloudInitConfig(fmt.Sprintf("validation-cic-%d", i))
+			tt.mutate(&cic.Spec)
+			err := k8sClient.Create(context.Background(), cic)
+			if err == nil {
+				t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), cic) })
+			}
+			checkCreateErr(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestCloudInitConfigDefaults(t *testing.T) {
+	cic := validCloudInitConfig("defaults-cic")
+	cic.Spec.Kubernetes = &v1alpha1.KubernetesJoin{}
+	create(t, cic)
+
+	if cic.Spec.Network.Bridge != "vmbr0" || cic.Spec.Network.Model != "virtio" {
+		t.Errorf("network defaults = %+v, want bridge vmbr0 and model virtio", cic.Spec.Network)
+	}
+	if cic.Spec.Kubernetes.TokenTTL == nil || cic.Spec.Kubernetes.TokenTTL.Duration != time.Hour {
+		t.Errorf("kubernetes.tokenTTL = %v, want 1h", cic.Spec.Kubernetes.TokenTTL)
+	}
+}
+
+func TestVMClaimValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		mutate  func(*v1alpha1.VMClaimSpec)
+		wantErr string
+	}{
+		{name: "valid", mutate: func(*v1alpha1.VMClaimSpec) {}},
+		{
+			name: "replicas above maxVMs",
+			mutate: func(s *v1alpha1.VMClaimSpec) {
+				s.Replicas = ptr(int32(3))
+				s.Limits = &v1alpha1.Limits{MaxVMs: ptr(int32(2))}
+			},
+			wantErr: "replicas must not exceed limits.maxVMs",
+		},
+		{
+			name:    "negative replicas",
+			mutate:  func(s *v1alpha1.VMClaimSpec) { s.Replicas = ptr(int32(-1)) },
+			wantErr: "spec.replicas",
+		},
+		{
+			name:    "invalid consolidateAfter",
+			mutate:  func(s *v1alpha1.VMClaimSpec) { s.Disruption.ConsolidateAfter = "5 minutes" },
+			wantErr: "spec.disruption.consolidateAfter",
+		},
+		{
+			name:    "no config name",
+			mutate:  func(s *v1alpha1.VMClaimSpec) { s.CloudInitConfigRef.Name = "" },
+			wantErr: "spec.cloudInitConfigRef.name",
+		},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			claim := validVMClaim(fmt.Sprintf("validation-vmc-%d", i), "any")
+			tt.mutate(&claim.Spec)
+			err := k8sClient.Create(context.Background(), claim)
+			if err == nil {
+				t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), claim) })
+			}
+			checkCreateErr(t, err, tt.wantErr)
+		})
+	}
+}
+
+func TestVMClaimDefaults(t *testing.T) {
+	claim := validVMClaim("defaults-vmc", "any")
+	claim.Spec.VM.Cores = 0
+	create(t, claim)
+
+	s := claim.Spec
+	if s.Replicas == nil || *s.Replicas != 0 {
+		t.Errorf("replicas = %v, want 0", s.Replicas)
+	}
+	if s.VM.Cores != 2 {
+		t.Errorf("vm.cores = %d, want 2", s.VM.Cores)
+	}
+	if s.VM.StartOnBoot == nil || !*s.VM.StartOnBoot {
+		t.Errorf("vm.startOnBoot = %v, want true", s.VM.StartOnBoot)
+	}
+	if s.Disruption.ConsolidateAfter != "5m" {
+		t.Errorf("disruption.consolidateAfter = %q, want 5m", s.Disruption.ConsolidateAfter)
+	}
+}
+
+func checkCreateErr(t *testing.T, err error, want string) {
+	t.Helper()
+	switch {
+	case want == "" && err != nil:
+		t.Fatalf("create failed: %v", err)
+	case want != "" && err == nil:
+		t.Fatalf("create succeeded, want an error containing %q", want)
+	case want != "" && !strings.Contains(err.Error(), want):
+		t.Fatalf("create error = %v, want it to contain %q", err, want)
+	}
+}
+
+func validCloudInitConfig(name string) *v1alpha1.CloudInitConfig {
+	return &v1alpha1.CloudInitConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: v1alpha1.CloudInitConfigSpec{
+			Template:   v1alpha1.TemplateSelector{Name: "ubuntu-24.04"},
+			Storage:    "local-lvm",
+			ISOStorage: "local",
+		},
+	}
+}
+
+func validVMClaim(name, config string) *v1alpha1.VMClaim {
+	return &v1alpha1.VMClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: v1alpha1.VMClaimSpec{
+			CloudInitConfigRef: v1alpha1.CloudInitConfigReference{Name: config},
+			VM:                 v1alpha1.VMSpec{Cores: 2, Memory: resource.MustParse("2Gi")},
+		},
+	}
+}

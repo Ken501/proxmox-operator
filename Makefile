@@ -1,0 +1,93 @@
+# Image `make docker-build` builds.
+IMG ?= ghcr.io/ken501/proxmox-operator:dev
+# Kubernetes version of the API server the tests run against.
+ENVTEST_K8S_VERSION ?= 1.36
+
+# Tools are installed into ./bin at these versions.
+LOCALBIN ?= $(CURDIR)/bin
+CONTROLLER_TOOLS_VERSION ?= v0.22.0
+CRD_REF_DOCS_VERSION ?= v0.3.0
+GOLANGCI_LINT_VERSION ?= v2.14.0
+ENVTEST_VERSION ?= release-0.25
+
+CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
+CRD_REF_DOCS ?= $(LOCALBIN)/crd-ref-docs
+GOLANGCI_LINT ?= $(LOCALBIN)/golangci-lint
+SETUP_ENVTEST ?= $(LOCALBIN)/setup-envtest
+
+CHART := charts/proxmox-operator
+GENERATED := api $(CHART)/crds docs/reference/api.md
+
+.PHONY: all
+all: generate build
+
+.PHONY: help
+help: ## Show this help.
+	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z_-]+:.*##/ {printf "  %-16s %s\n", $$1, $$2} /^##@/ {printf "\n%s\n", substr($$0, 5)}' $(MAKEFILE_LIST)
+
+##@ Generate
+
+.PHONY: generate
+generate: controller-gen crd-ref-docs ## Generate the DeepCopy code, the CRDs and docs/reference/api.md.
+	$(CONTROLLER_GEN) object paths="./api/..."
+	$(CONTROLLER_GEN) crd paths="./api/..." output:crd:artifacts:config=$(CHART)/crds
+	$(CRD_REF_DOCS) --source-path=./api --config=hack/crd-ref-docs.yaml --renderer=markdown --output-path=docs/reference/api.md
+
+.PHONY: verify
+verify: generate ## Fail when the generated files differ from what is committed.
+	@if [ -n "$$(git status --porcelain -- $(GENERATED))" ]; then \
+		git status --short -- $(GENERATED); git --no-pager diff -- $(GENERATED); \
+		echo "Generated files are out of date: run 'make generate' and commit the result."; exit 1; \
+	fi
+
+##@ Develop
+
+.PHONY: fmt
+fmt: ## Format the code.
+	go fmt ./...
+
+.PHONY: lint
+lint: golangci-lint ## Lint the code.
+	$(GOLANGCI_LINT) run
+
+.PHONY: test
+test: setup-envtest ## Run the tests against a local API server.
+	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test ./... -coverprofile cover.out
+
+.PHONY: build
+build: ## Build the operator binary into ./bin.
+	go build -o $(LOCALBIN)/manager ./cmd
+
+.PHONY: run
+run: ## Run the operator against the current kubeconfig; pass flags in ARGS (see docs/development.md).
+	go run ./cmd $(ARGS)
+
+.PHONY: docker-build
+docker-build: ## Build the image.
+	docker build -t $(IMG) .
+
+.PHONY: helm-lint
+helm-lint: ## Lint and render the Helm chart.
+	helm lint $(CHART) --strict
+	helm template proxmox-operator $(CHART) --namespace proxmox-operator --set proxmox.url=https://pve.example.com:8006 --set proxmox.existingSecret=proxmox-credentials > /dev/null
+
+##@ Tools
+
+$(LOCALBIN):
+	mkdir -p $(LOCALBIN)
+
+.PHONY: controller-gen
+controller-gen: $(LOCALBIN) ## Install controller-gen.
+	@test -x $(CONTROLLER_GEN) && $(CONTROLLER_GEN) --version | grep -q $(CONTROLLER_TOOLS_VERSION) || GOBIN=$(LOCALBIN) go install sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_TOOLS_VERSION)
+
+.PHONY: crd-ref-docs
+crd-ref-docs: $(LOCALBIN) ## Install crd-ref-docs.
+	@test -x $(CRD_REF_DOCS) || GOBIN=$(LOCALBIN) go install github.com/elastic/crd-ref-docs@$(CRD_REF_DOCS_VERSION)
+
+.PHONY: golangci-lint
+golangci-lint: $(LOCALBIN) ## Install golangci-lint.
+	@test -x $(GOLANGCI_LINT) && $(GOLANGCI_LINT) version | grep -q $(GOLANGCI_LINT_VERSION:v%=%) || GOBIN=$(LOCALBIN) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+
+.PHONY: setup-envtest
+setup-envtest: $(LOCALBIN) ## Install setup-envtest.
+	@test -x $(SETUP_ENVTEST) || GOBIN=$(LOCALBIN) go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(ENVTEST_VERSION)

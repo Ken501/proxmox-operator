@@ -1,0 +1,107 @@
+# Quickstart
+
+This creates a pool of two plain Ubuntu VMs. You need the operator
+[installed](installation.md) and an Ubuntu cloud image template in Proxmox.
+
+> **Status:** this version checks both resources against Proxmox and reports their
+> conditions; creating the VMs is the next feature on the [roadmap](../README.md#project-status).
+> The VMClaim stops at `Ready: False` with the reason `Provisioning` until then.
+
+## 1. Describe how VMs are built
+
+A [CloudInitConfig](../concepts/cloudinitconfig.md) names the template, where disks
+and cloud-init ISOs go, the network, and what cloud-init does on first boot.
+
+```yaml
+apiVersion: pvekit.dev/v1alpha1
+kind: CloudInitConfig
+metadata:
+  name: ubuntu
+spec:
+  template:
+    name: ubuntu-24.04          # name (or vmid) of your template
+  storage: local-lvm            # where the VMs' disks go
+  isoStorage: operator-cloudinit
+  network:
+    bridge: vmbr0
+    vlan: 20                    # leave out for untagged
+  sshAuthorizedKeys:
+    - ssh-ed25519 AAAA... you@example.com
+  userData: |
+    #cloud-config
+    package_update: true
+    packages:
+      - nginx
+```
+
+```bash
+kubectl apply -f cloudinitconfig.yaml
+kubectl get cloudinitconfigs
+```
+
+```text
+NAME     TEMPLATE       STORAGE     READY   AGE
+ubuntu   ubuntu-24.04   local-lvm   True    5s
+```
+
+If `READY` is `False`, the condition says why:
+
+```bash
+kubectl get cloudinitconfig ubuntu -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+```
+
+The most common causes are a template or storage the token has no grant for; see
+[Prepare Proxmox](proxmox-setup.md#adding-templates-storages-or-vlans-later).
+
+## 2. Ask for VMs
+
+A [VMClaim](../concepts/vmclaim.md) is a pool of identical VMs built from a
+CloudInitConfig.
+
+```yaml
+apiVersion: pvekit.dev/v1alpha1
+kind: VMClaim
+metadata:
+  name: web
+spec:
+  cloudInitConfigRef:
+    name: ubuntu
+  replicas: 2
+  vm:
+    cores: 2
+    memory: 4Gi
+    diskSize: 32Gi
+  placement:
+    nodes: [pve1, pve2]         # leave out to use any node
+```
+
+```bash
+kubectl apply -f vmclaim.yaml
+kubectl get vmclaims
+```
+
+```text
+NAME   CONFIG   REPLICAS   VMS   READY   AGE
+web    ubuntu   2          2     2       3m
+```
+
+Each VM is named after the claim with a random suffix (`web-7xk2p`), lives in the
+operator's Proxmox pool, and is listed in the claim's status:
+
+```bash
+kubectl get vmclaim web -o yaml
+```
+
+## 3. Scale and clean up
+
+```bash
+kubectl scale vmclaim web --replicas 3   # one more VM
+kubectl delete vmclaim web               # deletes the VMs, then the claim
+```
+
+## Next
+
+- Join the VMs to Kubernetes and let the operator add nodes for pending pods: see
+  [CloudInitConfig → Joining Kubernetes](../concepts/cloudinitconfig.md#joining-kubernetes)
+  and [VMClaim → Scaling for pending pods](../concepts/vmclaim.md#scaling-for-pending-pods).
+- [How it works](../concepts/overview.md)
