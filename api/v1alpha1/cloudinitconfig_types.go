@@ -49,6 +49,14 @@ type CloudInitConfigSpec struct {
 	// +optional
 	UserData string `json:"userData,omitempty"`
 
+	// InstallGuestAgent makes cloud-init install and start the QEMU guest agent
+	// (package qemu-guest-agent) on first boot. The operator reads each VM's
+	// addresses from the agent and counts a VM as Ready only once the agent reports
+	// one. Set it to false when the template's image already runs the agent.
+	// +kubebuilder:default=true
+	// +optional
+	InstallGuestAgent *bool `json:"installGuestAgent,omitempty"`
+
 	// Kubernetes, when set, makes every VM join this Kubernetes cluster as a node
 	// with `kubeadm join`. The image or UserData must install a container runtime,
 	// kubeadm and kubelet. VMNodePools that use this config then also add VMs for pods

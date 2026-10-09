@@ -68,6 +68,38 @@ runcmd:
 	}
 }
 
+func TestUserDataPackagesAndFirstCommands(t *testing.T) {
+	got, err := UserData(Input{
+		Hostname:    "vm-1",
+		UserData:    "#cloud-config\npackages: [nginx]\nruncmd:\n  - echo user\n",
+		Packages:    []string{"qemu-guest-agent"},
+		RunCmdFirst: []string{"systemctl start qemu-guest-agent"},
+		RunCmd:      []string{"echo last"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Packages []string `yaml:"packages"`
+		RunCmd   []string `yaml:"runcmd"`
+	}
+	if err := yaml.Unmarshal(got, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(doc.Packages, ",") != "nginx,qemu-guest-agent" {
+		t.Errorf("packages = %v", doc.Packages)
+	}
+	if strings.Join(doc.RunCmd, ",") != "systemctl start qemu-guest-agent,echo user,echo last" {
+		t.Errorf("runcmd = %v, want the agent first and the operator's last command last", doc.RunCmd)
+	}
+
+	// Without a runcmd of the user's, the first commands start one.
+	got, err = UserData(Input{Hostname: "vm-1", RunCmdFirst: []string{"a", "b"}})
+	if err != nil || !strings.Contains(string(got), "runcmd:\n  - a\n  - b\n") {
+		t.Errorf("UserData = %q, %v", got, err)
+	}
+}
+
 func TestUserDataEmpty(t *testing.T) {
 	got, err := UserData(Input{Hostname: "vm-1"})
 	if err != nil {

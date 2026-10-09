@@ -330,6 +330,14 @@ spec:
                 items:
                   description: VMStatus is the observed state of one VM in a pool.
                   properties:
+                    addresses:
+                      description: |-
+                        Addresses are the IP addresses of the VM's first network interface, as its
+                        QEMU guest agent reports them: IPv4 first, without loopback and link-local
+                        addresses.
+                      items:
+                        type: string
+                      type: array
                     createdAt:
                       description: CreatedAt is when the operator created the VM.
                       format: date-time

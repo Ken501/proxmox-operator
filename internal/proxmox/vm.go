@@ -163,3 +163,39 @@ func setIf(params url.Values, key, value string) {
 		params.Set(key, value)
 	}
 }
+
+// GuestInterface is a network interface the QEMU guest agent reports.
+type GuestInterface struct {
+	Name            string    `json:"name"`
+	HardwareAddress string    `json:"hardware-address"`
+	IPAddresses     []GuestIP `json:"ip-addresses"`
+}
+
+// GuestIP is an address of a guest interface.
+type GuestIP struct {
+	Address string `json:"ip-address"`
+	// Type is "ipv4" or "ipv6".
+	Type   string `json:"ip-address-type"`
+	Prefix Int    `json:"prefix"`
+}
+
+// GuestNetworkInterfaces asks the VM's QEMU guest agent for its network interfaces.
+// It needs VM.Monitor on Proxmox VE 8 and VM.GuestAgent.Audit on 9.
+func (c *Client) GuestNetworkInterfaces(ctx context.Context, node string, vmid int) ([]GuestInterface, error) {
+	var out struct {
+		Result []GuestInterface `json:"result"`
+	}
+	err := c.do(ctx, http.MethodGet, vmPath(node, vmid, "/agent/network-get-interfaces"), nil, &out)
+	return out.Result, err
+}
+
+// GuestHostName asks the VM's QEMU guest agent for the guest's host name.
+func (c *Client) GuestHostName(ctx context.Context, node string, vmid int) (string, error) {
+	var out struct {
+		Result struct {
+			HostName string `json:"host-name"`
+		} `json:"result"`
+	}
+	err := c.do(ctx, http.MethodGet, vmPath(node, vmid, "/agent/get-host-name"), nil, &out)
+	return out.Result.HostName, err
+}

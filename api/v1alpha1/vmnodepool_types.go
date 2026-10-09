@@ -137,12 +137,13 @@ type VMPhase string
 const (
 	// VMPhaseCreating means the VM is being cloned and configured.
 	VMPhaseCreating VMPhase = "Creating"
-	// VMPhaseStarting means the VM has been started and is booting.
+	// VMPhaseStarting means the VM has been started and is booting, until its QEMU
+	// guest agent reports an address.
 	VMPhaseStarting VMPhase = "Starting"
 	// VMPhaseJoining means the VM is running and joining Kubernetes.
 	VMPhaseJoining VMPhase = "Joining"
-	// VMPhaseReady means the VM is running and, when it joins Kubernetes, its node is
-	// Ready.
+	// VMPhaseReady means the VM is running, its QEMU guest agent reports an address
+	// and, when it joins Kubernetes, its node is Ready.
 	VMPhaseReady VMPhase = "Ready"
 	// VMPhaseDeleting means the VM is being drained and deleted.
 	VMPhaseDeleting VMPhase = "Deleting"
@@ -164,6 +165,12 @@ type VMStatus struct {
 
 	// Phase is where the VM is in its life.
 	Phase VMPhase `json:"phase"`
+
+	// Addresses are the IP addresses of the VM's first network interface, as its
+	// QEMU guest agent reports them: IPv4 first, without loopback and link-local
+	// addresses.
+	// +optional
+	Addresses []string `json:"addresses,omitempty"`
 
 	// NodeName is the name of the Kubernetes node the VM registered as.
 	// +optional

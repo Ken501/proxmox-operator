@@ -52,6 +52,7 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | VMNodePool: creates, configures, starts and deletes VMs to keep `replicas` | Done |
 | Cloud-init: merges `userData` with hostname, user and SSH keys, delivers it as a NoCloud ISO | Done |
 | Deleting a VMNodePool deletes its VMs and ISOs (finalizer) | Done |
+| VM addresses from the QEMU guest agent; a VM is Ready once the agent answers | Done |
 | Joining VMs to Kubernetes with kubeadm | Planned |
 | Adding VMs for pending pods, removing empty ones | Planned |
 

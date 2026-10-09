@@ -74,6 +74,7 @@ _Appears in:_
 | `user` _string_ | User is the name of the default user cloud-init creates. When unset, the<br />image's default user is kept (for example `ubuntu` on Ubuntu cloud images). |  | MaxLength: 32 <br />Pattern: `^[a-z_][a-z0-9_-]*$` <br />Optional: \{\} <br /> |
 | `sshAuthorizedKeys` _string array_ | SSHAuthorizedKeys are public keys added to the default user. |  | Optional: \{\} <br /> |
 | `userData` _string_ | UserData is a cloud-config document (it must start with `#cloud-config`) that<br />cloud-init runs on first boot. The operator adds the hostname, the user, the<br />SSH keys and, when Kubernetes is set, the steps that join the cluster. Its own<br />commands run after the ones in this document. |  | Optional: \{\} <br /> |
+| `installGuestAgent` _boolean_ | InstallGuestAgent makes cloud-init install and start the QEMU guest agent<br />(package qemu-guest-agent) on first boot. The operator reads each VM's<br />addresses from the agent and counts a VM as Ready only once the agent reports<br />one. Set it to false when the template's image already runs the agent. | true | Optional: \{\} <br /> |
 | `kubernetes` _[KubernetesJoin](#kubernetesjoin)_ | Kubernetes, when set, makes every VM join this Kubernetes cluster as a node<br />with `kubeadm join`. The image or UserData must install a container runtime,<br />kubeadm and kubelet. VMNodePools that use this config then also add VMs for pods<br />that can't be scheduled. |  | Optional: \{\} <br /> |
 | `tags` _string array_ | Tags are added to every VM in Proxmox, next to the operator's own tags. |  | items:Pattern: `^[a-z0-9_][a-z0-9_.+-]*$` <br />Optional: \{\} <br /> |
 
@@ -329,9 +330,9 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `Creating` | VMPhaseCreating means the VM is being cloned and configured.<br /> |
-| `Starting` | VMPhaseStarting means the VM has been started and is booting.<br /> |
+| `Starting` | VMPhaseStarting means the VM has been started and is booting, until its QEMU<br />guest agent reports an address.<br /> |
 | `Joining` | VMPhaseJoining means the VM is running and joining Kubernetes.<br /> |
-| `Ready` | VMPhaseReady means the VM is running and, when it joins Kubernetes, its node is<br />Ready.<br /> |
+| `Ready` | VMPhaseReady means the VM is running, its QEMU guest agent reports an address<br />and, when it joins Kubernetes, its node is Ready.<br /> |
 | `Deleting` | VMPhaseDeleting means the VM is being drained and deleted.<br /> |
 | `Failed` | VMPhaseFailed means the VM could not be created or started; see its message.<br /> |
 
@@ -373,6 +374,7 @@ _Appears in:_
 | `vmid` _integer_ | VMID of the VM in Proxmox. |  |  |
 | `node` _string_ | Node is the Proxmox node the VM runs on. |  |  |
 | `phase` _[VMPhase](#vmphase)_ | Phase is where the VM is in its life. |  | Enum: [Creating Starting Joining Ready Deleting Failed] <br /> |
+| `addresses` _string array_ | Addresses are the IP addresses of the VM's first network interface, as its<br />QEMU guest agent reports them: IPv4 first, without loopback and link-local<br />addresses. |  | Optional: \{\} <br /> |
 | `nodeName` _string_ | NodeName is the name of the Kubernetes node the VM registered as. |  | Optional: \{\} <br /> |
 | `createdAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | CreatedAt is when the operator created the VM. |  | Optional: \{\} <br /> |
 | `message` _string_ | Message explains the phase, for example why the VM failed. |  | Optional: \{\} <br /> |

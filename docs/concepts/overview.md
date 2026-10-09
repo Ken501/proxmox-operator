@@ -44,7 +44,8 @@ and placement, and then keeps the pool's VMs in line with the spec:
 
 1. **Create** missing VMs up to `replicas`: pick a node, record the VM in the node pool's
    status, clone the template there, set CPU, memory, network and tags, grow the boot
-   disk, upload a cloud-init ISO and attach it, start the VM.
+   disk, upload a cloud-init ISO and attach it, start the VM, and wait for its QEMU
+   guest agent to report its addresses.
 2. **Follow** each VM through its [phases](vmnodepool.md#vm-phases) until it is Ready.
 3. **Delete** VMs above the wanted number: power them off, destroy them with their
    disks, delete their ISOs. (Draining Kubernetes nodes first is planned.)

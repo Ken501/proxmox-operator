@@ -28,6 +28,7 @@ spec:
   user: ops
   sshAuthorizedKeys:
     - ssh-ed25519 AAAA... ops@example.com
+  installGuestAgent: true
   userData: |
     #cloud-config
     timezone: UTC
@@ -111,6 +112,8 @@ formatting and comments:
 | `hostname` | the VM's name (`preserve_hostname: false`) |
 | `user` | `{name: <user>}` when `user` is set |
 | `ssh_authorized_keys` | `sshAuthorizedKeys`, **appended** to yours |
+| `packages` | `qemu-guest-agent`, appended, with `installGuestAgent` |
+| `runcmd` | `systemctl start qemu-guest-agent` **first**, with `installGuestAgent` |
 | `runcmd` | the Kubernetes join steps, appended after your own commands (planned) |
 | `write_files` | the kubeadm join configuration, appended (planned) |
 
@@ -135,14 +138,27 @@ gives the VM `web-7xk2p` this `user-data`:
 ```yaml
 #cloud-config
 # web servers
-packages: [nginx]
+packages: [nginx, qemu-guest-agent]
 hostname: web-7xk2p
 preserve_hostname: false
 user:
   name: ops
 ssh_authorized_keys:
   - ssh-ed25519 AAAA... ops@example.com
+runcmd:
+  - systemctl start qemu-guest-agent
 ```
+
+### `installGuestAgent`
+
+Default `true`. Cloud-init installs the QEMU guest agent (package `qemu-guest-agent`)
+on first boot and starts it before your own `runcmd` commands. The operator reads each
+VM's addresses from the agent, and a VM is only
+[Ready](vmnodepool.md#vm-phases) once the agent reports one, which also shows that the
+VM booted and ran cloud-init.
+
+Set it to `false` when the template's image already runs the agent: the VM skips the
+package install and comes up faster. The image must then start the agent itself.
 
 ### `kubernetes`
 

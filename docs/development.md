@@ -65,8 +65,9 @@ make helm-lint   # lint and render the chart
 
 `make e2e` runs the operator in-process against a local API server (envtest) and a
 **real Proxmox VE cluster**. It creates a CloudInitConfig and a VMNodePool of two small
-VMs, waits for both to be Ready, scales down to one, then deletes the node pool and waits
-until its VMs are gone. It needs a token set up as in
+VMs, waits for both to be Ready (their guest agents report addresses, and each guest's
+host name is its VM name, which shows cloud-init read the ISO), scales down to one,
+then deletes the node pool and waits until its VMs are gone. It needs a token set up as in
 [Prepare Proxmox](getting-started/proxmox-setup.md), and skips itself without one:
 
 | Variable | Required | Meaning |

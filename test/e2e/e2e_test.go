@@ -64,7 +64,8 @@ func load(t *testing.T) (settings, proxmox.Config) {
 		isoStorage: need("E2E_ISO_STORAGE"),
 		bridge:     envOr("E2E_BRIDGE", "vmbr0"),
 		pool:       envOr("E2E_POOL", "proxmox-operator"),
-		timeout:    10 * time.Minute,
+		// Cloning, booting and installing the guest agent.
+		timeout: 20 * time.Minute,
 	}
 	if v := os.Getenv("E2E_VLAN"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -179,6 +180,23 @@ func TestVMNodePoolAgainstProxmox(t *testing.T) {
 		return cl.Status.ReadyReplicas == 2 && readyCond(cl) == metav1.ConditionTrue
 	})
 
+	// Ready means the guest agent reported an address. Its host name proves that
+	// cloud-init read the operator's ISO.
+	var ready v1alpha1.VMNodePool
+	if err := c.Get(ctx, types.NamespacedName{Name: nodePool.Name}, &ready); err != nil {
+		t.Fatal(err)
+	}
+	for _, vm := range ready.Status.VMs {
+		if len(vm.Addresses) == 0 {
+			t.Errorf("VM %s is Ready without addresses", vm.Name)
+		}
+		host, err := pve.GuestHostName(ctx, vm.Node, int(vm.VMID))
+		if err != nil || host != vm.Name {
+			t.Errorf("VM %s: guest host name = %q, %v; want %q", vm.Name, host, err, vm.Name)
+		}
+		t.Logf("VM %s (VMID %d) on %s: host name %q, addresses %v", vm.Name, vm.VMID, vm.Node, host, vm.Addresses)
+	}
+
 	// Scale down to one.
 	scale(t, ctx, c, nodePool.Name, 1)
 	waitNodePool(t, ctx, c, nodePool.Name, s.timeout, "1 VM", func(cl v1alpha1.VMNodePool) bool {
@@ -253,7 +271,7 @@ func waitFor(t *testing.T, timeout time.Duration, what string, check func() (boo
 func describe(cl v1alpha1.VMNodePool) string {
 	var vms []string
 	for _, v := range cl.Status.VMs {
-		vms = append(vms, fmt.Sprintf("%s(%d@%s %s %s)", v.Name, v.VMID, v.Node, v.Phase, v.Message))
+		vms = append(vms, fmt.Sprintf("%s(%d@%s %s %v %s)", v.Name, v.VMID, v.Node, v.Phase, v.Addresses, v.Message))
 	}
 	cond := meta.FindStatusCondition(cl.Status.Conditions, v1alpha1.ConditionReady)
 	msg := ""

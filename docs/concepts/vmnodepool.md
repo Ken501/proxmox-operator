@@ -167,7 +167,15 @@ To add a VM the operator:
    template's cloud-init drive;
 4. grows the boot disk to `vm.diskSize`;
 5. uploads the VM's cloud-init ISO and attaches it;
-6. starts the VM. It is `Ready` once Proxmox reports it running.
+6. starts the VM, which is `Starting` until its QEMU guest agent answers;
+7. reads the VM's addresses from the agent: the VM is `Ready` once the agent reports
+   an address for `net0`. The addresses go to `status.vms[].addresses` and are
+   refreshed on every check.
+
+A VM whose agent hasn't answered 15 minutes after its creation is `Failed`, with a
+hint in its message (is `qemu-guest-agent` installed? does the token have the agent
+privilege?); it becomes `Ready` as soon as the agent answers. A `Ready` VM whose agent
+stops answering, during a reboot for example, stays `Ready` with its last addresses.
 
 At most three VMs of a node pool are created at the same time. If a clone fails, the VM
 is dropped, a `CreateFailed` event says why, and the node pool waits before trying again:
@@ -187,7 +195,7 @@ A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replac
 |---|---|---|
 | `Creating` | Normal | a clone started |
 | `Started` | Normal | a VM was started |
-| `Ready` | Normal | a VM is running |
+| `Ready` | Normal | a VM is up; the message has its addresses |
 | `ScalingDown` | Normal | a VM was picked for deletion |
 | `Deleted` | Normal | a VM is gone |
 | `Adopted` | Normal | a VM of the node pool was found in Proxmox but not in the status |
@@ -202,11 +210,11 @@ Each VM in `status.vms` has a phase:
 | Phase | Meaning |
 |---|---|
 | `Creating` | being cloned and configured |
-| `Starting` | started, booting |
+| `Starting` | started, booting, until its QEMU guest agent reports an address |
 | `Joining` | running, joining Kubernetes (only when the config joins Kubernetes) |
-| `Ready` | running, and its node is Ready when it joins Kubernetes |
+| `Ready` | running, its guest agent reports an address, and its node is Ready when it joins Kubernetes |
 | `Deleting` | being drained and deleted |
-| `Failed` | a step failed; `message` says why, and the step is retried |
+| `Failed` | a step failed, or the guest agent didn't answer within 15 minutes; `message` says why, and the operator keeps trying |
 
 ## Status
 
@@ -223,11 +231,13 @@ status:
       vmid: 8001
       node: pve1
       phase: Ready
+      addresses: [192.0.2.21, "2001:db8::21"]
       createdAt: "2026-10-09T15:04:05Z"
     - name: web-q9d4m
       vmid: 8002
       node: pve2
       phase: Ready
+      addresses: [192.0.2.22]
       createdAt: "2026-10-09T15:04:07Z"
   conditions:
     - type: CloudInitConfigReady

@@ -27,8 +27,10 @@ type fakeProxmox struct {
 	extra []proxmox.Resource
 	isos  map[string][]byte // node/volid → content
 	tasks map[string]proxmox.TaskStatus
-	// err fails every call; cloneErr fails clones.
-	err, cloneErr error
+	// err fails every call; cloneErr fails clones; agentErr fails guest agent calls.
+	err, cloneErr, agentErr error
+	// agentDown makes guest agents not answer, as before they are installed.
+	agentDown bool
 	// instantClone finishes clones immediately.
 	instantClone bool
 	calls        []string
@@ -196,9 +198,16 @@ func (f *fakeProxmox) UpdateVMConfig(_ context.Context, node string, vmid int, p
 		return err
 	}
 	for k := range params {
-		if k != "delete" {
-			v.cfg[k] = params.Get(k)
+		if k == "delete" {
+			continue
 		}
+		val := params.Get(k)
+		// Like Proxmox, give a network device without a MAC address a new one.
+		if strings.HasPrefix(k, "net") && !strings.Contains(strings.SplitN(val, ",", 2)[0], "=") {
+			model, rest, _ := strings.Cut(val, ",")
+			val = fmt.Sprintf("%s=BC:24:11:00:%02X:%02X,%s", model, vmid/256%256, vmid%256, rest)
+		}
+		v.cfg[k] = val
 	}
 	for _, k := range strings.Split(params.Get("delete"), ",") {
 		delete(v.cfg, k)
@@ -314,6 +323,33 @@ func (f *fakeProxmox) DeleteVM(_ context.Context, node string, vmid int) (string
 	}
 	delete(f.vms, vmid)
 	return f.task("qmdestroy", node), nil
+}
+
+func (f *fakeProxmox) GuestNetworkInterfaces(_ context.Context, node string, vmid int) ([]proxmox.GuestInterface, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("GuestNetworkInterfaces %d", vmid); err != nil {
+		return nil, err
+	}
+	v, err := f.vm(node, vmid)
+	if err != nil {
+		return nil, err
+	}
+	if f.agentErr != nil {
+		return nil, f.agentErr
+	}
+	if !v.running || f.agentDown {
+		return nil, &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "QEMU guest agent is not running"}
+	}
+	return []proxmox.GuestInterface{
+		{Name: "lo", HardwareAddress: "00:00:00:00:00:00", IPAddresses: []proxmox.GuestIP{{Address: "127.0.0.1", Type: "ipv4"}, {Address: "::1", Type: "ipv6"}}},
+		{Name: "eth0", HardwareAddress: strings.ToLower(macOf(v.cfg["net0"])), IPAddresses: []proxmox.GuestIP{
+			{Address: "fe80::be24:11ff:fe00:1", Type: "ipv6"},
+			{Address: fmt.Sprintf("2001:db8::%x", vmid), Type: "ipv6"},
+			{Address: fmt.Sprintf("10.0.%d.%d", vmid/256%256, vmid%256), Type: "ipv4"},
+		}},
+		{Name: "cni0", HardwareAddress: "aa:bb:cc:dd:ee:ff", IPAddresses: []proxmox.GuestIP{{Address: "10.244.0.1", Type: "ipv4"}}},
+	}, nil
 }
 
 func (f *fakeProxmox) StorageContent(_ context.Context, node, storage, content string) ([]proxmox.Volume, error) {

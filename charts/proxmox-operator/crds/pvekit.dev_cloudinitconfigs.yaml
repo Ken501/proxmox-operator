@@ -62,6 +62,14 @@ spec:
               are cloned from, where their disks and cloud-init data go, their network, and what
               cloud-init does on first boot.
             properties:
+              installGuestAgent:
+                default: true
+                description: |-
+                  InstallGuestAgent makes cloud-init install and start the QEMU guest agent
+                  (package qemu-guest-agent) on first boot. The operator reads each VM's
+                  addresses from the agent and counts a VM as Ready only once the agent reports
+                  one. Set it to false when the template's image already runs the agent.
+                type: boolean
               isoStorage:
                 description: |-
                   ISOStorage is the Proxmox storage the operator uploads each VM's cloud-init ISO

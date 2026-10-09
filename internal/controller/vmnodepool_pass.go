@@ -2,7 +2,10 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -353,9 +356,10 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		return
 	}
 	if p.cic == nil {
-		// Without a Ready config nothing new is configured; running VMs stay Ready.
+		// Without a Ready config nothing new is configured; running VMs are still
+		// followed.
 		if managed(cfg) && obs.res.Status == "running" {
-			e.Phase = v1alpha1.VMPhaseReady
+			p.checkUp(ctx, e, node, vmid, cfg)
 		}
 		return
 	}
@@ -368,12 +372,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	running := obs.res.Status == "running"
 	if running && managed(cfg) {
 		// Configured and booted: spec changes apply to new VMs only.
-		if e.Phase != v1alpha1.VMPhaseReady {
-			p.event(p.nodePool, normal, "Ready", "VM %s (VMID %d) is running on %s", e.Name, vmid, node)
-			p.resetBackoff()
-		}
-		e.Phase = v1alpha1.VMPhaseReady
-		e.Message = ""
+		p.checkUp(ctx, e, node, vmid, cfg)
 		return
 	}
 
@@ -439,6 +438,72 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	p.busy = true
 }
 
+// checkUp asks a running VM's QEMU guest agent for its addresses. The VM is Ready
+// once the agent reports one; until then it is Starting, and Failed after
+// agentTimeout. A Ready VM whose agent stops answering keeps its phase and its last
+// addresses.
+func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, vmid int, cfg proxmox.VMConfig) {
+	addrs, err := p.guestAddresses(ctx, node, vmid, cfg)
+	if err == nil && len(addrs) > 0 {
+		e.Addresses = addrs
+		if e.Phase != v1alpha1.VMPhaseReady {
+			p.event(p.nodePool, normal, "Ready", "VM %s (VMID %d) is up on %s at %s", e.Name, vmid, node, strings.Join(addrs, ", "))
+			p.resetBackoff()
+		}
+		e.Phase = v1alpha1.VMPhaseReady
+		e.Message = ""
+		return
+	}
+	if e.Phase == v1alpha1.VMPhaseReady {
+		return
+	}
+
+	var apiErr *proxmox.APIError
+	switch {
+	case errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden:
+		e.Message = fmt.Sprintf("the API token can't read the QEMU guest agent (%v): grant VM.Monitor (Proxmox VE 8) or VM.GuestAgent.Audit (9) on the operator's pool", err)
+	case err != nil:
+		e.Message = fmt.Sprintf("waiting for the QEMU guest agent: %v", err)
+	default:
+		e.Message = "waiting for the QEMU guest agent to report an address"
+	}
+	if p.now().Sub(createdAt(*e, p.now())) > agentTimeout {
+		e.Phase = v1alpha1.VMPhaseFailed
+		e.Message += fmt.Sprintf(" (nothing %s after creation: is qemu-guest-agent installed and running in the guest?)", agentTimeout)
+		return
+	}
+	e.Phase = v1alpha1.VMPhaseStarting
+	p.busy = true
+}
+
+// guestAddresses returns the addresses the guest agent reports for the VM's net0,
+// matched by MAC address: IPv4 first, without loopback and link-local addresses.
+func (p *pass) guestAddresses(ctx context.Context, node string, vmid int, cfg proxmox.VMConfig) ([]string, error) {
+	ifaces, err := p.Proxmox.GuestNetworkInterfaces(ctx, node, vmid)
+	if err != nil {
+		return nil, err
+	}
+	mac := macOf(cfg["net0"])
+	var v4, v6 []string
+	for _, iface := range ifaces {
+		if mac == "" || !strings.EqualFold(iface.HardwareAddress, mac) {
+			continue
+		}
+		for _, a := range iface.IPAddresses {
+			ip, err := netip.ParseAddr(a.Address)
+			if err != nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+				continue
+			}
+			if ip.Is4() {
+				v4 = append(v4, ip.String())
+			} else {
+				v6 = append(v6, ip.String())
+			}
+		}
+	}
+	return append(v4, v6...), nil
+}
+
 // hardware returns the configuration that turns a fresh clone into one of the pool's
 // VMs. The managed tag in it marks the step as done.
 func (p *pass) hardware(cfg proxmox.VMConfig) url.Values {
@@ -448,6 +513,7 @@ func (p *pass) hardware(cfg proxmox.VMConfig) url.Values {
 		"memory": {strconv.FormatInt(mib(vm.Memory), 10)},
 		"onboot": {boolParam(ptrValue(vm.StartOnBoot))},
 		"tags":   {strings.Join(append([]string{managedTag, p.nodePool.Name}, p.cic.Spec.Tags...), ";")},
+		"agent":  {"enabled=1"},
 	}
 	if vm.CPUType != "" {
 		params.Set("cpu", vm.CPUType)
@@ -475,12 +541,18 @@ func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string)
 	if slices.ContainsFunc(vols, func(v proxmox.Volume) bool { return v.VolID == isoVolume(storage, e.Name) }) {
 		return nil
 	}
-	userData, err := cloudinit.UserData(cloudinit.Input{
+	in := cloudinit.Input{
 		Hostname:          e.Name,
 		User:              p.cic.Spec.User,
 		SSHAuthorizedKeys: p.cic.Spec.SSHAuthorizedKeys,
 		UserData:          p.cic.Spec.UserData,
-	})
+	}
+	if ptrValue(p.cic.Spec.InstallGuestAgent) {
+		// Started before the user's commands, so the VM reports its address early.
+		in.Packages = []string{"qemu-guest-agent"}
+		in.RunCmdFirst = []string{"systemctl start qemu-guest-agent"}
+	}
+	userData, err := cloudinit.UserData(in)
 	if err != nil {
 		return err
 	}
@@ -663,7 +735,12 @@ func (p *pass) result() ctrl.Result {
 		return ctrl.Result{RequeueAfter: b.until.Sub(p.now())}
 	}
 	for _, e := range p.nodePool.Status.VMs {
-		if e.Phase != v1alpha1.VMPhaseReady {
+		switch e.Phase {
+		case v1alpha1.VMPhaseReady:
+		case v1alpha1.VMPhaseFailed:
+			// Still checked, but not every few seconds.
+			return ctrl.Result{RequeueAfter: failedRequeue}
+		default:
 			return ctrl.Result{RequeueAfter: busyRequeue}
 		}
 	}

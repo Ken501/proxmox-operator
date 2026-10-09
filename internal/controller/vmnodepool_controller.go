@@ -42,6 +42,12 @@ const (
 	busyRequeue = 5 * time.Second
 	// shortTask bounds waits for quick tasks: uploads, resizes, stops.
 	shortTask = 2 * time.Minute
+	// agentTimeout is how long after its creation a VM may take to report an address
+	// through its QEMU guest agent before it counts as failed. Installing the agent
+	// on first boot takes a few minutes.
+	agentTimeout = 15 * time.Minute
+	// failedRequeue is how often a node pool with failed VMs is checked again.
+	failedRequeue = 30 * time.Second
 	// minBackoff and maxBackoff bound the wait after a VM couldn't be created.
 	minBackoff = 30 * time.Second
 	maxBackoff = 10 * time.Minute

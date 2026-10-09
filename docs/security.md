@@ -84,6 +84,10 @@ say when one does.
 - **Verified TLS.** The operator checks Proxmox's certificate. For a self-signed
   certificate, give it the CA (`proxmox.caConfigMap`) rather than turning verification
   off.
+- **Guest agent.** Reading addresses needs `VM.GuestAgent.Audit` on Proxmox VE 9
+  (informational commands only) or `VM.Monitor` on 8, which also allows the agent's
+  `exec` and file commands. Either is granted on the operator's pool only, whose VMs the
+  token can already rebuild with any cloud-init, so neither adds reach.
 - **Ownership.** The operator only changes and deletes VMs whose description names its
   cluster and one of its node pools, inside its resource pool.
 

@@ -145,6 +145,22 @@ func diskSize(disk string) (int64, error) {
 	return 0, fmt.Errorf("disk %q has no size", disk)
 }
 
+// macOf returns the MAC address of a network device option such as
+// "virtio=BC:24:11:2C:0E:D1,bridge=vmbr0", or "".
+func macOf(nic string) string {
+	opts := strings.Split(nic, ",")
+	for _, opt := range opts {
+		if mac, ok := strings.CutPrefix(opt, "macaddr="); ok {
+			return mac
+		}
+	}
+	// The short form puts the MAC address after the model: virtio=BC:24:11:...
+	if model, mac, ok := strings.Cut(opts[0], "="); ok && model != "model" {
+		return mac
+	}
+	return ""
+}
+
 // volumeOf returns the volume of a disk or CD-ROM option, the part before the first
 // comma.
 func volumeOf(drive string) string { return strings.SplitN(drive, ",", 2)[0] }

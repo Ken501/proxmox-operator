@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
@@ -167,9 +169,22 @@ func TestVMNodePoolLifecycle(t *testing.T) {
 		t.Fatalf("clones = %d after pass 2, want still 2", n)
 	}
 
-	// Pass 3 configures, attaches the ISO and starts; pass 4 sees them running.
+	// Pass 3 configures, attaches the ISO and starts. Until the guest agents answer
+	// the VMs are Starting.
 	pve.completeClones()
+	pve.agentDown = true
 	mustReconcile(t, r, nodePool.Name)
+	mustReconcile(t, r, nodePool.Name)
+	got = getNodePool(t, nodePool.Name)
+	for _, e := range got.Status.VMs {
+		if e.Phase != v1alpha1.VMPhaseStarting || !strings.Contains(e.Message, "waiting for the QEMU guest agent") {
+			t.Errorf("VM %s = %s (%s), want Starting, waiting for the agent", e.Name, e.Phase, e.Message)
+		}
+	}
+	expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonProvisioning)
+
+	// The agents answer: the VMs are Ready with their addresses.
+	pve.agentDown = false
 	mustReconcile(t, r, nodePool.Name)
 	got = getNodePool(t, nodePool.Name)
 	expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
@@ -189,9 +204,17 @@ func TestVMNodePoolLifecycle(t *testing.T) {
 			"cores":  "2",
 			"memory": "2048",
 			"onboot": "1",
-			"net0":   "virtio,bridge=vmbr0,tag=20",
+			"agent":  "enabled=1",
 			"tags":   "pvekit;lifecycle;web",
 			"ide2":   "local:iso/pvekit-" + e.Name + ".iso,media=cdrom",
+		}
+		if !strings.HasPrefix(v.cfg["net0"], "virtio=BC:24:11:") || !strings.HasSuffix(v.cfg["net0"], ",bridge=vmbr0,tag=20") {
+			t.Errorf("VM %s net0 = %q, want virtio with a new MAC on vmbr0 tag 20", e.Name, v.cfg["net0"])
+		}
+		// Only net0's addresses, IPv4 first, without loopback and link-local ones.
+		wantAddrs := fmt.Sprintf("10.0.%d.%d,2001:db8::%x", e.VMID/256%256, e.VMID%256, e.VMID)
+		if got := strings.Join(e.Addresses, ","); got != wantAddrs {
+			t.Errorf("VM %s addresses = %s, want %s", e.Name, got, wantAddrs)
 		}
 		for k, w := range want {
 			if v.cfg[k] != w {
@@ -205,7 +228,7 @@ func TestVMNodePoolLifecycle(t *testing.T) {
 			t.Errorf("VM %s pool=%q running=%v description=%q", e.Name, v.pool, v.running, v.cfg["description"])
 		}
 		iso := string(pve.isos[e.Node+"/local:iso/pvekit-"+e.Name+".iso"])
-		for _, want := range []string{"cidata", "hostname: " + e.Name, "name: ops", "nginx", "instance-id: " + e.Name} {
+		for _, want := range []string{"cidata", "hostname: " + e.Name, "name: ops", "nginx", "qemu-guest-agent", "systemctl start qemu-guest-agent", "instance-id: " + e.Name} {
 			if !strings.Contains(iso, want) {
 				t.Errorf("VM %s ISO lacks %q", e.Name, want)
 			}
@@ -294,6 +317,7 @@ func TestVMNodePoolAdoptsItsVMsOnly(t *testing.T) {
 	// owned by another cluster.
 	pve.vms[500] = &fakeVM{vmid: 500, node: "pve1", pool: testPool, running: true, cfg: proxmox.VMConfig{
 		"name": "adopt-b2c4d", "tags": "pvekit;adopt", "cores": "2", "memory": "2048", "description": description(testCluster, "adopt"),
+		"net0": "virtio=BC:24:11:00:01:F4,bridge=vmbr0",
 	}}
 	pve.vms[501] = &fakeVM{vmid: 501, node: "pve2", pool: testPool, running: true, cfg: proxmox.VMConfig{
 		"name": "adopt-x7k2p", "tags": "pvekit;adopt", "description": description("other-cluster", "adopt"),
@@ -482,3 +506,74 @@ func setReady(t *testing.T, cic *v1alpha1.CloudInitConfig, ready bool) {
 }
 
 var _ client.Object = &v1alpha1.VMNodePool{}
+
+func TestVMNodePoolGuestAgent(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	now := time.Now()
+	r.Now = func() time.Time { return now }
+	cic := readyConfig(t, pve, "agent-config", func(s *v1alpha1.CloudInitConfigSpec) {
+		s.InstallGuestAgent = ptr(false)
+	})
+	nodePool := validVMNodePool("agent", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+
+	// A token without the agent privilege: the message says what to grant.
+	pve.agentErr = &proxmox.APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed (/vms/100, VM.Monitor)"}
+	for range 3 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	got := getNodePool(t, nodePool.Name)
+	e := got.Status.VMs[0]
+	if e.Phase != v1alpha1.VMPhaseStarting || !strings.Contains(e.Message, "grant VM.Monitor (Proxmox VE 8) or VM.GuestAgent.Audit (9)") {
+		t.Errorf("VM = %s (%s), want Starting with the privilege to grant", e.Phase, e.Message)
+	}
+	iso := string(pve.isos[e.Node+"/local:iso/pvekit-"+e.Name+".iso"])
+	if strings.Contains(iso, "qemu-guest-agent") {
+		t.Error("installGuestAgent: false still installs the agent")
+	}
+
+	// No answer for agentTimeout: Failed, with a hint, and checked less often.
+	pve.agentErr = nil
+	pve.agentDown = true
+	now = now.Add(agentTimeout + time.Minute)
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: nodePool.Name}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = getNodePool(t, nodePool.Name)
+	e = got.Status.VMs[0]
+	if e.Phase != v1alpha1.VMPhaseFailed || !strings.Contains(e.Message, "is qemu-guest-agent installed") || res.RequeueAfter != failedRequeue {
+		t.Errorf("VM = %s (%s), requeue %s; want Failed with a hint, requeue %s", e.Phase, e.Message, res.RequeueAfter, failedRequeue)
+	}
+	expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonVMFailed)
+
+	// The agent comes up late: the VM recovers.
+	pve.agentDown = false
+	mustReconcile(t, r, nodePool.Name)
+	got = getNodePool(t, nodePool.Name)
+	if e := got.Status.VMs[0]; e.Phase != v1alpha1.VMPhaseReady || len(e.Addresses) != 2 {
+		t.Errorf("VM = %s %v, want Ready with 2 addresses", e.Phase, e.Addresses)
+	}
+
+	// A Ready VM whose agent stops answering keeps its phase and addresses.
+	pve.agentDown = true
+	mustReconcile(t, r, nodePool.Name)
+	if e := getNodePool(t, nodePool.Name).Status.VMs[0]; e.Phase != v1alpha1.VMPhaseReady || len(e.Addresses) != 2 {
+		t.Errorf("VM = %s %v, want still Ready with its addresses", e.Phase, e.Addresses)
+	}
+}
+
+func TestMacOf(t *testing.T) {
+	for in, want := range map[string]string{
+		"virtio=BC:24:11:2C:0E:D1,bridge=vmbr0,tag=70": "BC:24:11:2C:0E:D1",
+		"model=virtio,macaddr=BC:24:11:00:00:01":       "BC:24:11:00:00:01",
+		"virtio,bridge=vmbr0":                          "",
+	} {
+		if got := macOf(in); got != want {
+			t.Errorf("macOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

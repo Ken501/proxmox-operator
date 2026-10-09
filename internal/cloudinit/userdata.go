@@ -31,15 +31,20 @@ type Input struct {
 	SSHAuthorizedKeys []string
 	// UserData is the user's cloud-config document, or "".
 	UserData string
+	// Packages are appended to packages.
+	Packages []string
 	// WriteFiles are appended to write_files.
 	WriteFiles []File
+	// RunCmdFirst are put at the start of runcmd, before the user's commands.
+	RunCmdFirst []string
 	// RunCmd are appended to runcmd, so they run after the user's commands.
 	RunCmd []string
 }
 
 // UserData merges in into the user's cloud-config. The user's document keeps its
-// formatting and comments; the operator sets hostname, preserve_hostname and user, and
-// appends to ssh_authorized_keys, write_files and runcmd.
+// formatting and comments; the operator sets hostname, preserve_hostname and user,
+// appends to ssh_authorized_keys, packages, write_files and runcmd, and puts
+// RunCmdFirst at the start of runcmd.
 func UserData(in Input) ([]byte, error) {
 	root, err := parseMapping(in.UserData)
 	if err != nil {
@@ -56,6 +61,16 @@ func UserData(in Input) ([]byte, error) {
 	}
 	for _, k := range in.SSHAuthorizedKeys {
 		if err := appendTo(root, "ssh_authorized_keys", scalar(k)); err != nil {
+			return nil, err
+		}
+	}
+	for _, pkg := range in.Packages {
+		if err := appendTo(root, "packages", scalar(pkg)); err != nil {
+			return nil, err
+		}
+	}
+	for i := len(in.RunCmdFirst) - 1; i >= 0; i-- {
+		if err := prependTo(root, "runcmd", scalar(in.RunCmdFirst[i])); err != nil {
 			return nil, err
 		}
 	}
@@ -161,6 +176,16 @@ func appendTo(m *yaml.Node, key string, item *yaml.Node) error {
 		return fmt.Errorf("userData's %s must be a list", key)
 	}
 	seq.Content = append(seq.Content, item)
+	return nil
+}
+
+// prependTo puts item first in the sequence at key, creating it when missing.
+func prependTo(m *yaml.Node, key string, item *yaml.Node) error {
+	if err := appendTo(m, key, item); err != nil {
+		return err
+	}
+	seq := valueOf(m, key)
+	seq.Content = append([]*yaml.Node{item}, seq.Content[:len(seq.Content)-1]...)
 	return nil
 }
 

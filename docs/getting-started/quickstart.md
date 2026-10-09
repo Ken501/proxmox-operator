@@ -95,11 +95,16 @@ Events:
   Type    Reason    From              Message
   Normal  Creating  proxmox-operator  cloning template 9000 to VM web-7xk2p (VMID 8001) on pve1
   Normal  Started   proxmox-operator  started VM web-7xk2p (VMID 8001) on pve1
-  Normal  Ready     proxmox-operator  VM web-7xk2p (VMID 8001) is running on pve1
+  Normal  Ready     proxmox-operator  VM web-7xk2p (VMID 8001) is up on pve1 at 192.0.2.21
 ```
 
 The VMs get their addresses from DHCP, with their name as hostname, and accept the
-SSH keys of the CloudInitConfig.
+SSH keys of the CloudInitConfig. Cloud-init installs the QEMU guest agent, which
+reports the addresses; they are in the status:
+
+```bash
+kubectl get vmnodepool web -o jsonpath='{range .status.vms[*]}{.name}{"\t"}{.addresses}{"\n"}{end}'
+```
 
 ## 3. Scale and clean up
 

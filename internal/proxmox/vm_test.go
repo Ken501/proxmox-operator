@@ -224,3 +224,23 @@ func TestIsNotFound(t *testing.T) {
 		t.Error("IsNotFound matched an unrelated error")
 	}
 }
+
+func TestGuestAgent(t *testing.T) {
+	c, reqs := recordingClient(t, func(r request) (int, string) {
+		if strings.HasSuffix(r.path, "/get-host-name") {
+			return 200, `{"data":{"result":{"host-name":"web-7xk2p"}}}`
+		}
+		return 200, `{"data":{"result":[{"name":"eth0","hardware-address":"bc:24:11:00:00:01","ip-addresses":[{"ip-address":"10.0.0.5","ip-address-type":"ipv4","prefix":24}]}]}}`
+	})
+	ctx := context.Background()
+	ifaces, err := c.GuestNetworkInterfaces(ctx, "pve1", 8001)
+	if err != nil || len(ifaces) != 1 || ifaces[0].HardwareAddress != "bc:24:11:00:00:01" || ifaces[0].IPAddresses[0].Address != "10.0.0.5" || ifaces[0].IPAddresses[0].Prefix != 24 {
+		t.Errorf("GuestNetworkInterfaces = %+v, %v", ifaces, err)
+	}
+	if name, err := c.GuestHostName(ctx, "pve1", 8001); err != nil || name != "web-7xk2p" {
+		t.Errorf("GuestHostName = %q, %v", name, err)
+	}
+	if p := (*reqs)[0].path; p != "/api2/json/nodes/pve1/qemu/8001/agent/network-get-interfaces" {
+		t.Errorf("path = %s", p)
+	}
+}
