@@ -17,11 +17,14 @@ setup-envtest) into `./bin` at pinned versions. `make help` lists the targets.
 | `api/v1alpha1/` | the CRD types; their comments and `+kubebuilder` markers become the CRDs and the API reference |
 | `cmd/` | the operator's `main` |
 | `internal/controller/` | the reconcilers and their tests |
+| `internal/ansible/` | the files of a HostConfig run: inventory, playbooks and the join |
 | `internal/proxmox/` | the Proxmox VE API client |
 | `charts/proxmox-operator/` | the Helm chart; `crds/` is generated |
 | `docs/` | this documentation; `reference/api.md` is generated |
 | `hack/` | generator configuration |
 | `test/chart/` | the chart's Pod Security test |
+| `test/e2e/` | the end-to-end test against Proxmox |
+| `test/kind/` | the end-to-end test of HostConfig in kind |
 
 ## Changing the API
 
@@ -34,8 +37,7 @@ request:
    (`+kubebuilder:validation:XValidation`).
 2. Run `make generate`. It rewrites the DeepCopy code, the CRDs in
    `charts/proxmox-operator/crds/` and `docs/reference/api.md`.
-3. Update the concept page of the resource (`docs/concepts/cloudinitconfig.md` or
-   `docs/concepts/vmnodepool.md`): examples, the field's section, conditions and the
+3. Update the concept page of the resource (in `docs/concepts/`): examples, the field's section, conditions and the
    validation list.
 4. Add tests: validation rules and defaults go in `internal/controller/validation_test.go`,
    which runs them against a real API server.
@@ -63,11 +65,27 @@ make helm-lint   # lint and render the chart
 
 ## End-to-end tests
 
+There are two. One needs only Docker and runs on every pull request; the other needs a
+Proxmox cluster.
+
+### HostConfig, in kind
+
+`make e2e-kind` creates a [kind](https://kind.sigs.k8s.io) cluster, installs the chart in
+a namespace that enforces the restricted Pod Security Standard, and starts an Ubuntu
+container with systemd and SSH in place of a VM. A HostConfig must then run a playbook with
+a variable from a Secret, install containerd and kubeadm, and join the host. The test
+passes when the node is Ready, the bootstrap token is gone, and a second run leaves the
+node alone. It needs Docker, kind, Helm and `ssh-keygen`; `KEEP=1` leaves the cluster
+running to look at.
+
+### VMs, on Proxmox
+
 `make e2e` runs the operator in-process against a local API server (envtest) and a
 **real Proxmox VE cluster**. It creates a CloudInitConfig and a VMNodePool of two small
 VMs, waits for both to be Ready (their guest agents report addresses, and each guest's
-host name is its VM name, which shows cloud-init read the ISO), scales down to one,
-then deletes the node pool and waits until its VMs are gone. It needs a token set up as in
+host name is its VM name, which shows cloud-init read the ISO), deletes one directly on
+Proxmox and waits for its replacement, scales down to one, then deletes the node pool
+and checks that no VM or ISO is left. It needs a token set up as in
 [Prepare Proxmox](getting-started/proxmox-setup.md), and skips itself without one:
 
 | Variable | Required | Meaning |
@@ -81,12 +99,24 @@ then deletes the node pool and waits until its VMs are gone. It needs a token se
 | `E2E_NODES` | no | comma-separated placement nodes |
 | `E2E_VMID_RANGE` | no | for example `8000-8099` |
 | `E2E_USERDATA_FILE` | no | a cloud-config file for the VMs |
+| `E2E_SWEEP` | no | `true` first deletes what a killed run left behind. It would also delete a run in progress |
 | `E2E_HOLD` | no | keep the last VM this long before cleaning up, for example `5m` |
 
 ```bash
 set -a; . ./e2e.env; set +a   # your settings, kept out of git
 make e2e
 ```
+
+In CI, the [E2E](../.github/workflows/e2e.yml) workflow runs it on pull requests with the
+`e2e` label, or by hand once the workflow is on `main`. Runs queue and sweep first. Set
+`PROXMOX_URL`, `PROXMOX_TOKEN_ID` and `PROXMOX_TOKEN_SECRET` as repository **secrets** and
+the rest as repository **variables**. The runner must reach the Proxmox API: see below.
+
+## CI runners
+
+CI, Publish and E2E run in containers on the runner named by the `CI_RUNNER` repository
+variable, or on `ubuntu-latest` when it's unset. A self-hosted runner needs Docker, and
+its user must be able to use it. Pull requests from forks always use `ubuntu-latest`.
 
 ## Running the operator locally
 
@@ -135,5 +165,6 @@ pushes:
 
 | Artifact | Tags |
 |---|---|
+| `ghcr.io/ken501/proxmox-operator` | from CI, on every push to a pull request: `pr-<number>` and `pr-<number>-<commit>` |
 | `ghcr.io/ken501/proxmox-operator` | `vX.Y.Z`, `latest`, and on every merge `main` and `sha-<commit>` |
 | `oci://ghcr.io/ken501/charts/proxmox-operator` | `X.Y.Z` (appVersion `vX.Y.Z`) |

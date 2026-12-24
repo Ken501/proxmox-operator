@@ -121,13 +121,13 @@ nodes (see [CloudInitConfig → template](cloudinitconfig.md#template-required))
 
 ### `kubernetes`
 
-Labels and taints of the nodes the VMs register as, applied when they join. Ignored
-when the CloudInitConfig doesn't join Kubernetes. The operator also adds (planned):
+Labels and taints of the nodes the VMs register as, applied when a
+[HostConfig](hostconfig.md#joining-the-cluster) joins them. The operator also adds:
 
 | Label | Value |
 |---|---|
 | `pvekit.dev/vmnodepool` | the VMNodePool's name |
-| `pvekit.dev/proxmox-node` | the Proxmox node the VM runs on |
+| `pvekit.dev/proxmox-node` | the Proxmox node the VM runs on (planned) |
 
 ### `disruption`
 
@@ -183,7 +183,8 @@ is dropped, a `CreateFailed` event says why, and the node pool waits before tryi
 
 To remove a VM it powers it off (it is about to be destroyed), destroys it with its
 disks, and deletes its ISO. When scaling down it removes failed VMs first, then VMs
-not ready yet, then the newest.
+not ready yet, then the newest. It doesn't drain Kubernetes nodes yet: drain the newest
+ones yourself first.
 
 A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replaced.
 

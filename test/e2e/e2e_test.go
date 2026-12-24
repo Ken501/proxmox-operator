@@ -39,6 +39,7 @@ type settings struct {
 	nodes                                       []string
 	vmids                                       *controller.VMIDRange
 	userData                                    string
+	sweep                                       bool
 	timeout                                     time.Duration
 }
 
@@ -77,6 +78,7 @@ func load(t *testing.T) (settings, proxmox.Config) {
 	if v := os.Getenv("E2E_NODES"); v != "" {
 		s.nodes = strings.Split(v, ",")
 	}
+	s.sweep, _ = strconv.ParseBool(os.Getenv("E2E_SWEEP"))
 	var err error
 	if s.vmids, err = controller.ParseVMIDRange(os.Getenv("E2E_VMID_RANGE")); err != nil {
 		t.Fatal(err)
@@ -95,7 +97,13 @@ func TestVMNodePoolAgainstProxmox(t *testing.T) {
 	s, pveCfg := load(t)
 	ctrl.SetLogger(zap.New(zap.UseDevMode(true)))
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	pve, err := proxmox.NewClient(pveCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.sweep {
+		sweep(t, ctx, pve, s)
+	}
 
 	// A local API server with the CRDs, and the operator in-process.
 	env := &envtest.Environment{
@@ -107,7 +115,12 @@ func TestVMNodePoolAgainstProxmox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = env.Stop() }()
+	// Cleanups run last-in first-out and after every defer, so the operator and the API
+	// server stop here rather than in a defer: deleting the node pool needs both.
+	t.Cleanup(func() {
+		cancel()
+		_ = env.Stop()
+	})
 
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
@@ -116,16 +129,13 @@ func TestVMNodePoolAgainstProxmox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pve, err := proxmox.NewClient(pveCfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	clusterID := clusterPrefix + strconv.FormatInt(time.Now().Unix(), 36)
 	if err := (&controller.CloudInitConfigReconciler{Client: mgr.GetClient(), Proxmox: pve, ResyncPeriod: time.Minute}).SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
 	if err := (&controller.VMNodePoolReconciler{
 		Client: mgr.GetClient(), Proxmox: pve, Recorder: mgr.GetEventRecorder("e2e"),
-		ResyncPeriod: time.Minute, Pool: s.pool, VMIDs: s.vmids, ClusterID: "e2e-" + strconv.FormatInt(time.Now().Unix(), 36),
+		ResyncPeriod: time.Minute, Pool: s.pool, VMIDs: s.vmids, ClusterID: clusterID,
 	}).SetupWithManager(mgr); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +184,12 @@ func TestVMNodePoolAgainstProxmox(t *testing.T) {
 	if err := c.Create(ctx, nodePool); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cleanup(t, c, nodePool, s.timeout) })
+	t.Cleanup(func() {
+		cleanup(t, c, nodePool, s.timeout)
+		if left := leftovers(t, context.Background(), pve, s, clusterID); len(left) > 0 {
+			t.Errorf("left on Proxmox after deleting the node pool: %v", left)
+		}
+	})
 
 	waitNodePool(t, ctx, c, nodePool.Name, s.timeout, "2 VMs Ready", func(cl v1alpha1.VMNodePool) bool {
 		return cl.Status.ReadyReplicas == 2 && readyCond(cl) == metav1.ConditionTrue
@@ -197,6 +212,18 @@ func TestVMNodePoolAgainstProxmox(t *testing.T) {
 		t.Logf("VM %s (VMID %d) on %s: host name %q, addresses %v", vm.Name, vm.VMID, vm.Node, host, vm.Addresses)
 	}
 
+	// A VM deleted behind the operator's back is replaced.
+	gone := ready.Status.VMs[0]
+	destroy(t, ctx, pve, gone.Node, int(gone.VMID))
+	waitNodePool(t, ctx, c, nodePool.Name, s.timeout, gone.Name+" to be replaced", func(cl v1alpha1.VMNodePool) bool {
+		for _, vm := range cl.Status.VMs {
+			if vm.Name == gone.Name {
+				return false
+			}
+		}
+		return cl.Status.ReadyReplicas == 2 && readyCond(cl) == metav1.ConditionTrue
+	})
+
 	// Scale down to one.
 	scale(t, ctx, c, nodePool.Name, 1)
 	waitNodePool(t, ctx, c, nodePool.Name, s.timeout, "1 VM", func(cl v1alpha1.VMNodePool) bool {
@@ -207,6 +234,124 @@ func TestVMNodePoolAgainstProxmox(t *testing.T) {
 	if d, err := time.ParseDuration(os.Getenv("E2E_HOLD")); err == nil {
 		t.Logf("holding for %s", d)
 		time.Sleep(d)
+	}
+}
+
+// clusterPrefix starts the cluster ID of every e2e run, which the operator writes into
+// its VMs' descriptions.
+const clusterPrefix = "e2e-"
+
+// ownedVMs returns the VMs in the operator's pool that belong to a cluster whose ID
+// starts with clusterID.
+func ownedVMs(t *testing.T, ctx context.Context, pve *proxmox.Client, s settings, clusterID string) []proxmox.Resource {
+	t.Helper()
+	all, err := pve.Resources(ctx, proxmox.ResourceVM)
+	if err != nil {
+		t.Fatalf("listing VMs: %v", err)
+	}
+	var owned []proxmox.Resource
+	for _, r := range all {
+		if r.Type != "qemu" || r.IsTemplate() || r.Pool != s.pool || !strings.HasPrefix(r.Name, "e2e-") {
+			continue
+		}
+		cfg, err := pve.VMConfig(ctx, r.Node, int(r.VMID))
+		if proxmox.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("reading VM %d: %v", r.VMID, err)
+		}
+		if strings.Contains(cfg["description"], "pvekit.dev/cluster: "+clusterID) {
+			owned = append(owned, r)
+		}
+	}
+	return owned
+}
+
+// isos returns the cloud-init ISOs of e2e VMs, by volume ID, with a node to reach each.
+func isos(t *testing.T, ctx context.Context, pve *proxmox.Client, s settings) map[string][]string {
+	t.Helper()
+	nodes, err := pve.Resources(ctx, proxmox.ResourceNode)
+	if err != nil {
+		t.Fatalf("listing nodes: %v", err)
+	}
+	found := map[string][]string{}
+	for _, n := range nodes {
+		if n.Status != "online" {
+			continue
+		}
+		vols, err := pve.StorageContent(ctx, n.Node, s.isoStorage, "iso")
+		if err != nil {
+			t.Logf("listing %s on %s: %v", s.isoStorage, n.Node, err)
+			continue
+		}
+		for _, v := range vols {
+			if strings.HasPrefix(v.VolID, s.isoStorage+":iso/pvekit-e2e-") {
+				found[v.VolID] = append(found[v.VolID], n.Node)
+			}
+		}
+	}
+	return found
+}
+
+// leftovers lists what a finished run should have deleted: its VMs, and e2e ISOs.
+func leftovers(t *testing.T, ctx context.Context, pve *proxmox.Client, s settings, clusterID string) []string {
+	t.Helper()
+	var left []string
+	for _, r := range ownedVMs(t, ctx, pve, s, clusterID) {
+		left = append(left, fmt.Sprintf("VM %s (%d on %s)", r.Name, r.VMID, r.Node))
+	}
+	for vol, nodes := range isos(t, ctx, pve, s) {
+		left = append(left, fmt.Sprintf("ISO %s on %v", vol, nodes))
+	}
+	return left
+}
+
+// sweep deletes the VMs and ISOs an earlier, killed run left behind. It would also
+// delete those of a run in progress, so it's opt-in (E2E_SWEEP).
+func sweep(t *testing.T, ctx context.Context, pve *proxmox.Client, s settings) {
+	t.Helper()
+	for _, r := range ownedVMs(t, ctx, pve, s, clusterPrefix) {
+		t.Logf("sweeping VM %s (%d on %s)", r.Name, r.VMID, r.Node)
+		destroy(t, ctx, pve, r.Node, int(r.VMID))
+	}
+	for vol, nodes := range isos(t, ctx, pve, s) {
+		for _, node := range nodes {
+			t.Logf("sweeping ISO %s on %s", vol, node)
+			upid, err := pve.DeleteVolume(ctx, node, s.isoStorage, vol)
+			if err == nil {
+				err = pve.WaitTask(ctx, upid, 5*time.Minute)
+			}
+			// On shared storage the first node's delete removes it for all of them.
+			if err != nil {
+				t.Logf("deleting %s on %s: %v", vol, node, err)
+			}
+		}
+	}
+}
+
+// destroy powers a VM off and deletes it with its disks.
+func destroy(t *testing.T, ctx context.Context, pve *proxmox.Client, node string, vmid int) {
+	t.Helper()
+	status, err := pve.VMStatus(ctx, node, vmid)
+	if err != nil {
+		t.Fatalf("reading VM %d: %v", vmid, err)
+	}
+	if status.Status == "running" {
+		upid, err := pve.StopVM(ctx, node, vmid)
+		if err == nil {
+			err = pve.WaitTask(ctx, upid, 5*time.Minute)
+		}
+		if err != nil {
+			t.Fatalf("stopping VM %d: %v", vmid, err)
+		}
+	}
+	upid, err := pve.DeleteVM(ctx, node, vmid)
+	if err == nil {
+		err = pve.WaitTask(ctx, upid, 5*time.Minute)
+	}
+	if err != nil {
+		t.Fatalf("deleting VM %d: %v", vmid, err)
 	}
 }
 

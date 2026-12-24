@@ -5,8 +5,9 @@ virtual machines from custom resources, inspired by [Karpenter](https://karpente
 
 You describe once how VMs are built (a template, storage, network and cloud-init) in a
 **CloudInitConfig**, and pools of VMs in **VMNodePools**. The operator keeps each pool at
-its size, and for pools that join your cluster, adds nodes when pods can't be scheduled
-and removes them when they are empty.
+its size. A **HostConfig** configures those VMs, or any other machine, over SSH with
+Ansible, and joins them to your cluster with kubeadm. Adding nodes when pods can't be
+scheduled, and removing empty ones, is planned.
 
 ```yaml
 apiVersion: pvekit.dev/v1alpha1
@@ -47,7 +48,8 @@ spec:
 Early development; the API is `v1alpha1`. Today the operator keeps each VMNodePool at
 its size: it clones, configures and starts VMs with their cloud-init, reports their
 addresses from the QEMU guest agent, and deletes them when the pool shrinks or goes
-away. Joining Kubernetes and scaling for pending pods are next. The
+away. HostConfigs run Ansible playbooks on machines and join them to the cluster.
+Scaling for pending pods is next. The
 [project status](docs/README.md#project-status) tracks each feature.
 
 ## Getting started
@@ -70,15 +72,21 @@ away. Joining Kubernetes and scaling for pending pods are next. The
 
 3. [Quickstart](docs/getting-started/quickstart.md): your first CloudInitConfig and
    VMNodePool.
+4. [Join machines to the cluster](docs/guides/join-hosts.md) with a HostConfig.
 
-The [documentation](docs/README.md) covers the concepts, every field of both resources,
+New to operators or Proxmox? Start with the [Introduction](docs/introduction.md) and the
+[Tutorial](docs/getting-started/tutorial.md).
+
+The [documentation](docs/README.md) covers the concepts, every field of the resources,
 configuration and [security](docs/security.md): the operator's pod meets the
 **restricted** Pod Security Standard, runs as any non-root UID/GID, and its Proxmox
 token is scoped to one resource pool.
 
 ## Contributing
 
-Issues and pull requests are welcome. [docs/development.md](docs/development.md) explains
+Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[roadmap](ROADMAP.md). Report vulnerabilities [privately](SECURITY.md).
+[docs/development.md](docs/development.md) explains
 how to build, test and change the API.
 
 ## Versioning
@@ -105,7 +113,7 @@ on `v0.x` while the API is alpha, and a `release:major` pull request will make `
 
 Each release publishes the image `ghcr.io/ken501/proxmox-operator:vX.Y.Z` and the Helm
 chart `oci://ghcr.io/ken501/charts/proxmox-operator` version `X.Y.Z`; every merge also
-refreshes the `main` image.
+refreshes the `main` image. Each pull request build pushes `pr-<number>`.
 
 ## License
 

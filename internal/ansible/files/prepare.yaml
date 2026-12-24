@@ -1,0 +1,13 @@
+- name: Wait for the hosts
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Wait for SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    # First boot may still hold the package manager's lock
+    - name: Wait for cloud-init
+      ansible.builtin.shell: if command -v cloud-init >/dev/null; then cloud-init status --wait; fi
+      changed_when: false
+      failed_when: false

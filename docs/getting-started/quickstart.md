@@ -115,7 +115,5 @@ kubectl delete vmnodepool web               # deletes the VMs, then the node poo
 
 ## Next
 
-- Join the VMs to Kubernetes and let the operator add nodes for pending pods: see
-  [CloudInitConfig → Joining Kubernetes](../concepts/cloudinitconfig.md#joining-kubernetes)
-  and [VMNodePool → Scaling for pending pods](../concepts/vmnodepool.md#scaling-for-pending-pods).
+- [Join the VMs to your cluster](../guides/join-hosts.md) with a HostConfig.
 - [How it works](../concepts/overview.md)

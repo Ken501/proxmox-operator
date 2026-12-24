@@ -1,5 +1,5 @@
-// Package v1alpha1 contains the v1alpha1 API of the pvekit.dev group: VMNodePool and
-// CloudInitConfig.
+// Package v1alpha1 contains the v1alpha1 API of the pvekit.dev group: VMNodePool,
+// CloudInitConfig and HostConfig.
 // +kubebuilder:object:generate=true
 // +groupName=pvekit.dev
 package v1alpha1
@@ -25,6 +25,7 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(GroupVersion,
 		&CloudInitConfig{}, &CloudInitConfigList{},
 		&VMNodePool{}, &VMNodePoolList{},
+		&HostConfig{}, &HostConfigList{},
 	)
 	metav1.AddToGroupVersion(scheme, GroupVersion)
 	return nil

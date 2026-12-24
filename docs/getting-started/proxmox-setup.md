@@ -137,6 +137,9 @@ You should see your templates, and no other VM.
 VMs are full clones of a template. The template needs:
 
 - **cloud-init** installed (all distribution cloud images have it);
+- an **empty machine ID**, or several VMs may get the same address. Cloud images that were
+  never started have one; see
+  [Two VMs with the same address](plan-your-cluster.md#two-vms-with-the-same-address);
 - one boot disk. The operator grows it to the VMNodePool's `diskSize`; the image's
   cloud-init grows the partition and file system on first boot.
 

@@ -1,0 +1,52 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: e2e-variables
+  namespace: proxmox-operator
+stringData:
+  variables.yaml: |
+    greeting: hello from a Secret
+---
+apiVersion: pvekit.dev/v1alpha1
+kind: HostConfig
+metadata:
+  name: e2e
+spec:
+  hosts:
+    - name: e2e-host
+      address: HOST_ADDRESS
+  ssh:
+    user: ubuntu
+    privateKeySecretRef:
+      name: e2e-ssh
+  variablesSecretRef:
+    name: e2e-variables
+    key: variables.yaml
+  playbooks:
+    - inline: |
+        - hosts: all
+          tasks:
+            - name: Write the greeting
+              ansible.builtin.copy:
+                dest: /etc/pvekit-e2e
+                content: "{{ greeting }}"
+                mode: "0644"
+            # kind puts pods under a cgroup of its own, with every controller; real machines
+            # don't need this
+            - name: Create the drop-in directory
+              ansible.builtin.file:
+                path: /etc/systemd/system/kubelet.service.d
+                state: directory
+                mode: "0755"
+            - name: Create kind's kubelet cgroup
+              ansible.builtin.copy:
+                dest: /etc/systemd/system/kubelet.service.d/05-kind.conf
+                content: |
+                  [Service]
+                  ExecStartPre=/bin/sh -euc "sed 's/^/+/; s/ / +/g' /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control; mkdir -p /sys/fs/cgroup/kubelet /sys/fs/cgroup/kubelet.slice"
+                mode: "0644"
+  kubeadmJoin:
+    labels:
+      e2e: joined
+    # The "machine" is a container
+    ignorePreflightErrors: [all]
