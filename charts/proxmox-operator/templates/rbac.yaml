@@ -1,0 +1,177 @@
+# What the operator may do cluster-wide.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["pvekit.dev"]
+    resources: ["cloudinitconfigs", "hostconfigs"]
+    verbs: ["get", "list", "watch"]
+  # update: the finalizer that deletes a node pool's VMs before the node pool
+  - apiGroups: ["pvekit.dev"]
+    resources: ["vmnodepools"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["pvekit.dev"]
+    resources: ["vmnodepools/finalizers", "hostconfigs/finalizers"]
+    verbs: ["update"]
+  - apiGroups: ["pvekit.dev"]
+    resources: ["cloudinitconfigs/status", "vmnodepools/status", "hostconfigs/status"]
+    verbs: ["get", "patch", "update"]
+  # The kube-system namespace's UID identifies the cluster in the VMs it owns.
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    resourceNames: ["kube-system"]
+    verbs: ["get"]
+  # Whether the nodes HostConfigs joined are Ready
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get"]
+  - apiGroups: ["", "events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "proxmox-operator.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "proxmox-operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Leader election, in the release namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "proxmox-operator.fullname" . }}-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "proxmox-operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# HostConfig runs, in the release namespace only: the Jobs, their files and results,
+# and the Secrets and ConfigMaps a HostConfig names.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}-hostconfigs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}-hostconfigs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "proxmox-operator.fullname" . }}-hostconfigs
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "proxmox-operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- if .Values.hostConfigs.kubeadmJoin }}
+---
+# kubeadmJoin: a short-lived bootstrap token per run. It can't read any Secret here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}-bootstrap-tokens
+  namespace: kube-system
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}-bootstrap-tokens
+  namespace: kube-system
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "proxmox-operator.fullname" . }}-bootstrap-tokens
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "proxmox-operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# kubeadmJoin: the API server's address and the cluster CA.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}-cluster-info
+  namespace: kube-public
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["cluster-info"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}-cluster-info
+  namespace: kube-public
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "proxmox-operator.fullname" . }}-cluster-info
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "proxmox-operator.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

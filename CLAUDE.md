@@ -1,0 +1,46 @@
+# CLAUDE.md
+
+Rules for working on this repository.
+
+## The API and its docs move together
+
+- Any change to `api/` runs `make generate` and commits the result (DeepCopy code,
+  `charts/proxmox-operator/crds/`, `docs/reference/api.md`). CI's `make verify` fails
+  otherwise.
+- The same pull request updates the resource's concept page
+  (in `docs/concepts/`): examples, the
+  field's section, the conditions table and the validation list. Update the project
+  status table in `docs/README.md` when a feature lands.
+- Field doc comments are user-facing: what it does, unit, default, what unset means.
+- Docs describe what the code does. A planned behaviour is marked as planned.
+
+## Code
+
+- Validation and defaults live in `+kubebuilder` markers and CEL rules where the API
+  server can check them; the controllers check what needs Proxmox or parsing.
+- Controllers talk to Proxmox only through the `ProxmoxAPI` interface, so tests can use
+  the fake in `internal/controller/suite_test.go`.
+- Tests: `make test` (envtest), `make lint`, `make helm-lint`.
+
+## Chart security
+
+- The operator's pod must keep meeting the restricted Pod Security Standard;
+  `test/chart` enforces it. Don't loosen a security default without a reason written
+  in `docs/security.md`.
+- Every UID/GID stays configurable, including `null` (platform-assigned).
+
+## Workflows
+
+- Bash only in workflow steps: no JavaScript or TypeScript actions of our own and no
+  `actions/github-script`.
+- `.github/workflows/release.yml` is shared with other repositories and stays
+  byte-for-byte identical; don't edit it here.
+
+## Pull requests
+
+- Every pull request gets exactly one label: `release:major`, `release:minor`,
+  `release:patch` or `release:skip` (see the README's Versioning section).
+- Use the template in `.github/pull_request_template.md`.
+- Never mention private infrastructure (hostnames, addresses, internal repositories) in
+  code, docs, commits or pull requests; examples use `example.com`, `pve1`… and
+  `vmbr0`.

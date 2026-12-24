@@ -1,0 +1,170 @@
+# Development
+
+## Prerequisites
+
+- Go 1.26 or later
+- `make`, `git`
+- Helm, to lint the chart
+- Docker with buildx, only to build the image locally
+
+`make` installs everything else (controller-gen, crd-ref-docs, golangci-lint,
+setup-envtest) into `./bin` at pinned versions. `make help` lists the targets.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `api/v1alpha1/` | the CRD types; their comments and `+kubebuilder` markers become the CRDs and the API reference |
+| `cmd/` | the operator's `main` |
+| `internal/controller/` | the reconcilers and their tests |
+| `internal/ansible/` | the files of a HostConfig run: inventory, playbooks and the join |
+| `internal/proxmox/` | the Proxmox VE API client |
+| `charts/proxmox-operator/` | the Helm chart; `crds/` is generated |
+| `docs/` | this documentation; `reference/api.md` is generated |
+| `hack/` | generator configuration |
+| `test/chart/` | the chart's Pod Security test |
+| `test/e2e/` | the end-to-end test against Proxmox |
+| `test/kind/` | the end-to-end test of HostConfig in kind |
+
+## Changing the API
+
+Every change to `api/` must update the generated files and the docs in the same pull
+request:
+
+1. Edit the types in `api/v1alpha1/`. The doc comment of each field is its user-facing
+   description: say what it does, its unit and default, and what happens when it's
+   unset. Add validation as `+kubebuilder` markers or CEL rules
+   (`+kubebuilder:validation:XValidation`).
+2. Run `make generate`. It rewrites the DeepCopy code, the CRDs in
+   `charts/proxmox-operator/crds/` and `docs/reference/api.md`.
+3. Update the concept page of the resource (in `docs/concepts/`): examples, the field's section, conditions and the
+   validation list.
+4. Add tests: validation rules and defaults go in `internal/controller/validation_test.go`,
+   which runs them against a real API server.
+
+CI runs `make verify`, which fails when the generated files don't match the types.
+
+## Testing
+
+```bash
+make test
+```
+
+Tests run against a real kube-apiserver and etcd started by
+[envtest](https://book.kubebuilder.io/reference/envtest), so CRD validation, defaults and
+the status subresource behave as in a cluster. `test/chart` renders the Helm chart and
+creates its pod in a namespace that enforces the restricted Pod Security Standard,
+with default and custom UIDs; it needs `helm` on the `PATH`. Proxmox is replaced by a fake
+(`fakeProxmox` in `internal/controller/suite_test.go`); the client itself is tested
+against an `httptest` server.
+
+```bash
+make lint        # golangci-lint
+make helm-lint   # lint and render the chart
+```
+
+## End-to-end tests
+
+There are two. One needs only Docker and runs on every pull request; the other needs a
+Proxmox cluster.
+
+### HostConfig, in kind
+
+`make e2e-kind` creates a [kind](https://kind.sigs.k8s.io) cluster, installs the chart in
+a namespace that enforces the restricted Pod Security Standard, and starts an Ubuntu
+container with systemd and SSH in place of a VM. A HostConfig must then run a playbook with
+a variable from a Secret, install containerd and kubeadm, and join the host. The test
+passes when the node is Ready, the bootstrap token is gone, and a second run leaves the
+node alone. It needs Docker, kind, Helm and `ssh-keygen`; `KEEP=1` leaves the cluster
+running to look at.
+
+### VMs, on Proxmox
+
+`make e2e` runs the operator in-process against a local API server (envtest) and a
+**real Proxmox VE cluster**. It creates a CloudInitConfig and a VMNodePool of two small
+VMs, waits for both to be Ready (their guest agents report addresses, and each guest's
+host name is its VM name, which shows cloud-init read the ISO), deletes one directly on
+Proxmox and waits for its replacement, scales down to one, then deletes the node pool
+and checks that no VM or ISO is left. It needs a token set up as in
+[Prepare Proxmox](getting-started/proxmox-setup.md), and skips itself without one:
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `PROXMOX_URL`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET` | yes | the API and token |
+| `PROXMOX_CA_FILE`, `PROXMOX_INSECURE_SKIP_VERIFY` | no | TLS, as for the operator |
+| `E2E_TEMPLATE` | yes | template name |
+| `E2E_STORAGE`, `E2E_ISO_STORAGE` | yes | disk and ISO storages |
+| `E2E_BRIDGE`, `E2E_VLAN` | no | network (default `vmbr0`, untagged) |
+| `E2E_POOL` | no | resource pool (default `proxmox-operator`) |
+| `E2E_NODES` | no | comma-separated placement nodes |
+| `E2E_VMID_RANGE` | no | for example `8000-8099` |
+| `E2E_USERDATA_FILE` | no | a cloud-config file for the VMs |
+| `E2E_SWEEP` | no | `true` first deletes what a killed run left behind. It would also delete a run in progress |
+| `E2E_HOLD` | no | keep the last VM this long before cleaning up, for example `5m` |
+
+```bash
+set -a; . ./e2e.env; set +a   # your settings, kept out of git
+make e2e
+```
+
+In CI, the [E2E](../.github/workflows/e2e.yml) workflow runs it on pull requests with the
+`e2e` label, or by hand once the workflow is on `main`. Runs queue and sweep first. Set
+`PROXMOX_URL`, `PROXMOX_TOKEN_ID` and `PROXMOX_TOKEN_SECRET` as repository **secrets** and
+the rest as repository **variables**. The runner must reach the Proxmox API: see below.
+
+## CI runners
+
+CI, Publish and E2E run in containers on the runner named by the `CI_RUNNER` repository
+variable, or on `ubuntu-latest` when it's unset. A self-hosted runner needs Docker, and
+its user must be able to use it. Pull requests from forks always use `ubuntu-latest`.
+
+## Running the operator locally
+
+The operator can run on your machine against any cluster in your kubeconfig and a real
+Proxmox:
+
+```bash
+kubectl apply --server-side -f charts/proxmox-operator/crds/
+export PROXMOX_URL=https://pve.example.com:8006
+export PROXMOX_TOKEN_ID='proxmox-operator@pve!operator'
+export PROXMOX_TOKEN_SECRET=...
+make run ARGS=--zap-devel
+```
+
+Use a test cluster: a running operator acts on every VMNodePool it sees.
+
+## Building the image
+
+```bash
+make docker-build IMG=ghcr.io/<you>/proxmox-operator:dev
+```
+
+The Dockerfile cross-compiles, so `docker buildx build --platform linux/amd64,linux/arm64 .`
+needs no emulation.
+
+## Pull requests
+
+- One topic per pull request, with tests and docs.
+- Add exactly one release label (see [Releases](#releases)).
+- CI must pass: generated files, lint, tests, the chart and the image build.
+
+## Releases
+
+Every merge to `main` makes a release, picked by the pull request's label:
+
+| Label | Bump | When |
+|---|---|---|
+| `release:major` | `v1.4.2` → `v2.0.0` | breaking change |
+| `release:minor` | `v1.4.2` → `v1.5.0` | new feature |
+| `release:patch` | `v1.4.2` → `v1.4.3` | bug fix or CVE patch; also the default |
+| `release:skip` | none | docs or CI only |
+
+The [Release](../.github/workflows/release.yml) workflow tags `vX.Y.Z` and publishes
+the GitHub Release. The [Publish](../.github/workflows/publish.yml) workflow then
+pushes:
+
+| Artifact | Tags |
+|---|---|
+| `ghcr.io/ken501/proxmox-operator` | from CI, on every push to a pull request: `pr-<number>` and `pr-<number>-<commit>` |
+| `ghcr.io/ken501/proxmox-operator` | `vX.Y.Z`, `latest`, and on every merge `main` and `sha-<commit>` |
+| `oci://ghcr.io/ken501/charts/proxmox-operator` | `X.Y.Z` (appVersion `vX.Y.Z`) |

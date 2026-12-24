@@ -1,0 +1,139 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/cloudinit"
+	"github.com/Ken501/proxmox-operator/internal/proxmox"
+)
+
+// CloudInitConfigReconciler checks CloudInitConfigs against Proxmox: their template
+// must exist and their storages must accept what the operator writes to them.
+type CloudInitConfigReconciler struct {
+	client.Client
+	Proxmox ProxmoxAPI
+	// ResyncPeriod is how often a config is checked again when nothing changed in
+	// Kubernetes, since Proxmox changes aren't watched.
+	ResyncPeriod time.Duration
+}
+
+// Reconcile checks one CloudInitConfig and records the result in its status.
+func (r *CloudInitConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	var cic v1alpha1.CloudInitConfig
+	if err := r.Get(ctx, req.NamespacedName, &cic); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	base := cic.DeepCopy()
+
+	cond, templates, checkErr := r.check(ctx, &cic)
+	cond.Type = v1alpha1.ConditionReady
+	cond.ObservedGeneration = cic.Generation
+	meta.SetStatusCondition(&cic.Status.Conditions, cond)
+	if checkErr == nil {
+		// Keep the last known templates while Proxmox can't be reached.
+		cic.Status.Templates = templates
+	}
+	cic.Status.ObservedGeneration = cic.Generation
+
+	if err := r.Status().Patch(ctx, &cic, client.MergeFrom(base)); err != nil {
+		return ctrl.Result{}, err
+	}
+	if checkErr != nil {
+		return ctrl.Result{}, checkErr
+	}
+	return ctrl.Result{RequeueAfter: r.ResyncPeriod}, nil
+}
+
+// check returns the Ready condition of cic and the templates it resolves to. The
+// error is set only when Proxmox couldn't be asked, so the request is retried.
+func (r *CloudInitConfigReconciler) check(ctx context.Context, cic *v1alpha1.CloudInitConfig) (metav1.Condition, []v1alpha1.TemplateRef, error) {
+	spec := cic.Spec
+	if err := cloudinit.ValidateUserData(spec.UserData, spec.User); err != nil {
+		return notReady(v1alpha1.ReasonInvalidUserData, "%v", err), nil, nil
+	}
+
+	vms, err := r.Proxmox.Resources(ctx, proxmox.ResourceVM)
+	if err != nil {
+		return unknown(v1alpha1.ReasonProxmoxError, "listing VMs: %v", err), nil, err
+	}
+	templates := matchTemplates(vms, spec.Template)
+	if len(templates) == 0 {
+		return notReady(v1alpha1.ReasonTemplateNotFound, "no template %s is visible to the operator's API token", describeTemplate(spec.Template)), nil, nil
+	}
+
+	storages, err := r.Proxmox.Storages(ctx)
+	if err != nil {
+		return unknown(v1alpha1.ReasonProxmoxError, "listing storages: %v", err), nil, err
+	}
+	for _, want := range []struct{ field, id, content string }{
+		{"storage", spec.Storage, "images"},
+		{"isoStorage", spec.ISOStorage, "iso"},
+	} {
+		i := slices.IndexFunc(storages, func(s proxmox.Storage) bool { return s.Storage == want.id })
+		if i < 0 || storages[i].Disable == 1 {
+			return notReady(v1alpha1.ReasonStorageNotFound, "%s %q doesn't exist, is disabled or isn't visible to the operator's API token", want.field, want.id), templates, nil
+		}
+		if !storages[i].Allows(want.content) {
+			return notReady(v1alpha1.ReasonStorageContentMissing, "%s %q doesn't allow the %q content type (it allows %q)", want.field, want.id, want.content, storages[i].Content), templates, nil
+		}
+	}
+
+	return metav1.Condition{
+		Status:  metav1.ConditionTrue,
+		Reason:  v1alpha1.ReasonReady,
+		Message: fmt.Sprintf("template %s found on %d node(s); storages are usable", describeTemplate(spec.Template), len(templates)),
+	}, templates, nil
+}
+
+// matchTemplates returns the templates sel selects, sorted by node.
+func matchTemplates(vms []proxmox.Resource, sel v1alpha1.TemplateSelector) []v1alpha1.TemplateRef {
+	var refs []v1alpha1.TemplateRef
+	for _, vm := range vms {
+		if !vm.IsTemplate() {
+			continue
+		}
+		if (sel.VMID != nil && int64(vm.VMID) == int64(*sel.VMID)) || (sel.Name != "" && vm.Name == sel.Name) {
+			refs = append(refs, v1alpha1.TemplateRef{Node: vm.Node, VMID: int32(vm.VMID)}) //nolint:gosec // VMIDs are at most 999999999
+		}
+	}
+	slices.SortFunc(refs, func(a, b v1alpha1.TemplateRef) int {
+		return strings.Compare(a.Node, b.Node)
+	})
+	return refs
+}
+
+func describeTemplate(sel v1alpha1.TemplateSelector) string {
+	if sel.VMID != nil {
+		return fmt.Sprintf("with VMID %d", *sel.VMID)
+	}
+	return fmt.Sprintf("named %q", sel.Name)
+}
+
+func notReady(reason, format string, args ...any) metav1.Condition {
+	return metav1.Condition{Status: metav1.ConditionFalse, Reason: reason, Message: fmt.Sprintf(format, args...)}
+}
+
+func unknown(reason, format string, args ...any) metav1.Condition {
+	return metav1.Condition{Status: metav1.ConditionUnknown, Reason: reason, Message: fmt.Sprintf(format, args...)}
+}
+
+// SetupWithManager registers the reconciler.
+func (r *CloudInitConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		// Status updates don't change the generation, so they don't trigger a check.
+		For(&v1alpha1.CloudInitConfig{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		Named("cloudinitconfig").
+		Complete(r)
+}

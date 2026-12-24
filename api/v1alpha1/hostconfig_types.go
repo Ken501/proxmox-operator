@@ -1,0 +1,285 @@
+package v1alpha1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// HostConfigSpec describes how remote hosts are configured: which hosts, how to log in
+// to them over SSH, and what Ansible runs on them.
+// +kubebuilder:validation:XValidation:rule="has(self.hosts) != has(self.vmNodePoolRef)",message="set exactly one of hosts or vmNodePoolRef"
+// +kubebuilder:validation:XValidation:rule="has(self.playbooks) || has(self.kubeadmJoin)",message="set playbooks, kubeadmJoin or both"
+type HostConfigSpec struct {
+	// Hosts are the machines to configure. They can be any machines the cluster
+	// reaches over SSH, not only VMs the operator created.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=200
+	// +optional
+	Hosts []Host `json:"hosts,omitempty"`
+
+	// VMNodePoolRef configures every VM of a VMNodePool, including VMs the pool adds
+	// later, as soon as each one is Ready.
+	// +optional
+	VMNodePoolRef *VMNodePoolReference `json:"vmNodePoolRef,omitempty"`
+
+	// SSH is how to log in to the hosts.
+	SSH SSHSpec `json:"ssh"`
+
+	// Playbooks run in order on every host. The play's `hosts` should be `all`.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=20
+	// +optional
+	Playbooks []Playbook `json:"playbooks,omitempty"`
+
+	// Variables are passed to the playbooks as extra variables. They are stored in
+	// plain text: use VariablesSecretRef for secrets.
+	// +optional
+	Variables map[string]string `json:"variables,omitempty"`
+
+	// VariablesSecretRef selects a Secret key that holds a YAML or JSON document of
+	// extra variables. They take precedence over Variables.
+	// +optional
+	VariablesSecretRef *KeyReference `json:"variablesSecretRef,omitempty"`
+
+	// KubeadmJoin, when set, joins every host to the cluster the operator runs in with
+	// `kubeadm join`, after the playbooks. Each host becomes a worker node named after
+	// the host.
+	// +optional
+	KubeadmJoin *KubeadmJoin `json:"kubeadmJoin,omitempty"`
+
+	// Timeout bounds one run, including its retries.
+	// +kubebuilder:default="30m"
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
+}
+
+// Host is a machine to configure.
+type Host struct {
+	// Name identifies the host. It is its Ansible inventory name and, with
+	// KubeadmJoin, its Kubernetes node name.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=63
+	Name string `json:"name"`
+
+	// Address is the IP address or DNS name to connect to.
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9]([a-zA-Z0-9.:-]*[a-zA-Z0-9])?$`
+	// +kubebuilder:validation:MaxLength=253
+	Address string `json:"address"`
+
+	// Port is the SSH port.
+	// +kubebuilder:default=22
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	Port int32 `json:"port,omitempty"`
+}
+
+// VMNodePoolReference names a VMNodePool.
+type VMNodePoolReference struct {
+	// Name of the VMNodePool.
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+}
+
+// SSHSpec is how to log in to the hosts.
+type SSHSpec struct {
+	// User to log in as. Unless it is root, it needs passwordless sudo.
+	// +kubebuilder:validation:Pattern=`^[a-z_][a-z0-9_-]*$`
+	// +kubebuilder:validation:MaxLength=32
+	User string `json:"user"`
+
+	// PrivateKeySecretRef selects the private key, without a passphrase, in a Secret in
+	// the operator's namespace. The key defaults to `ssh-privatekey`, the one a
+	// `kubernetes.io/ssh-auth` Secret uses.
+	PrivateKeySecretRef SSHKeyReference `json:"privateKeySecretRef"`
+
+	// KnownHosts are the hosts' public keys, in the format of an OpenSSH known_hosts
+	// file. When set, hosts whose key is missing or different are refused. When unset,
+	// any host key is accepted, which doesn't protect against an impersonated host.
+	// +optional
+	KnownHosts string `json:"knownHosts,omitempty"`
+}
+
+// SSHKeyReference selects an SSH private key in a Secret.
+type SSHKeyReference struct {
+	// Name of the Secret, in the operator's namespace.
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+
+	// Key in the Secret.
+	// +kubebuilder:default=ssh-privatekey
+	// +optional
+	Key string `json:"key,omitempty"`
+}
+
+// KeyReference selects a key of a Secret or ConfigMap in the operator's namespace.
+type KeyReference struct {
+	// Name of the object, in the operator's namespace.
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+
+	// Key in the object.
+	// +kubebuilder:validation:MinLength=1
+	Key string `json:"key"`
+}
+
+// Playbook is an Ansible playbook.
+// +kubebuilder:validation:XValidation:rule="has(self.inline) != has(self.configMapRef)",message="set exactly one of inline or configMapRef"
+type Playbook struct {
+	// Inline is the playbook's YAML.
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	Inline string `json:"inline,omitempty"`
+
+	// ConfigMapRef selects a ConfigMap key that holds the playbook's YAML. A change to
+	// it configures the hosts again, within the operator's resync period.
+	// +optional
+	ConfigMapRef *KeyReference `json:"configMapRef,omitempty"`
+}
+
+// KubeadmJoin configures how hosts join the cluster the operator runs in.
+type KubeadmJoin struct {
+	// APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.
+	// When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`
+	// namespace, which kubeadm creates.
+	// +kubebuilder:validation:Pattern=`^[^:/\s]+:[0-9]{1,5}$`
+	// +optional
+	APIServerEndpoint string `json:"apiServerEndpoint,omitempty"`
+
+	// InstallPackages prepares the host first: swap off, kernel modules and sysctls,
+	// containerd, and kubeadm and kubelet of the cluster's minor version from
+	// pkgs.k8s.io. It supports Debian and Ubuntu. Set it to false when the image or a
+	// playbook already provides them.
+	// +kubebuilder:default=true
+	// +optional
+	InstallPackages *bool `json:"installPackages,omitempty"`
+
+	// Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added
+	// too.
+	// +optional
+	Labels map[string]string `json:"labels,omitempty"`
+
+	// IgnorePreflightErrors are kubeadm preflight checks whose errors become warnings.
+	// +optional
+	IgnorePreflightErrors []string `json:"ignorePreflightErrors,omitempty"`
+}
+
+// HostState is where a host is in its configuration.
+// +kubebuilder:validation:Enum=Pending;Running;Configured;Failed
+type HostState string
+
+// Host states.
+const (
+	// HostPending means the host waits for a run.
+	HostPending HostState = "Pending"
+	// HostRunning means Ansible is running on the host.
+	HostRunning HostState = "Running"
+	// HostConfigured means the last run succeeded with the current configuration.
+	HostConfigured HostState = "Configured"
+	// HostFailed means the last run failed; it is retried later.
+	HostFailed HostState = "Failed"
+)
+
+// HostStatus is the observed state of a host.
+type HostStatus struct {
+	// Name of the host.
+	Name string `json:"name"`
+
+	// Address the host was last configured at.
+	Address string `json:"address"`
+
+	// State is where the host is in its configuration.
+	State HostState `json:"state"`
+
+	// ConfigHash identifies the configuration the last run applied.
+	// +optional
+	ConfigHash string `json:"configHash,omitempty"`
+
+	// LastRunTime is when the last run on the host finished.
+	// +optional
+	LastRunTime *metav1.Time `json:"lastRunTime,omitempty"`
+
+	// NodeReady is whether the host's Kubernetes node is Ready. It is only set with
+	// KubeadmJoin.
+	// +optional
+	NodeReady *bool `json:"nodeReady,omitempty"`
+
+	// Message explains the state.
+	// +optional
+	Message string `json:"message,omitempty"`
+}
+
+// HostConfigRun is a run in progress.
+type HostConfigRun struct {
+	// JobName is the Job that runs Ansible, in the operator's namespace.
+	JobName string `json:"jobName"`
+
+	// ConfigHash identifies the configuration the run applies.
+	ConfigHash string `json:"configHash"`
+
+	// Hosts are the names of the hosts the run configures.
+	Hosts []string `json:"hosts"`
+
+	// BootstrapTokenID is the ID (not the secret) of the run's kubeadm bootstrap token.
+	// +optional
+	BootstrapTokenID string `json:"bootstrapTokenID,omitempty"`
+}
+
+// HostConfigStatus is the observed state of a HostConfig.
+type HostConfigStatus struct {
+	// Hosts are the hosts and their state.
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Hosts []HostStatus `json:"hosts,omitempty"`
+
+	// Summary is the number of configured hosts out of all hosts, for example `2/3`.
+	// +optional
+	Summary string `json:"summary,omitempty"`
+
+	// Runs counts the runs started so far; it numbers the Jobs.
+	// +optional
+	Runs int64 `json:"runs,omitempty"`
+
+	// CurrentRun is the run in progress.
+	// +optional
+	CurrentRun *HostConfigRun `json:"currentRun,omitempty"`
+
+	// Conditions describe the state. `Ready` is true when every host is configured
+	// and, with KubeadmJoin, its node is Ready.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// ObservedGeneration is the generation the status was computed for.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+}
+
+// HostConfig configures remote hosts over SSH with Ansible and can join them to the
+// cluster with kubeadm. Each run is a Job in the operator's namespace.
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 40 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="the name must be a DNS label of at most 40 characters: Job names are built from it"
+// +kubebuilder:resource:scope=Cluster,shortName=hc,categories=pvekit
+// +kubebuilder:printcolumn:name="Hosts",type=string,JSONPath=`.status.summary`
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+type HostConfig struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   HostConfigSpec   `json:"spec,omitempty"`
+	Status HostConfigStatus `json:"status,omitempty"`
+}
+
+// HostConfigList is a list of HostConfigs.
+// +kubebuilder:object:root=true
+type HostConfigList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []HostConfig `json:"items"`
+}

@@ -1,0 +1,8 @@
+# Configuration of crd-ref-docs, which generates docs/reference/api.md (make generate).
+processor:
+  ignoreTypes:
+    - "List$"
+  ignoreFields:
+    - "TypeMeta$"
+render:
+  kubernetesVersion: "1.36"

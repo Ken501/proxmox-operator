@@ -1,0 +1,257 @@
+# HostConfig
+
+A HostConfig configures machines over SSH with [Ansible](https://docs.ansible.com/) and
+can join them to your cluster with kubeadm. The machines are the VMs of a
+[VMNodePool](vmnodepool.md), or any hosts you list: VMs made by hand, or physical servers.
+
+- **Scope:** cluster
+- **Short name:** `hc` (`kubectl get hc`)
+- **Field reference:** [API reference → HostConfig](../reference/api.md#hostconfig)
+- **Step by step:** [Join machines to the cluster](../guides/join-hosts.md)
+
+## When to use it
+
+Cloud-init (in a [CloudInitConfig](cloudinitconfig.md)) and a HostConfig both set up a
+machine. They differ in when they act:
+
+| | Cloud-init | HostConfig |
+|---|---|---|
+| Runs | once, on first boot | when a host is new, and again when the configuration changes |
+| Works on | VMs the operator creates | any machine reachable over SSH |
+| Reports | nothing back | the result for each host, in the status |
+| Needs | nothing | an SSH login with passwordless sudo, and Python 3 on the host |
+
+A common split is a small cloud-init that creates the user and its SSH key, and a
+HostConfig for everything after that.
+
+## Example
+
+```yaml
+apiVersion: pvekit.dev/v1alpha1
+kind: HostConfig
+metadata:
+  name: workers
+spec:
+  vmNodePoolRef:
+    name: workers
+  ssh:
+    user: ops
+    privateKeySecretRef:
+      name: workers-ssh
+  playbooks:
+    - inline: |
+        - hosts: all
+          tasks:
+            - name: Set the time zone
+              community.general.timezone:
+                name: UTC
+  kubeadmJoin: {}
+```
+
+```console
+$ kubectl get hostconfigs
+NAME      HOSTS   READY   REASON   AGE
+workers   3/3     True    Ready    12m
+```
+
+## Fields
+
+### `hosts` or `vmNodePoolRef` (exactly one)
+
+`hosts` lists machines, up to 200:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `name` | required | the Ansible inventory name and, with `kubeadmJoin`, the node name; a DNS label |
+| `address` | required | IP address or DNS name |
+| `port` | `22` | SSH port |
+
+`vmNodePoolRef.name` follows a VMNodePool instead: each VM is configured once it is
+`Ready`, at the first address its guest agent reports, and so are VMs the pool adds later.
+If a VM gets another address, the operator follows it without configuring the VM again.
+
+### `ssh` (required)
+
+| Field | Default | Meaning |
+|---|---|---|
+| `user` | required | login user; unless it's `root`, it needs passwordless `sudo` |
+| `privateKeySecretRef.name` | required | Secret in the operator's namespace that holds the private key |
+| `privateKeySecretRef.key` | `ssh-privatekey` | the key in that Secret |
+| `knownHosts` | none | the hosts' public keys, in the format of an OpenSSH `known_hosts` file |
+
+The private key must have no passphrase. Create its Secret with:
+
+```bash
+kubectl -n proxmox-operator create secret generic workers-ssh \
+  --type=kubernetes.io/ssh-auth --from-file=ssh-privatekey=./id_ed25519
+```
+
+Without `knownHosts` any host key is accepted, so nothing detects a machine that
+impersonates a host. Set it when the network between the cluster and the hosts isn't
+trusted. The operator can't fill it in for VMs it creates.
+
+### `playbooks`
+
+Ansible playbooks, run in order. Each is either `inline` YAML or a `configMapRef`
+(`name` and `key`) in the operator's namespace. Use `hosts: all` in your plays: the
+inventory has only the hosts of the run. Tasks run as root (`become` is on).
+
+The Job uses the image in the Helm value `hostConfigs.image`. A playbook can only use
+the collections in it; build your own image from it to add some.
+
+Write playbooks that can run twice without harm (Ansible calls them idempotent): a retry
+or a changed configuration runs all of them again.
+
+### `variables` and `variablesSecretRef`
+
+`variables` is a map of extra variables, stored in plain text. `variablesSecretRef`
+(`name` and `key`) selects a Secret in the operator's namespace that holds a YAML or
+JSON document of variables, and wins over `variables`. Set `no_log: true` on tasks that
+use a secret, or Ansible may print it in the Job's log.
+
+### `kubeadmJoin`
+
+When set (`{}` is enough), each host joins the cluster the operator runs in as a worker,
+after the playbooks. See [Joining the cluster](#joining-the-cluster).
+
+| Field | Default | Meaning |
+|---|---|---|
+| `apiServerEndpoint` | from `kube-public/cluster-info` | `host:port` of the API server the hosts join |
+| `installPackages` | `true` | prepare the host and install containerd, kubeadm and kubelet (Debian and Ubuntu) |
+| `labels` | none | labels of the nodes |
+| `ignorePreflightErrors` | none | kubeadm preflight checks that only warn |
+
+### `timeout`
+
+Default `30m`. The limit for one run, including its retries.
+
+## How a run works
+
+```mermaid
+sequenceDiagram
+  participant You
+  participant Op as Operator
+  participant Job as Job (Ansible)
+  participant Host
+  You->>Op: create a HostConfig
+  Op->>Op: find hosts that are new or out of date
+  Op->>Job: create the Job, its files and a bootstrap token
+  Job->>Host: SSH: playbooks, then kubeadm join
+  Job-->>Op: result of each host
+  Op->>Op: delete the token and files, update the status
+  Host-->>Op: the node becomes Ready
+```
+
+1. The operator works out a hash of the playbooks, variables and `kubeadmJoin`. A host is
+   `Pending` when it's new, or it was last configured with another hash. A host listed in
+   `hosts` is also `Pending` when its address changes, since it may be another machine.
+2. It creates a Job named `hostconfig-<name>-<number>` for the pending hosts, up to 40 at a
+   time. One Job per HostConfig runs at once; the rest wait for the next one.
+3. The Job waits up to five minutes for each host's SSH, runs the playbooks and then the
+   join. It's retried twice when a host fails. The Job avoids running on the nodes it
+   configures when there are others. It uses the operator's
+   [`nodeSelector` and `tolerations`](../reference/configuration.md#running-on-the-control-plane).
+4. The operator records each host's result. A failed host doesn't hold back the others,
+   and is tried again ten minutes later.
+
+A change to the spec, to a playbook's ConfigMap or to the variables' Secret configures
+every host again. Changes in ConfigMaps and Secrets are noticed within the operator's
+`resyncPeriod`. Changing only `ssh` or `timeout` doesn't start a run.
+
+To run again without a change:
+
+```bash
+kubectl annotate hostconfig workers pvekit.dev/rerun="$(date +%s)" --overwrite
+```
+
+## Joining the cluster
+
+With `kubeadmJoin`, for each run the operator:
+
+1. reads the API server's address and CA from the ConfigMap `kube-public/cluster-info`,
+   which kubeadm creates. The hosts must reach that address;
+2. creates a bootstrap token in `kube-system`, valid for `timeout` plus five minutes, and
+   deletes it when the run ends;
+3. with `installPackages`, turns swap off, loads the kernel modules, sets the sysctls,
+   and installs containerd and the cluster's minor version of kubeadm and kubelet from
+   `pkgs.k8s.io`;
+4. runs `kubeadm join`, pinning the cluster's CA. A host that has
+   `/etc/kubernetes/kubelet.conf` already joined and is left alone;
+5. waits for the Kubernetes node with the host's name to be Ready.
+
+The nodes get `labels`. With `vmNodePoolRef` they also get the pool's
+`kubernetes.labels` and `kubernetes.taints`, and the label
+`pvekit.dev/vmnodepool=<pool>`. Labels and taints are only applied when a host joins:
+later changes don't reach nodes that already joined.
+
+The control plane must be managed by kubeadm, and a network plugin (CNI) must run on new
+nodes, or they never become Ready. Kubernetes doesn't let a kubelet set labels under
+`kubernetes.io` or `k8s.io` on itself, except a few; `kubeadm join` fails with others.
+
+## Status
+
+```yaml
+status:
+  summary: 1/2
+  runs: 2
+  hosts:
+    - name: worker-1
+      address: 192.0.2.21
+      state: Configured
+      configHash: 5f1c0a9e33b2
+      lastRunTime: "2026-10-09T15:04:05Z"
+      nodeReady: true
+    - name: worker-2
+      address: 192.0.2.22
+      state: Failed
+      configHash: 5f1c0a9e33b2
+      lastRunTime: "2026-10-09T15:04:05Z"
+      message: "couldn't connect over SSH; see: kubectl -n proxmox-operator logs job/hostconfig-workers-2"
+```
+
+| State | Meaning |
+|---|---|
+| `Pending` | waits for a run |
+| `Running` | in the current run |
+| `Configured` | the last run succeeded with the current configuration |
+| `Failed` | the last run failed; tried again after ten minutes |
+
+### Conditions
+
+| Type | Status | Reason | Meaning |
+|---|---|---|---|
+| `Ready` | True | `Ready` | every host is configured and, with `kubeadmJoin`, its node is Ready |
+| `Ready` | False | `Running` | a Job is running; the message names it |
+| `Ready` | False | `HostFailed` | a host failed; the message has the command that shows the log |
+| `Ready` | False | `WaitingForHosts` | the VMNodePool has no Ready VM yet |
+| `Ready` | False | `NodesNotReady` | hosts joined but their nodes aren't Ready |
+| `Ready` | False | `VMNodePoolNotFound`, `SecretNotFound`, `ConfigMapNotFound` | something the HostConfig names doesn't exist |
+| `Ready` | False | `JoinNotPossible` | the cluster has no usable `kube-public/cluster-info` |
+| `Ready` | Unknown | `RunError` | a Kubernetes API call failed; retried with backoff |
+
+Events: `RunStarted`, `RunSucceeded` and `RunFailed`.
+
+## Validation
+
+The API server rejects a HostConfig when:
+
+- its name isn't a DNS label of at most 40 characters;
+- it sets both or neither of `hosts` and `vmNodePoolRef`;
+- it sets neither `playbooks` nor `kubeadmJoin`;
+- a playbook sets both or neither of `inline` and `configMapRef`;
+- a host's name isn't a DNS label, or its address isn't an IP address or DNS name.
+
+## Deleting a HostConfig
+
+Deleting a HostConfig stops a run in progress and deletes its Jobs. It undoes nothing:
+the hosts keep their configuration, and nodes stay in the cluster. To remove a node, see
+[Remove a joined host](../guides/join-hosts.md#remove-a-joined-host).
+
+When a VMNodePool deletes a VM that joined, its Kubernetes Node object stays, `NotReady`,
+until you delete it. Draining and deleting it automatically is planned.
+
+## Security
+
+Anyone who can create HostConfigs can run commands as root on the hosts, and can use any
+Secret in the operator's namespace. Treat that permission as administrator access. See
+[Security → HostConfig](../security.md#hostconfig).

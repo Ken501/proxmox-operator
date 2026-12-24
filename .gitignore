@@ -30,3 +30,9 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Local tools and build output
+bin/
+
+# Local end-to-end test settings
+e2e.env

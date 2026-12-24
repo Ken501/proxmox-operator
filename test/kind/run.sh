@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# End-to-end test of HostConfig, without Proxmox: a kind cluster runs the operator, and
+# an Ubuntu container with systemd and SSH stands in for a VM. The operator must install
+# containerd and kubeadm on it over SSH, join it to the cluster and see its node Ready.
+#
+# Needs docker, kind, helm and ssh-keygen. KEEP=1 leaves the cluster for inspection.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+CLUSTER=pvekit-e2e
+NODE_IMAGE=${NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.1}
+ANSIBLE_IMAGE=${ANSIBLE_IMAGE:-mirror.gcr.io/alpine/ansible:2.22.1}
+IMAGE=proxmox-operator:e2e
+HOST=e2e-host
+NS=proxmox-operator
+CP=$CLUSTER-control-plane
+
+# kubectl from inside the control plane, so the script needs no route to the API server.
+k() { docker exec -i "$CP" kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"; }
+# load <container> <archive>: import images. Through a file: archives piped into docker
+# exec arrived damaged now and then.
+load() {
+  docker cp -q "$2" "$1:/root/images.tar"
+  docker exec "$1" ctr -n k8s.io images import /root/images.tar
+  docker exec "$1" rm /root/images.tar
+}
+step() { printf '\n==> %s\n' "$*"; }
+
+cleanup() {
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    step "Failed; state for debugging"
+    k get hostconfigs,nodes -o wide || true
+    k get hostconfig e2e -o yaml || true
+    k -n $NS get all || true
+    k -n $NS logs deploy/proxmox-operator --tail=50 || true
+    k -n $NS logs -l pvekit.dev/hostconfig --tail=200 --prefix || true
+    docker exec $HOST journalctl -u kubelet --no-pager -n 40 || true
+  fi
+  if [ -z "${KEEP:-}" ]; then
+    docker rm -fv $HOST >/dev/null 2>&1 || true
+    kind delete cluster --name $CLUSTER || true
+    rm -rf "$work"
+  fi
+  exit "$status"
+}
+work=$(mktemp -d)
+trap cleanup EXIT
+
+step "Build the images"
+docker build -q -t $IMAGE .
+docker build -q -t $HOST:e2e test/kind
+
+step "Create the cluster"
+kind create cluster --name $CLUSTER --image "$NODE_IMAGE" --kubeconfig "$work/kubeconfig" --wait 120s
+# As in a real cluster, where only the control plane exists before the first worker
+k taint node $CP node-role.kubernetes.io/control-plane:NoSchedule
+docker pull -q "$ANSIBLE_IMAGE"
+for image in $IMAGE "$ANSIBLE_IMAGE"; do
+  docker save -o "$work/images.tar" "$image"
+  load $CP "$work/images.tar"
+done
+
+step "Start the host"
+docker run -d --name $HOST --hostname $HOST --network kind --privileged --cgroupns=private \
+  --tmpfs /run --tmpfs /tmp -v /var -v /lib/modules:/lib/modules:ro $HOST:e2e
+ssh-keygen -q -t ed25519 -N '' -f "$work/id"
+docker exec -i $HOST sh -c 'install -d -m 700 -o ubuntu -g ubuntu /home/ubuntu/.ssh && cat > /home/ubuntu/.ssh/authorized_keys && chown ubuntu:ubuntu /home/ubuntu/.ssh/authorized_keys' < "$work/id.pub"
+address=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' $HOST)
+
+step "Install the operator"
+k create namespace $NS
+k label namespace $NS pod-security.kubernetes.io/enforce=restricted
+# Proxmox isn't reachable here; the operator logs that and carries on.
+k -n $NS create secret generic proxmox --from-literal=tokenID=e2e@pve\!e2e --from-literal=tokenSecret=none
+helm template proxmox-operator charts/proxmox-operator --namespace $NS --include-crds \
+  --set proxmox.url=https://pve.example.com:8006 --set proxmox.existingSecret=proxmox \
+  --set image.repository=proxmox-operator --set image.tag=e2e --set hostConfigs.image="$ANSIBLE_IMAGE" \
+  --set 'nodeSelector.node-role\.kubernetes\.io/control-plane=' \
+  --set 'tolerations[0].key=node-role.kubernetes.io/control-plane,tolerations[0].operator=Exists,tolerations[0].effect=NoSchedule' \
+  | k apply --server-side -f -
+k -n $NS rollout status deploy/proxmox-operator --timeout=120s
+
+step "Create the HostConfig"
+k -n $NS create secret generic e2e-ssh --type=kubernetes.io/ssh-auth --from-file=ssh-privatekey=/dev/stdin < "$work/id"
+sed "s/HOST_ADDRESS/$address/" test/kind/hostconfig.yaml | k apply -f -
+
+# The cluster's own images, so that the new node pulls nothing from Docker Hub.
+step "Wait for containerd on the host, then copy the cluster's network images"
+for _ in $(seq 180); do
+  # Written after the join playbook's last restart of containerd
+  docker exec $HOST test -e /etc/apt/sources.list.d/kubernetes.list && break
+  sleep 2
+done
+images=$(docker exec $CP crictl images -o json | grep -oE '"[^"]*(kindnetd|kube-proxy|/pause):[^"]+"' | tr -d '"')
+# shellcheck disable=SC2086 # one argument per image
+docker exec $CP ctr -n k8s.io images export --platform "linux/$(docker version -f '{{.Server.Arch}}')" /root/images.tar $images
+docker cp -q $CP:/root/images.tar "$work/images.tar"
+load $HOST "$work/images.tar"
+
+step "Wait for the HostConfig to be Ready"
+k wait hostconfig/e2e --for=condition=Ready --timeout=900s
+k get hostconfigs,nodes -o wide
+
+step "Check the results"
+[ "$(k get node $HOST -o jsonpath='{.metadata.labels.e2e}')" = joined ]
+[ "$(docker exec $HOST cat /etc/pvekit-e2e)" = "hello from a Secret" ]
+[ -z "$(k -n kube-system get secrets --field-selector type=bootstrap.kubernetes.io/token -l pvekit.dev/hostconfig -o name)" ]
+docker exec $HOST test ! -e /etc/kubernetes/pvekit-join.json
+
+step "Run it again: a joined host must be left alone"
+k annotate hostconfig e2e pvekit.dev/rerun=again
+k wait hostconfig/e2e --for=jsonpath='{.status.runs}'=2 --timeout=60s
+k wait hostconfig/e2e --for=condition=Ready --timeout=300s
+# The Job must not run on the node it configures
+[ "$(k -n $NS get pods -l batch.kubernetes.io/job-name=hostconfig-e2e-2 -o jsonpath='{.items[0].spec.nodeName}')" = $CP ]
+
+step "Passed"

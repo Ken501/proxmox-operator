@@ -1,0 +1,579 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/proxmox"
+)
+
+const (
+	testPool    = "proxmox-operator"
+	testCluster = "test-cluster"
+)
+
+func TestVMNodePoolChecks(t *testing.T) {
+	tests := []struct {
+		name        string
+		configReady *bool // nil: no config
+		mutate      func(*v1alpha1.VMNodePoolSpec)
+		wantConfig  metav1.ConditionStatus
+		wantStatus  metav1.ConditionStatus
+		wantReason  string
+		wantMessage string
+	}{
+		{
+			name:        "config missing",
+			mutate:      func(*v1alpha1.VMNodePoolSpec) {},
+			wantConfig:  metav1.ConditionFalse,
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  v1alpha1.ReasonCloudInitConfigNotFound,
+			wantMessage: "doesn't exist",
+		},
+		{
+			name:        "config not ready",
+			configReady: ptr(false),
+			mutate:      func(*v1alpha1.VMNodePoolSpec) {},
+			wantConfig:  metav1.ConditionFalse,
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  v1alpha1.ReasonCloudInitConfigNotReady,
+			wantMessage: "template missing",
+		},
+		{
+			name:        "valid, no replicas",
+			configReady: ptr(true),
+			mutate:      func(s *v1alpha1.VMNodePoolSpec) { s.Placement.Nodes = []string{"pve1", "pve3"} },
+			wantConfig:  metav1.ConditionTrue,
+			wantStatus:  metav1.ConditionTrue,
+			wantReason:  v1alpha1.ReasonReady,
+			wantMessage: "0/0 VMs ready",
+		},
+		{
+			name:        "unknown placement node",
+			configReady: ptr(true),
+			mutate:      func(s *v1alpha1.VMNodePoolSpec) { s.Placement.Nodes = []string{"pve1", "pve9"} },
+			wantConfig:  metav1.ConditionTrue,
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  v1alpha1.ReasonNodeNotFound,
+			wantMessage: "pve9",
+		},
+		{
+			name:        "memory not in whole MiB",
+			configReady: ptr(true),
+			mutate:      func(s *v1alpha1.VMNodePoolSpec) { s.VM.Memory = resource.MustParse("1000M") },
+			wantConfig:  metav1.ConditionTrue,
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  v1alpha1.ReasonInvalidSpec,
+			wantMessage: "whole number of MiB",
+		},
+		{
+			name:        "memory too small",
+			configReady: ptr(true),
+			mutate:      func(s *v1alpha1.VMNodePoolSpec) { s.VM.Memory = resource.MustParse("8Mi") },
+			wantConfig:  metav1.ConditionTrue,
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  v1alpha1.ReasonInvalidSpec,
+			wantMessage: "less than the 16Mi",
+		},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			suffix := fmt.Sprint(i)
+			configName := "check-config-" + suffix
+			if tt.configReady != nil {
+				cic := validCloudInitConfig(configName)
+				create(t, cic)
+				setReady(t, cic, *tt.configReady)
+			}
+			nodePool := validVMNodePool("check-vmnp-"+suffix, configName)
+			tt.mutate(&nodePool.Spec)
+			create(t, nodePool)
+
+			r := newNodePoolReconciler(newFakeProxmox())
+			if err := reconcileOnce(t, r, nodePool.Name); err != nil {
+				t.Fatalf("Reconcile: %v", err)
+			}
+
+			got := getNodePool(t, nodePool.Name)
+			if c := condition(t, got.Status.Conditions, v1alpha1.ConditionCloudInitConfigReady); c.Status != tt.wantConfig {
+				t.Errorf("CloudInitConfigReady = %s (%s), want %s", c.Status, c.Message, tt.wantConfig)
+			}
+			c := condition(t, got.Status.Conditions, v1alpha1.ConditionReady)
+			if c.Status != tt.wantStatus || c.Reason != tt.wantReason {
+				t.Errorf("Ready = %s/%s (%s), want %s/%s", c.Status, c.Reason, c.Message, tt.wantStatus, tt.wantReason)
+			}
+			if !strings.Contains(c.Message, tt.wantMessage) {
+				t.Errorf("Ready message = %q, want it to contain %q", c.Message, tt.wantMessage)
+			}
+			if len(got.Status.VMs) != 0 {
+				t.Errorf("status.vms = %+v, want none", got.Status.VMs)
+			}
+		})
+	}
+}
+
+func TestVMNodePoolLifecycle(t *testing.T) {
+	pve := newFakeProxmox()
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "lifecycle-config", func(s *v1alpha1.CloudInitConfigSpec) {
+		s.Network.VLAN = ptr(int32(20))
+		s.Tags = []string{"web"}
+		s.User = "ops"
+		s.UserData = "#cloud-config\npackages: [nginx]\n"
+	})
+	nodePool := validVMNodePool("lifecycle", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(2))
+	nodePool.Spec.VM.DiskSize = ptr(resource.MustParse("10Gi"))
+	create(t, nodePool)
+
+	// Pass 1 records two VMs and starts their clones.
+	mustReconcile(t, r, nodePool.Name)
+	got := getNodePool(t, nodePool.Name)
+	if len(got.Finalizers) != 1 || got.Finalizers[0] != v1alpha1.Finalizer {
+		t.Errorf("finalizers = %v, want [%s]", got.Finalizers, v1alpha1.Finalizer)
+	}
+	if len(got.Status.VMs) != 2 || pve.clones() != 2 {
+		t.Fatalf("after pass 1: status.vms = %+v, clones = %d; want 2 and 2", got.Status.VMs, pve.clones())
+	}
+	nodes := map[string]bool{}
+	for _, e := range got.Status.VMs {
+		if e.Phase != v1alpha1.VMPhaseCreating || !strings.HasPrefix(e.Name, "lifecycle-") || len(e.Name) != len("lifecycle-")+5 {
+			t.Errorf("new VM = %+v, want phase Creating and a name like lifecycle-xxxxx", e)
+		}
+		nodes[e.Node] = true
+	}
+	// pve2 (28Gi free) and pve1 (24Gi free) have the most free memory, and the two
+	// VMs go to different nodes.
+	if !nodes["pve2"] || !nodes["pve1"] {
+		t.Errorf("VMs placed on %v, want pve2 and pve1", nodes)
+	}
+	expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonProvisioning)
+
+	// Pass 2: the clones are still running (and invisible), nothing else happens.
+	mustReconcile(t, r, nodePool.Name)
+	if n := pve.clones(); n != 2 {
+		t.Fatalf("clones = %d after pass 2, want still 2", n)
+	}
+
+	// Pass 3 configures, attaches the ISO and starts. Until the guest agents answer
+	// the VMs are Starting.
+	pve.completeClones()
+	pve.agentDown = true
+	mustReconcile(t, r, nodePool.Name)
+	mustReconcile(t, r, nodePool.Name)
+	got = getNodePool(t, nodePool.Name)
+	for _, e := range got.Status.VMs {
+		if e.Phase != v1alpha1.VMPhaseStarting || !strings.Contains(e.Message, "waiting for the QEMU guest agent") {
+			t.Errorf("VM %s = %s (%s), want Starting, waiting for the agent", e.Name, e.Phase, e.Message)
+		}
+	}
+	expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonProvisioning)
+
+	// The agents answer: the VMs are Ready with their addresses.
+	pve.agentDown = false
+	mustReconcile(t, r, nodePool.Name)
+	got = getNodePool(t, nodePool.Name)
+	expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
+	if got.Status.Replicas != 2 || got.Status.ReadyReplicas != 2 {
+		t.Errorf("replicas/readyReplicas = %d/%d, want 2/2", got.Status.Replicas, got.Status.ReadyReplicas)
+	}
+	if res := got.Status.Resources; res == nil || res.Cores != 4 || res.Memory.String() != "4Gi" {
+		t.Errorf("resources = %+v, want 4 cores and 4Gi", res)
+	}
+
+	for _, e := range got.Status.VMs {
+		if e.Phase != v1alpha1.VMPhaseReady {
+			t.Errorf("VM %s phase = %s (%s), want Ready", e.Name, e.Phase, e.Message)
+		}
+		v := pve.vms[int(e.VMID)]
+		want := map[string]string{
+			"cores":  "2",
+			"memory": "2048",
+			"onboot": "1",
+			"agent":  "enabled=1",
+			"tags":   "pvekit;lifecycle;web",
+			"ide2":   "local:iso/pvekit-" + e.Name + ".iso,media=cdrom",
+		}
+		if !strings.HasPrefix(v.cfg["net0"], "virtio=BC:24:11:") || !strings.HasSuffix(v.cfg["net0"], ",bridge=vmbr0,tag=20") {
+			t.Errorf("VM %s net0 = %q, want virtio with a new MAC on vmbr0 tag 20", e.Name, v.cfg["net0"])
+		}
+		// Only net0's addresses, IPv4 first, without loopback and link-local ones.
+		wantAddrs := fmt.Sprintf("10.0.%d.%d,2001:db8::%x", e.VMID/256%256, e.VMID%256, e.VMID)
+		if got := strings.Join(e.Addresses, ","); got != wantAddrs {
+			t.Errorf("VM %s addresses = %s, want %s", e.Name, got, wantAddrs)
+		}
+		for k, w := range want {
+			if v.cfg[k] != w {
+				t.Errorf("VM %s %s = %q, want %q", e.Name, k, v.cfg[k], w)
+			}
+		}
+		if !strings.Contains(v.cfg["scsi0"], "size=10240M") {
+			t.Errorf("VM %s scsi0 = %q, want size=10240M", e.Name, v.cfg["scsi0"])
+		}
+		if v.pool != testPool || !v.running || !ownedBy(v.cfg["description"], testCluster, "lifecycle") {
+			t.Errorf("VM %s pool=%q running=%v description=%q", e.Name, v.pool, v.running, v.cfg["description"])
+		}
+		iso := string(pve.isos[e.Node+"/local:iso/pvekit-"+e.Name+".iso"])
+		for _, want := range []string{"cidata", "hostname: " + e.Name, "name: ops", "nginx", "qemu-guest-agent", "systemctl start qemu-guest-agent", "instance-id: " + e.Name} {
+			if !strings.Contains(iso, want) {
+				t.Errorf("VM %s ISO lacks %q", e.Name, want)
+			}
+		}
+	}
+
+	// Scaling down deletes one VM and its ISO.
+	got.Spec.Replicas = ptr(int32(1))
+	if err := k8sClient.Update(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	got = getNodePool(t, nodePool.Name)
+	if len(got.Status.VMs) != 1 || got.Status.Replicas != 1 || len(pve.isos) != 1 || len(ownedVMs(pve)) != 1 {
+		t.Fatalf("after scaling down: status.vms = %+v, ISOs = %d, VMs = %v", got.Status.VMs, len(pve.isos), ownedVMs(pve))
+	}
+	expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
+
+	// Deleting the node pool deletes the last VM, then releases the node pool.
+	if err := k8sClient.Delete(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: nodePool.Name}, &got); err == nil {
+		t.Fatalf("node pool still exists: finalizers %v, status %+v", got.Finalizers, got.Status.VMs)
+	}
+	if len(ownedVMs(pve)) != 0 || len(pve.isos) != 0 {
+		t.Errorf("left behind: VMs %v, ISOs %d", ownedVMs(pve), len(pve.isos))
+	}
+}
+
+func TestVMNodePoolCloneFailureBacksOff(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.cloneErr = errors.New("403 Permission check failed (/storage/local-lvm, Datastore.AllocateSpace)")
+	r := newNodePoolReconciler(pve)
+	now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
+	r.Now = func() time.Time { return now }
+	cic := readyConfig(t, pve, "failure-config", nil)
+	nodePool := validVMNodePool("failure", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+
+	mustReconcile(t, r, nodePool.Name)
+	got := getNodePool(t, nodePool.Name)
+	if len(got.Status.VMs) != 0 {
+		t.Errorf("status.vms = %+v, want the failed VM dropped", got.Status.VMs)
+	}
+	c := expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonVMFailed)
+	if !strings.Contains(c.Message, "Datastore.AllocateSpace") {
+		t.Errorf("Ready message = %q, want Proxmox's error", c.Message)
+	}
+	if !strings.Contains(drainEvents(r), "CreateFailed") {
+		t.Error("no CreateFailed event")
+	}
+
+	// Within the backoff nothing is cloned.
+	mustReconcile(t, r, nodePool.Name)
+	if n := pve.clones(); n != 1 {
+		t.Errorf("clones during backoff = %d, want 1", n)
+	}
+	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionFalse, v1alpha1.ReasonLimitReached)
+
+	// After it, cloning is retried and works once the cause is fixed.
+	now = now.Add(minBackoff + time.Second)
+	pve.cloneErr = nil
+	pve.instantClone = true
+	for range 3 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
+}
+
+func TestVMNodePoolAdoptsItsVMsOnly(t *testing.T) {
+	pve := newFakeProxmox()
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "adopt-config", nil)
+	nodePool := validVMNodePool("adopt", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+
+	// A configured, running VM of this node pool whose status was lost, and a look-alike
+	// owned by another cluster.
+	pve.vms[500] = &fakeVM{vmid: 500, node: "pve1", pool: testPool, running: true, cfg: proxmox.VMConfig{
+		"name": "adopt-b2c4d", "tags": "pvekit;adopt", "cores": "2", "memory": "2048", "description": description(testCluster, "adopt"),
+		"net0": "virtio=BC:24:11:00:01:F4,bridge=vmbr0",
+	}}
+	pve.vms[501] = &fakeVM{vmid: 501, node: "pve2", pool: testPool, running: true, cfg: proxmox.VMConfig{
+		"name": "adopt-x7k2p", "tags": "pvekit;adopt", "description": description("other-cluster", "adopt"),
+	}}
+
+	mustReconcile(t, r, nodePool.Name)
+	got := getNodePool(t, nodePool.Name)
+	if len(got.Status.VMs) != 1 || got.Status.VMs[0].VMID != 500 || got.Status.VMs[0].Phase != v1alpha1.VMPhaseReady {
+		t.Fatalf("status.vms = %+v, want only VM 500, Ready", got.Status.VMs)
+	}
+	if n := pve.clones(); n != 0 {
+		t.Errorf("clones = %d, want 0: the adopted VM fills the pool", n)
+	}
+	if !pve.vms[501].running {
+		t.Error("the other cluster's VM was touched")
+	}
+}
+
+func TestVMNodePoolLimits(t *testing.T) {
+	pve := newFakeProxmox()
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "limits-config", nil)
+	nodePool := validVMNodePool("limits", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(3))
+	nodePool.Spec.Limits = &v1alpha1.Limits{Cores: ptr(int32(4))}
+	create(t, nodePool)
+
+	mustReconcile(t, r, nodePool.Name)
+	got := getNodePool(t, nodePool.Name)
+	if len(got.Status.VMs) != 2 {
+		t.Errorf("status.vms = %d, want 2 (2 cores each, 4 cores allowed)", len(got.Status.VMs))
+	}
+	c := expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonLimitReached)
+	if !strings.Contains(c.Message, "limits.cores 4 reached") {
+		t.Errorf("Ready message = %q", c.Message)
+	}
+}
+
+func TestVMNodePoolPlacementAndVMIDRange(t *testing.T) {
+	pve := newFakeProxmox()
+	// 8000 is taken by a VM the token can't see.
+	pve.vms[8000] = &fakeVM{vmid: 8000, node: "pve1", hidden: true, cfg: proxmox.VMConfig{"name": "someone-else"}}
+	r := newNodePoolReconciler(pve)
+	r.VMIDs = &VMIDRange{Min: 8000, Max: 8005}
+	cic := readyConfig(t, pve, "placement-config", nil)
+	nodePool := validVMNodePool("placement", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	nodePool.Spec.Placement.Nodes = []string{"pve3"}
+	create(t, nodePool)
+
+	mustReconcile(t, r, nodePool.Name)
+	got := getNodePool(t, nodePool.Name)
+	if len(got.Status.VMs) != 1 || got.Status.VMs[0].VMID != 8001 || got.Status.VMs[0].Node != "pve3" {
+		t.Fatalf("status.vms = %+v, want VMID 8001 on pve3", got.Status.VMs)
+	}
+	// pve3 has no template: the clone comes from pve1's, targeted at pve3.
+	if c := pve.calls[len(pve.calls)-1]; !strings.Contains(c, "CloneVM 9000 -> 8001 on pve3") {
+		t.Errorf("last call = %q, want a clone of 9000 to pve3", c)
+	}
+}
+
+func TestParseVMIDRange(t *testing.T) {
+	if r, err := ParseVMIDRange(""); r != nil || err != nil {
+		t.Errorf(`ParseVMIDRange("") = %v, %v; want nil, nil`, r, err)
+	}
+	if r, err := ParseVMIDRange("8000-8999"); err != nil || r.Min != 8000 || r.Max != 8999 {
+		t.Errorf("ParseVMIDRange(8000-8999) = %+v, %v", r, err)
+	}
+	for _, bad := range []string{"8000", "99-200", "9000-8000", "a-b"} {
+		if _, err := ParseVMIDRange(bad); err == nil {
+			t.Errorf("ParseVMIDRange(%q) succeeded", bad)
+		}
+	}
+}
+
+func TestBootDiskAndSizes(t *testing.T) {
+	cfg := proxmox.VMConfig{"boot": "order=ide2;scsi0;net0", "ide2": "local:iso/x.iso,media=cdrom", "scsi0": "ceph:vm-1-disk-0,discard=on,size=64G"}
+	disk, size, err := bootDisk(cfg)
+	if err != nil || disk != "scsi0" || size != 64<<30 {
+		t.Errorf("bootDisk = %s, %d, %v; want scsi0, 64Gi", disk, size, err)
+	}
+	if _, _, err := bootDisk(proxmox.VMConfig{}); err == nil {
+		t.Error("bootDisk of an empty config succeeded")
+	}
+	if n, err := diskSize("x,size=3584M"); err != nil || n != 3584<<20 {
+		t.Errorf("diskSize(3584M) = %d, %v", n, err)
+	}
+	if n, err := diskSize("x,size=1048576"); err != nil || n != 1<<20 {
+		t.Errorf("diskSize(1048576) = %d, %v", n, err)
+	}
+}
+
+// newNodePoolReconciler returns a VMNodePool reconciler on pve with a fake event recorder.
+func newNodePoolReconciler(pve *fakeProxmox) *VMNodePoolReconciler {
+	return &VMNodePoolReconciler{
+		Client:    k8sClient,
+		Proxmox:   pve,
+		Recorder:  events.NewFakeRecorder(100),
+		Pool:      testPool,
+		ClusterID: testCluster,
+	}
+}
+
+// readyConfig creates a CloudInitConfig and reconciles it Ready against pve.
+func readyConfig(t *testing.T, pve *fakeProxmox, name string, mutate func(*v1alpha1.CloudInitConfigSpec)) *v1alpha1.CloudInitConfig {
+	t.Helper()
+	cic := validCloudInitConfig(name)
+	if mutate != nil {
+		mutate(&cic.Spec)
+	}
+	create(t, cic)
+	if err := reconcileOnce(t, &CloudInitConfigReconciler{Client: k8sClient, Proxmox: pve}, name); err != nil {
+		t.Fatal(err)
+	}
+	var got v1alpha1.CloudInitConfig
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: name}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if c := meta.FindStatusCondition(got.Status.Conditions, v1alpha1.ConditionReady); c == nil || c.Status != metav1.ConditionTrue {
+		t.Fatalf("CloudInitConfig %s isn't Ready: %+v", name, got.Status.Conditions)
+	}
+	return &got
+}
+
+func mustReconcile(t *testing.T, r *VMNodePoolReconciler, name string) {
+	t.Helper()
+	if err := reconcileOnce(t, r, name); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+}
+
+func getNodePool(t *testing.T, name string) v1alpha1.VMNodePool {
+	t.Helper()
+	var got v1alpha1.VMNodePool
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: name}, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func expectReady(t *testing.T, nodePool v1alpha1.VMNodePool, status metav1.ConditionStatus, reason string) metav1.Condition {
+	t.Helper()
+	c := condition(t, nodePool.Status.Conditions, v1alpha1.ConditionReady)
+	if c.Status != status || c.Reason != reason {
+		t.Errorf("Ready = %s/%s (%s), want %s/%s", c.Status, c.Reason, c.Message, status, reason)
+	}
+	return c
+}
+
+// ownedVMs returns the VMIDs of the non-template VMs in the operator's pool.
+func ownedVMs(pve *fakeProxmox) []int {
+	var ids []int
+	for id, v := range pve.vms {
+		if !v.template && (v.pool == testPool || v.clonePool == testPool) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func drainEvents(r *VMNodePoolReconciler) string {
+	rec := r.Recorder.(*events.FakeRecorder)
+	var out []string
+	for {
+		select {
+		case e := <-rec.Events:
+			out = append(out, e)
+		default:
+			return strings.Join(out, "\n")
+		}
+	}
+}
+
+// setReady sets the Ready condition of a CloudInitConfig, as its reconciler would.
+func setReady(t *testing.T, cic *v1alpha1.CloudInitConfig, ready bool) {
+	t.Helper()
+	c := metav1.Condition{Type: v1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonReady, Message: "ok"}
+	if !ready {
+		c.Status, c.Reason, c.Message = metav1.ConditionFalse, v1alpha1.ReasonTemplateNotFound, "template missing"
+	}
+	meta.SetStatusCondition(&cic.Status.Conditions, c)
+	cic.Status.Templates = []v1alpha1.TemplateRef{{Node: "pve1", VMID: 9000}}
+	if err := k8sClient.Status().Update(context.Background(), cic); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var _ client.Object = &v1alpha1.VMNodePool{}
+
+func TestVMNodePoolGuestAgent(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	now := time.Now()
+	r.Now = func() time.Time { return now }
+	cic := readyConfig(t, pve, "agent-config", func(s *v1alpha1.CloudInitConfigSpec) {
+		s.InstallGuestAgent = ptr(false)
+	})
+	nodePool := validVMNodePool("agent", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+
+	// A token without the agent privilege: the message says what to grant.
+	pve.agentErr = &proxmox.APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed (/vms/100, VM.Monitor)"}
+	for range 3 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	got := getNodePool(t, nodePool.Name)
+	e := got.Status.VMs[0]
+	if e.Phase != v1alpha1.VMPhaseStarting || !strings.Contains(e.Message, "grant VM.Monitor (Proxmox VE 8) or VM.GuestAgent.Audit (9)") {
+		t.Errorf("VM = %s (%s), want Starting with the privilege to grant", e.Phase, e.Message)
+	}
+	iso := string(pve.isos[e.Node+"/local:iso/pvekit-"+e.Name+".iso"])
+	if strings.Contains(iso, "qemu-guest-agent") {
+		t.Error("installGuestAgent: false still installs the agent")
+	}
+
+	// No answer for agentTimeout: Failed, with a hint, and checked less often.
+	pve.agentErr = nil
+	pve.agentDown = true
+	now = now.Add(agentTimeout + time.Minute)
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: nodePool.Name}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = getNodePool(t, nodePool.Name)
+	e = got.Status.VMs[0]
+	if e.Phase != v1alpha1.VMPhaseFailed || !strings.Contains(e.Message, "is qemu-guest-agent installed") || res.RequeueAfter != failedRequeue {
+		t.Errorf("VM = %s (%s), requeue %s; want Failed with a hint, requeue %s", e.Phase, e.Message, res.RequeueAfter, failedRequeue)
+	}
+	expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonVMFailed)
+
+	// The agent comes up late: the VM recovers.
+	pve.agentDown = false
+	mustReconcile(t, r, nodePool.Name)
+	got = getNodePool(t, nodePool.Name)
+	if e := got.Status.VMs[0]; e.Phase != v1alpha1.VMPhaseReady || len(e.Addresses) != 2 {
+		t.Errorf("VM = %s %v, want Ready with 2 addresses", e.Phase, e.Addresses)
+	}
+
+	// A Ready VM whose agent stops answering keeps its phase and addresses.
+	pve.agentDown = true
+	mustReconcile(t, r, nodePool.Name)
+	if e := getNodePool(t, nodePool.Name).Status.VMs[0]; e.Phase != v1alpha1.VMPhaseReady || len(e.Addresses) != 2 {
+		t.Errorf("VM = %s %v, want still Ready with its addresses", e.Phase, e.Addresses)
+	}
+}
+
+func TestMacOf(t *testing.T) {
+	for in, want := range map[string]string{
+		"virtio=BC:24:11:2C:0E:D1,bridge=vmbr0,tag=70": "BC:24:11:2C:0E:D1",
+		"model=virtio,macaddr=BC:24:11:00:00:01":       "BC:24:11:00:00:01",
+		"virtio,bridge=vmbr0":                          "",
+	} {
+		if got := macOf(in); got != want {
+			t.Errorf("macOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

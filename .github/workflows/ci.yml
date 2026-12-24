@@ -1,0 +1,144 @@
+name: CI
+
+# Every job runs in a container. The runner is the CI_RUNNER repository variable, or
+# ubuntu-latest when it's unset; pull requests from forks never reach a self-hosted
+# runner. Images come from mirrors without Docker Hub's anonymous pull limit.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Generate, lint and test
+    runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    container:
+      image: mirror.gcr.io/library/golang:1.27
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      HELM_VERSION: v4.3.0
+    steps:
+      - uses: actions/checkout@v7
+
+      # The checkout belongs to the runner's user and the container runs as root
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # The chart tests skip themselves without helm
+      - name: Install Helm
+        run: |
+          cd "$(mktemp -d)"
+          file="helm-$HELM_VERSION-linux-$(go env GOARCH).tar.gz"
+          curl -fsSLO "https://get.helm.sh/$file"
+          curl -fsSLO "https://get.helm.sh/$file.sha256sum"
+          sha256sum -c "$file.sha256sum"
+          tar -xzf "$file" --strip-components=1 -C /usr/local/bin --wildcards '*/helm'
+          helm version --short
+
+      # CRDs, DeepCopy code and docs/reference/api.md must match the Go types
+      - name: Check generated files
+        run: make verify
+
+      - name: Lint
+        run: make lint
+
+      # Runs against a real API server (envtest), so the CRD validation rules are tested too
+      - name: Test
+        run: make test
+
+      # Compiles the end-to-end test, which only runs in e2e.yml
+      - name: Vet the end-to-end test
+        run: go vet -tags e2e ./test/e2e/
+
+      - name: Lint and render the chart
+        run: make helm-lint
+
+  # The operator joins an Ubuntu container to a kind cluster over SSH, with kubeadm
+  kind:
+    name: HostConfig in kind
+    runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    container:
+      image: mirror.gcr.io/library/docker:29
+    timeout-minutes: 30
+    env:
+      HELM_VERSION: v4.3.0
+      KIND_VERSION: v0.33.0
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install kind and Helm
+        run: |
+          apk add -q bash curl openssh-keygen
+          arch=$(docker version -f '{{.Server.Arch}}')
+          cd "$(mktemp -d)"
+          curl -fsSLO "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-$arch"
+          curl -fsSLO "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-$arch.sha256sum"
+          sha256sum -c "kind-linux-$arch.sha256sum"
+          install -m 755 "kind-linux-$arch" /usr/local/bin/kind
+          file="helm-$HELM_VERSION-linux-$arch.tar.gz"
+          curl -fsSLO "https://get.helm.sh/$file"
+          curl -fsSLO "https://get.helm.sh/$file.sha256sum"
+          sha256sum -c "$file.sha256sum"
+          tar -xzf "$file"
+          install -m 755 "linux-$arch/helm" /usr/local/bin/helm
+
+      - name: Test
+        run: test/kind/run.sh
+
+  image:
+    name: Image
+    runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    container:
+      image: mirror.gcr.io/library/docker:29
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # Forks and Dependabot get a read-only token, so their images are only built
+      PUSH: ${{ github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]' }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Create the builder
+        run: docker buildx create --name "ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --use --driver-opt image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+
+      - name: Log in to GHCR
+        if: env.PUSH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      # Pull requests push pr-<number> and pr-<number>-<commit>; publish.yml pushes main
+      # and the releases
+      - name: Build for amd64 and arm64
+        run: |
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          sha=$(echo "$HEAD_SHA" | cut -c1-7)
+          set -- --platform linux/amd64,linux/arm64
+          if [ "$PUSH" = true ]; then
+            set -- "$@" --build-arg "VERSION=pr-$PR-$sha" -t "$image:pr-$PR" -t "$image:pr-$PR-$sha" --push
+            echo "Pushing \`$image:pr-$PR-$sha\` and \`$image:pr-$PR\`" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          docker buildx build "$@" .
+
+      # A self-hosted runner keeps its Docker state between jobs
+      - name: Clean up
+        if: always()
+        run: |
+          docker buildx rm "ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true
+          docker logout ghcr.io || true

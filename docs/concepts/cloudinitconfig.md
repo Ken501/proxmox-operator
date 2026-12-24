@@ -1,0 +1,248 @@
+# CloudInitConfig
+
+A CloudInitConfig describes how VMs are built: the template they are cloned from,
+where their disks and cloud-init data go, their network, what cloud-init does on first
+boot, and whether they join Kubernetes. It holds no sizes or counts; those are in the
+[VMNodePools](vmnodepool.md) that use it.
+
+- **Scope:** cluster
+- **Short name:** `cic` (`kubectl get cic`)
+- **Field reference:** [API reference → CloudInitConfig](../reference/api.md#cloudinitconfig)
+
+## Example
+
+```yaml
+apiVersion: pvekit.dev/v1alpha1
+kind: CloudInitConfig
+metadata:
+  name: ubuntu
+spec:
+  template:
+    name: ubuntu-24.04
+  storage: local-lvm
+  isoStorage: operator-cloudinit
+  network:
+    bridge: vmbr0
+    vlan: 20
+    model: virtio
+  user: ops
+  sshAuthorizedKeys:
+    - ssh-ed25519 AAAA... ops@example.com
+  installGuestAgent: true
+  userData: |
+    #cloud-config
+    timezone: UTC
+    packages:
+      - htop
+  tags:
+    - web
+```
+
+## Fields
+
+### `template` (required)
+
+The Proxmox VM template VMs are cloned from, by `name` or by `vmid` (exactly one).
+
+Several templates may share a name, typically one per node when templates sit on
+local storage. The operator clones the template on the node it placed the VM on; when
+that node has none, it clones the first match across nodes, which Proxmox only allows
+when the template's disks are on shared storage. `status.templates` lists every match:
+
+```yaml
+status:
+  templates:
+    - node: pve1
+      vmid: 9000
+    - node: pve2
+      vmid: 9001
+```
+
+The token only sees templates it has a grant on (see
+[Prepare Proxmox](../getting-started/proxmox-setup.md)); an existing template without one
+reports `TemplateNotFound`.
+
+The template must have cloud-init installed. Its own cloud-init drive, if it has one,
+is removed from each clone and replaced by the operator's ISO.
+
+### `storage` (required)
+
+The storage the clones' disks are written to (a full clone). It must allow the
+`images` content type and exist on every node VMs may be placed on.
+
+### `isoStorage` (required)
+
+The storage the operator uploads each VM's cloud-init ISO to, on the node the VM runs
+on, as `pvekit-<vm name>.iso`. It must allow the `iso` content type. A dedicated
+directory storage is best; see
+[Prepare Proxmox](../getting-started/proxmox-setup.md#2-create-the-pool-the-roles-and-the-iso-storage)
+for why.
+
+The ISO stays attached as the CD-ROM `ide2` for the VM's life and is deleted with the
+VM. On a node-local storage, that keeps the VM from being live-migrated; use a shared
+storage (NFS, CephFS) for the ISOs if you migrate VMs.
+
+### `network`
+
+The VM's first network interface, `net0`. It replaces the template's `net0`, with a
+new MAC address, and gets its address from your DHCP server. See
+[Addresses](../getting-started/plan-your-cluster.md#addresses).
+
+| Field | Default | Meaning |
+|---|---|---|
+| `bridge` | `vmbr0` | Proxmox bridge |
+| `vlan` | none (untagged) | VLAN tag, 1–4094 |
+| `model` | `virtio` | NIC model: `virtio`, `e1000`, `e1000e`, `rtl8139` or `vmxnet3` |
+
+### `user` and `sshAuthorizedKeys`
+
+`user` renames the image's default user (for example `ubuntu`); the user keeps the
+image's defaults (sudo rights, shell, groups). Leave it out to keep the image's name.
+`sshAuthorizedKeys` are added to that user. Set the user here or in `userData`, not in
+both (`InvalidUserData` otherwise).
+
+### `userData`
+
+A cloud-config document. It must start with `#cloud-config`, which the API server
+checks, and be a valid YAML mapping, which the controller checks (`InvalidUserData`).
+The operator merges its own settings into it for each VM, keeping your document's
+formatting and comments:
+
+| Key | Set by the operator |
+|---|---|
+| `hostname` | the VM's name (`preserve_hostname: false`) |
+| `user` | `{name: <user>}` when `user` is set |
+| `ssh_authorized_keys` | `sshAuthorizedKeys`, **appended** to yours |
+| `packages` | `qemu-guest-agent`, appended, with `installGuestAgent` |
+| `runcmd` | `systemctl start qemu-guest-agent` **first**, with `installGuestAgent` |
+| `runcmd` | the Kubernetes join steps, appended after your own commands (planned) |
+| `write_files` | the kubeadm join configuration, appended (planned) |
+
+Everything else is yours. Each VM also gets NoCloud `meta-data` with its name as
+`instance-id` and `local-hostname`. Don't put secrets in `userData`: anyone who can read
+the CloudInitConfig, or the ISO in Proxmox, can read it.
+
+For example, this CloudInitConfig:
+
+```yaml
+spec:
+  user: ops
+  sshAuthorizedKeys: [ssh-ed25519 AAAA... ops@example.com]
+  userData: |
+    #cloud-config
+    # web servers
+    packages: [nginx]
+```
+
+gives the VM `web-7xk2p` this `user-data`:
+
+```yaml
+#cloud-config
+# web servers
+packages: [nginx, qemu-guest-agent]
+hostname: web-7xk2p
+preserve_hostname: false
+user:
+  name: ops
+ssh_authorized_keys:
+  - ssh-ed25519 AAAA... ops@example.com
+runcmd:
+  - systemctl start qemu-guest-agent
+```
+
+### `installGuestAgent`
+
+Default `true`. Cloud-init installs the QEMU guest agent (package `qemu-guest-agent`)
+on first boot and starts it before your own `runcmd` commands. The operator reads each
+VM's addresses from the agent, and a VM is only
+[Ready](vmnodepool.md#vm-phases) once the agent reports one, which also shows that the
+VM booted and ran cloud-init.
+
+Set it to `false` when the template's image already runs the agent: the VM skips the
+package install and comes up faster. The image must then start the agent itself.
+
+### `kubernetes`
+
+When set, every VM joins the cluster the operator runs in. See
+[Joining Kubernetes](#joining-kubernetes).
+
+| Field | Default | Meaning |
+|---|---|---|
+| `apiServerEndpoint` | from `kube-public/cluster-info` | `host:port` of the API server VMs join |
+| `tokenTTL` | `1h` | lifetime of each VM's bootstrap token |
+
+### `tags`
+
+Proxmox tags added to every VM, next to the operator's own. Lower-case letters,
+digits and `_ . + -`.
+
+## Joining Kubernetes
+
+> **Status:** planned. Today the field is validated and stored. To join VMs to the
+> cluster now, use a [HostConfig](hostconfig.md#joining-the-cluster).
+
+With `kubernetes` set, the operator turns each VM into a node with `kubeadm join`:
+
+1. It creates a bootstrap token for the VM (a `bootstrap-token-*` Secret in
+   `kube-system`, valid for `tokenTTL`).
+2. It reads the cluster CA from the `kube-root-ca.crt` ConfigMap to pin it
+   (`--discovery-token-ca-cert-hash`), and the API server address from `cluster-info`
+   unless `apiServerEndpoint` is set.
+3. It writes a kubeadm `JoinConfiguration` with the node name, labels and taints from
+   the VMNodePool, and appends `kubeadm join --config ...` to `runcmd`.
+4. Once the node registers, it deletes the token and marks the VM `Ready` when the node
+   is.
+
+The image or `userData` must provide a container runtime, `kubeadm` and `kubelet`
+matching the cluster's version. A template with them pre-installed (a "golden image")
+joins in about a minute; installing them from `userData` takes a few more.
+
+VMNodePools built from a config with `kubernetes` also
+[scale for pending pods](vmnodepool.md#scaling-for-pending-pods).
+
+## Status
+
+```yaml
+status:
+  observedGeneration: 1
+  templates:
+    - node: pve1
+      vmid: 9000
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: Ready
+      message: template named "ubuntu-24.04" found on 1 node(s); storages are usable
+```
+
+### Conditions
+
+| Type | Status | Reason | Meaning |
+|---|---|---|---|
+| `Ready` | True | `Ready` | template and storages exist and are usable |
+| `Ready` | False | `TemplateNotFound` | no template matches, or the token has no grant on it |
+| `Ready` | False | `StorageNotFound` | a storage doesn't exist, is disabled or the token has no grant on it |
+| `Ready` | False | `StorageContentMissing` | `storage` doesn't allow `images`, or `isoStorage` doesn't allow `iso` |
+| `Ready` | False | `InvalidUserData` | `userData` isn't a valid YAML mapping, or sets the user that `user` also sets |
+| `Ready` | Unknown | `ProxmoxError` | the API couldn't be reached; retried with backoff |
+
+The controller checks each config again every `resyncPeriod`, so fixing something on
+the Proxmox side (adding a grant, creating the template) clears the condition without
+touching the resource.
+
+## Validation
+
+The API server rejects a CloudInitConfig when:
+
+- `template` sets both or neither of `name` and `vmid`;
+- `template.vmid` is below 100;
+- `userData` doesn't start with `#cloud-config`;
+- `network.vlan` is outside 1–4094, or `network.model` isn't a known model;
+- a tag or `user` has characters Proxmox or Linux doesn't accept;
+- `kubernetes.apiServerEndpoint` isn't `host:port`.
+
+## Changing a CloudInitConfig
+
+Changes apply to VMs created afterwards: the operator configures a VM only before its
+first start. Existing VMs keep what they were built with; scale the VMNodePool down and
+up to replace them.

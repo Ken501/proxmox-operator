@@ -1,0 +1,67 @@
+name: Release
+
+# Tags vX.Y.Z on every push to main, from the merged pull request's release:* label,
+# moves the major tag (v1, v2, ...) to it and publishes a GitHub Release.
+on:
+  push:
+    branches:
+      - main
+
+permissions: {}
+
+# One release at a time, in merge order, so each run sees the tag the last one made.
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  release:
+    name: Tag and release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # every tag
+
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Already released? Re-running a release does nothing
+          if git tag --points-at "$GITHUB_SHA" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "$GITHUB_SHA is already released"
+            exit 0
+          fi
+
+          # The merged pull request's label picks the bump. No label, or a direct push, means patch
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[] | select(.merged_at) | .labels[].name')
+          case "$labels" in
+            *release:skip*)  echo "release:skip, nothing to release"; exit 0 ;;
+            *release:major*) bump=major ;;
+            *release:minor*) bump=minor ;;
+            *)               bump=patch ;;
+          esac
+
+          # Bump the highest vX.Y.Z tag. Tags in other formats are ignored; with none, start at v1.0.0
+          latest=$(git tag -l | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+          if [ -z "$latest" ]; then
+            tag=v1.0.0
+          else
+            IFS=. read -r major minor patch <<< "${latest#v}"
+            case "$bump" in
+              major) tag="v$((major + 1)).0.0" ;;
+              minor) tag="v$major.$((minor + 1)).0" ;;
+              patch) tag="v$major.$minor.$((patch + 1))" ;;
+            esac
+          fi
+
+          # Create the tag and the GitHub Release, then move the major tag (v1, v2, ...) to it
+          gh release create "$tag" --target "$GITHUB_SHA" --generate-notes
+          git tag -f "${tag%%.*}" "$GITHUB_SHA"
+          git push -f origin "refs/tags/${tag%%.*}"
+          echo "Released $tag ($bump bump)" | tee -a "$GITHUB_STEP_SUMMARY"

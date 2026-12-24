@@ -1,0 +1,97 @@
+name: Publish
+
+# Runs after every Release run on main. It always pushes the image as `main` and
+# `sha-<commit>`; when Release tagged the commit vX.Y.Z, it also pushes the image as
+# `vX.Y.Z` and `latest`, and the Helm chart as version X.Y.Z.
+on:
+  workflow_run:
+    workflows:
+      - Release
+    types:
+      - completed
+
+permissions: {}
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Image and chart
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    container:
+      image: mirror.gcr.io/library/docker:29
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install the tools
+        shell: sh
+        run: apk add --no-cache bash git helm
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0 # tags
+
+      # The checkout belongs to the runner's user and the container runs as root
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Name the image and the chart registry
+        run: |
+          repo="${GITHUB_REPOSITORY,,}"
+          echo "IMAGE=ghcr.io/$repo" >> "$GITHUB_ENV"
+          echo "CHARTS=oci://ghcr.io/${repo%%/*}/charts" >> "$GITHUB_ENV"
+
+      - name: Find the release tag
+        id: release
+        run: |
+          tag=$(git tag --points-at HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Release tag: ${tag:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push the image
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          tags=(-t "$IMAGE:main" -t "$IMAGE:sha-$SHA")
+          version="main-$SHA"
+          if [ -n "$TAG" ]; then
+            tags+=(-t "$IMAGE:$TAG" -t "$IMAGE:latest")
+            version="$TAG"
+          fi
+          docker buildx create --name "publish-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --use --driver-opt image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="$version" "${tags[@]}" --push .
+          echo "Pushed $IMAGE: ${tags[*]//-t /}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Push the Helm chart
+        if: steps.release.outputs.tag != ''
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          helm package charts/proxmox-operator --version "${TAG#v}" --app-version "$TAG" --destination dist
+          helm push "dist/proxmox-operator-${TAG#v}.tgz" "$CHARTS"
+          echo "Pushed $CHARTS/proxmox-operator:${TAG#v}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # A self-hosted runner keeps its Docker state between jobs
+      - name: Clean up
+        if: always()
+        run: |
+          docker buildx rm "publish-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true
+          docker logout ghcr.io || true

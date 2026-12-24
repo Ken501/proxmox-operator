@@ -1,0 +1,277 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/proxmox"
+)
+
+// configRefIndex indexes VMNodePools by the CloudInitConfig they use.
+const configRefIndex = "spec.cloudInitConfigRef.name"
+
+const (
+	// createTimeout is how long a clone may take before the VM counts as failed.
+	createTimeout = 30 * time.Minute
+	// cloneGrace is how long a VMID recorded for a clone may stay free before the
+	// clone counts as never started.
+	cloneGrace = 30 * time.Second
+	// maxCreating is how many VMs of one node pool are created at the same time.
+	maxCreating = 3
+	// busyRequeue is how soon a node pool with VMs in flight is checked again.
+	busyRequeue = 5 * time.Second
+	// shortTask bounds waits for quick tasks: uploads, resizes, stops.
+	shortTask = 2 * time.Minute
+	// agentTimeout is how long after its creation a VM may take to report an address
+	// through its QEMU guest agent before it counts as failed. Installing the agent
+	// on first boot takes a few minutes.
+	agentTimeout = 15 * time.Minute
+	// failedRequeue is how often a node pool with failed VMs is checked again.
+	failedRequeue = 30 * time.Second
+	// minBackoff and maxBackoff bound the wait after a VM couldn't be created.
+	minBackoff = 30 * time.Second
+	maxBackoff = 10 * time.Minute
+)
+
+// minMemory is the smallest memory Proxmox gives a VM.
+var minMemory = resource.MustParse("16Mi")
+
+// VMNodePoolReconciler keeps the VMs of each VMNodePool in line with its spec.
+type VMNodePoolReconciler struct {
+	client.Client
+	Proxmox  ProxmoxAPI
+	Recorder events.EventRecorder
+	// ResyncPeriod is how often a node pool is checked again when nothing changed in
+	// Kubernetes, since Proxmox changes aren't watched.
+	ResyncPeriod time.Duration
+	// Pool is the Proxmox resource pool the operator's VMs go in.
+	Pool string
+	// VMIDs limits the VMIDs of new VMs; nil uses Proxmox's next free VMID.
+	VMIDs *VMIDRange
+	// ClusterID identifies this Kubernetes cluster in the VMs' descriptions.
+	ClusterID string
+	// Now returns the current time; tests replace it.
+	Now func() time.Time
+
+	mu       sync.Mutex
+	tasks    map[int]string     // VMID → clone task, to explain failed clones
+	isos     map[int]string     // VMID → cloud-init ISO volume, read before deletion
+	backoffs map[string]backoff // node pool → when creating VMs may be retried
+}
+
+type backoff struct {
+	until time.Time
+	delay time.Duration
+}
+
+// Reconcile brings one VMNodePool's VMs in line with its spec.
+func (r *VMNodePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	r.mu.Lock()
+	if r.tasks == nil {
+		r.tasks, r.isos, r.backoffs = map[int]string{}, map[int]string{}, map[string]backoff{}
+	}
+	r.mu.Unlock()
+
+	var nodePool v1alpha1.VMNodePool
+	if err := r.Get(ctx, req.NamespacedName, &nodePool); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	deleting := !nodePool.DeletionTimestamp.IsZero()
+	if !deleting && controllerutil.AddFinalizer(&nodePool, v1alpha1.Finalizer) {
+		if err := r.Update(ctx, &nodePool); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	base := nodePool.DeepCopy()
+
+	p := &pass{VMNodePoolReconciler: r, nodePool: &nodePool, deleting: deleting, vms: map[int]*observedVM{}, newVMs: map[string]v1alpha1.TemplateRef{}}
+	configCond, problem, cic, err := r.check(ctx, &nodePool)
+	if err != nil {
+		p.setConditions(configCond, *problem)
+		return ctrl.Result{}, errors.Join(err, r.patchStatus(ctx, &nodePool, base))
+	}
+	p.cic = cic
+	if problem != nil {
+		p.problem = problem
+	}
+
+	if err := p.observe(ctx); err != nil {
+		p.setConditions(configCond, unknown(v1alpha1.ReasonProxmoxError, "%v", err))
+		return ctrl.Result{}, errors.Join(err, r.patchStatus(ctx, &nodePool, base))
+	}
+	p.sync(ctx)
+	p.scale(ctx)
+	p.progress(ctx)
+	p.setConditions(configCond, p.readyCondition())
+
+	if err := r.patchStatus(ctx, &nodePool, base); err != nil {
+		// Nothing was cloned: the VMIDs weren't recorded.
+		return ctrl.Result{}, err
+	}
+	if len(p.newVMs) > 0 {
+		base = nodePool.DeepCopy()
+		if p.cloneNew(ctx) {
+			p.setConditions(configCond, p.readyCondition())
+			if err := r.patchStatus(ctx, &nodePool, base); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+	}
+
+	if deleting && len(nodePool.Status.VMs) == 0 && len(p.vms) == 0 {
+		controllerutil.RemoveFinalizer(&nodePool, v1alpha1.Finalizer)
+		return ctrl.Result{}, r.Update(ctx, &nodePool)
+	}
+	return p.result(), errors.Join(p.errs...)
+}
+
+// patchStatus writes the node pool's status, failing on a conflicting change so that a
+// VMID is only cloned once its reservation is stored.
+func (r *VMNodePoolReconciler) patchStatus(ctx context.Context, nodePool, base *v1alpha1.VMNodePool) error {
+	nodePool.Status.ObservedGeneration = nodePool.Generation
+	return r.Status().Patch(ctx, nodePool, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+}
+
+// check returns the node pool's CloudInitConfigReady condition and, when VMs can't be
+// created, the Ready condition that says why. cic is set when its config is Ready.
+// The error is set only when the request should be retried.
+func (r *VMNodePoolReconciler) check(ctx context.Context, nodePool *v1alpha1.VMNodePool) (metav1.Condition, *metav1.Condition, *v1alpha1.CloudInitConfig, error) {
+	configCond := metav1.Condition{Type: v1alpha1.ConditionCloudInitConfigReady}
+	setConfig := func(c metav1.Condition) {
+		configCond.Status, configCond.Reason, configCond.Message = c.Status, c.Reason, c.Message
+	}
+
+	var cic v1alpha1.CloudInitConfig
+	name := nodePool.Spec.CloudInitConfigRef.Name
+	if err := r.Get(ctx, types.NamespacedName{Name: name}, &cic); err != nil {
+		if client.IgnoreNotFound(err) != nil {
+			c := unknown(v1alpha1.ReasonCloudInitConfigNotFound, "reading CloudInitConfig %q: %v", name, err)
+			setConfig(c)
+			return configCond, &c, nil, err
+		}
+		c := notReady(v1alpha1.ReasonCloudInitConfigNotFound, "CloudInitConfig %q doesn't exist", name)
+		setConfig(c)
+		return configCond, &c, nil, nil
+	}
+	if c := meta.FindStatusCondition(cic.Status.Conditions, v1alpha1.ConditionReady); c == nil || c.Status != metav1.ConditionTrue {
+		msg := "it hasn't been checked yet"
+		if c != nil {
+			msg = c.Message
+		}
+		nr := notReady(v1alpha1.ReasonCloudInitConfigNotReady, "CloudInitConfig %q isn't ready: %s", name, msg)
+		setConfig(nr)
+		return configCond, &nr, nil, nil
+	}
+	setConfig(metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonReady, Message: fmt.Sprintf("CloudInitConfig %q is ready", name)})
+
+	if msg := validateVMSpec(nodePool.Spec.VM); msg != "" {
+		c := notReady(v1alpha1.ReasonInvalidSpec, "%s", msg)
+		return configCond, &c, &cic, nil
+	}
+
+	if len(nodePool.Spec.Placement.Nodes) > 0 {
+		nodes, err := r.Proxmox.Resources(ctx, proxmox.ResourceNode)
+		if err != nil {
+			c := unknown(v1alpha1.ReasonProxmoxError, "listing nodes: %v", err)
+			return configCond, &c, &cic, err
+		}
+		var missing []string
+		for _, want := range nodePool.Spec.Placement.Nodes {
+			if !slices.ContainsFunc(nodes, func(n proxmox.Resource) bool { return n.Node == want }) {
+				missing = append(missing, want)
+			}
+		}
+		if len(missing) > 0 {
+			c := notReady(v1alpha1.ReasonNodeNotFound, "placement nodes %s don't exist or aren't visible to the operator's API token", strings.Join(missing, ", "))
+			return configCond, &c, &cic, nil
+		}
+	}
+	return configCond, nil, &cic, nil
+}
+
+// validateVMSpec returns what is wrong with vm, or "" when it's valid.
+func validateVMSpec(vm v1alpha1.VMSpec) string {
+	if vm.Memory.Cmp(minMemory) < 0 {
+		return fmt.Sprintf("vm.memory %s is less than the 16Mi Proxmox requires", vm.Memory.String())
+	}
+	if vm.Memory.Value()%(1<<20) != 0 {
+		return fmt.Sprintf("vm.memory %s is not a whole number of MiB", vm.Memory.String())
+	}
+	if vm.DiskSize != nil && vm.DiskSize.Value()%(1<<20) != 0 {
+		return fmt.Sprintf("vm.diskSize %s is not a whole number of MiB", vm.DiskSize.String())
+	}
+	return ""
+}
+
+func (r *VMNodePoolReconciler) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+func (r *VMNodePoolReconciler) event(nodePool *v1alpha1.VMNodePool, eventType, reason, format string, args ...any) {
+	if r.Recorder != nil {
+		r.Recorder.Eventf(nodePool, nil, eventType, reason, reason, format, args...)
+	}
+}
+
+// nodePoolsForConfig maps a CloudInitConfig to the VMNodePools that use it.
+func (r *VMNodePoolReconciler) nodePoolsForConfig(ctx context.Context, obj client.Object) []reconcile.Request {
+	var nodePools v1alpha1.VMNodePoolList
+	if err := r.List(ctx, &nodePools, client.MatchingFields{configRefIndex: obj.GetName()}); err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, "listing the VMNodePools of a CloudInitConfig", "cloudInitConfig", obj.GetName())
+		return nil
+	}
+	reqs := make([]reconcile.Request, 0, len(nodePools.Items))
+	for _, c := range nodePools.Items {
+		reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Name: c.Name}})
+	}
+	return reqs
+}
+
+// SetupWithManager registers the reconciler.
+func (r *VMNodePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &v1alpha1.VMNodePool{}, configRefIndex, func(obj client.Object) []string {
+		return []string{obj.(*v1alpha1.VMNodePool).Spec.CloudInitConfigRef.Name}
+	}); err != nil {
+		return err
+	}
+	return ctrl.NewControllerManagedBy(mgr).
+		// Status updates don't change the generation, so they don't trigger a pass.
+		// A node pool being deleted always does, so its VMs are deleted promptly.
+		For(&v1alpha1.VMNodePool{}, builder.WithPredicates(predicate.Or[client.Object](
+			predicate.GenerationChangedPredicate{},
+			predicate.NewPredicateFuncs(func(o client.Object) bool { return !o.GetDeletionTimestamp().IsZero() }),
+		))).
+		// A config's status matters too: node pools wait for it to be Ready.
+		Watches(&v1alpha1.CloudInitConfig{}, handler.EnqueueRequestsFromMapFunc(r.nodePoolsForConfig)).
+		Named("vmnodepool").
+		Complete(r)
+}
+
+// eventTypes for readability at call sites.
+const (
+	normal  = corev1.EventTypeNormal
+	warning = corev1.EventTypeWarning
+)
