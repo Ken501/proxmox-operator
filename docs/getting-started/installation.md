@@ -78,6 +78,10 @@ The operator must not run on a node it manages, or it could delete its own VM. T
 chart's default affinity keeps it off nodes labelled `pvekit.dev/vmnodepool`, the label
 every node the operator creates carries. If you replace `affinity`, keep that rule.
 
+If the control plane has the only other nodes, set the `nodeSelector` and `tolerations` in
+[Plan your cluster](plan-your-cluster.md#where-the-operator-runs), or the operator's pod
+stays `Pending`.
+
 ## Upgrading
 
 ```bash

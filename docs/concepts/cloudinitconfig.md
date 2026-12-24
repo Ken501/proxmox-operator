@@ -85,7 +85,8 @@ storage (NFS, CephFS) for the ISOs if you migrate VMs.
 ### `network`
 
 The VM's first network interface, `net0`. It replaces the template's `net0`, with a
-new MAC address, and gets its address from DHCP.
+new MAC address, and gets its address from your DHCP server. See
+[Addresses](../getting-started/plan-your-cluster.md#addresses).
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -177,7 +178,8 @@ digits and `_ . + -`.
 
 ## Joining Kubernetes
 
-> **Status:** planned. Today the field is validated and stored.
+> **Status:** planned. Today the field is validated and stored. To join VMs to the
+> cluster now, use a [HostConfig](hostconfig.md#joining-the-cluster).
 
 With `kubernetes` set, the operator turns each VM into a node with `kubeadm join`:
 

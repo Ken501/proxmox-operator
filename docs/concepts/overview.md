@@ -1,13 +1,17 @@
 # How it works
 
-## The two resources
+The operator manages worker VMs. etcd, the control plane and the network, DHCP included,
+are yours: see [Plan your cluster](../getting-started/plan-your-cluster.md).
+
+## The three resources
 
 | Resource | Answers | Karpenter counterpart |
 |---|---|---|
 | [CloudInitConfig](cloudinitconfig.md) | *How* is a VM built? Template, disk storage, network, cloud-init, joining Kubernetes. | `EC2NodeClass` (a NodeClass) |
 | [VMNodePool](vmnodepool.md) | *How many* VMs, *how big*, *where*? Replicas, limits, size, placement, node labels and taints. | `NodePool` |
+| [HostConfig](hostconfig.md) | *What runs on* a machine after it boots? Ansible playbooks over SSH, and joining the cluster with kubeadm. | none |
 
-Both are cluster-scoped. Many VMNodePools can share one CloudInitConfig, for example a
+All are cluster-scoped. Many VMNodePools can share one CloudInitConfig, for example a
 `small` and a `large` pool built the same way.
 
 ```mermaid
@@ -17,6 +21,7 @@ flowchart LR
   VMC1 --> VM1[VM web-7xk2p]
   VMC1 --> VM2[VM web-q9d4m]
   VMC2 --> VM3[VM workers-2hs8c<br/>Kubernetes node]
+  HC[HostConfig workers<br/>playbooks, kubeadm join] -->|SSH| VM3
 ```
 
 The rest of Karpenter's vocabulary maps like this:
@@ -53,10 +58,14 @@ and placement, and then keeps the pool's VMs in line with the spec:
    Kubernetes): add VMs for pods that can't be scheduled anywhere, within `limits`, and
    remove VMs that have been empty for `consolidateAfter`.
 
+**HostConfig controller.** Works out which hosts are new or out of date, runs Ansible on
+them in a Job, and records each host's result. See
+[How a run works](hostconfig.md#how-a-run-works).
+
 Each step checks Proxmox before acting, so a pass interrupted half-way, or an operator
 restart, picks up where it was.
 
-Proxmox isn't watched: besides reacting to Kubernetes changes, both controllers check
+Proxmox isn't watched: besides reacting to Kubernetes changes, the controllers check
 every object again every `resyncPeriod` (5 minutes by default).
 
 ## How VMs are tracked
