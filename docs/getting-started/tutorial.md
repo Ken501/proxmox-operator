@@ -3,7 +3,8 @@
 You'll create two VMs from Kubernetes, look at what the operator did, turn the VMs into
 nodes of your cluster, break something to see it repaired, and clean up.
 
-New to these ideas? Read the [Introduction](../introduction.md) first.
+New to these ideas? Read the [Introduction](../introduction.md) first. For a cluster you'll
+keep, also read [Plan your cluster](plan-your-cluster.md).
 
 ## What you need
 

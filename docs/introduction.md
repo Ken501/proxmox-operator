@@ -81,7 +81,9 @@ a program that adds custom resources and the controllers for them. This one adds
 ## What it doesn't do
 
 - It doesn't install Proxmox VE, or create your first Kubernetes cluster. It needs both.
-- It doesn't create control-plane nodes, only workers.
+- It doesn't create or manage etcd and control plane nodes, only workers. You keep managing
+  those, and the operator runs on them: see
+  [Plan your cluster](getting-started/plan-your-cluster.md).
 - It doesn't add nodes by itself when your cluster is full. That's
   [planned](../ROADMAP.md).
 - It doesn't replace backups: deleting a VMNodePool deletes its VMs and their disks.

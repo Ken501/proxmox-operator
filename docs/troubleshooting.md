@@ -23,6 +23,8 @@ kubectl -n proxmox-operator logs deploy/proxmox-operator
 | `invalid --vmid-range` | `proxmox.vmidRange` must be `MIN-MAX` |
 | `unable to set up the controller` with `no matches for kind` | a CRD is missing: [apply the CRDs](getting-started/installation.md#upgrading) |
 
+If the pod is `Pending`, no node accepts it. The operator never runs on its own workers: see
+[Where the operator runs](getting-started/plan-your-cluster.md#where-the-operator-runs).
 If there is no pod at all, look at the ReplicaSet's events:
 `kubectl -n proxmox-operator describe replicaset`.
 
@@ -73,6 +75,11 @@ the VM's console in Proxmox and check, in this order:
    internet access.
 5. **May the token ask it?** The VM's message in the VMNodePool's status says if a
    privilege is missing.
+
+## VMs get the same address
+
+The template has a machine ID that every clone shares. See
+[Two VMs with the same address](getting-started/plan-your-cluster.md#two-vms-with-the-same-address).
 
 ## HostConfig fails
 

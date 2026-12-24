@@ -11,6 +11,7 @@ scheduled.
 | You want to | Read |
 |---|---|
 | understand what this is, from zero | [Introduction](introduction.md) |
+| know what you manage and what the operator manages | [Plan your cluster](getting-started/plan-your-cluster.md) |
 | try it, step by step | [Tutorial](getting-started/tutorial.md) |
 | install it, knowing Kubernetes and Proxmox | [Install the operator](getting-started/installation.md) |
 | look up a word | [Glossary](glossary.md) |
@@ -19,6 +20,9 @@ scheduled.
 ## Contents
 
 **Getting started**
+
+- [Plan your cluster](getting-started/plan-your-cluster.md): who manages what, where the
+  operator runs, addresses, and replacing workers you already have.
 
 1. [Prepare Proxmox](getting-started/proxmox-setup.md): a least-privilege user, its API
    token and the storage the operator needs.

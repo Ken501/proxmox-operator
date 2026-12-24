@@ -10,7 +10,7 @@ They keep running. Only deleting a VMNodePool, or scaling it down, deletes VMs.
 
 **Can the operator run in the cluster whose nodes it creates?**
 Yes, that's the normal setup. The chart keeps its pod off the nodes of its own
-VMNodePools, so you need at least one other node.
+VMNodePools, so you need at least one other node, which can be the control plane.
 
 **Do I need Kubernetes nodes at all? I only want VMs.**
 You need a cluster to run the operator in, but the VMs can be for anything. Use a
@@ -29,8 +29,16 @@ process, and gives each run its own log.
 VMNodePools and playbooks do. `kubeadmJoin` doesn't: those have their own ways to join. For
 k3s and RKE2 you can write a playbook that runs their installer.
 
-**Can it create control-plane nodes?**
-No, only workers.
+**Can it create etcd or control plane nodes?**
+No, only workers. The operator runs in the cluster, so the control plane must exist first.
+See [Plan your cluster](getting-started/plan-your-cluster.md#who-manages-what).
+
+**Can it work next to workers I manage myself?**
+Yes. It leaves machines alone that it didn't create and that no HostConfig lists.
+
+**How do I know which address a VM will get?**
+You don't need to. The DHCP server picks it, and the operator reads it from the VM. See
+[Addresses](getting-started/plan-your-cluster.md#addresses).
 
 **Can VMs have static addresses?**
 Not through the operator: VMs use DHCP. Reservations in your DHCP server need the VM's MAC

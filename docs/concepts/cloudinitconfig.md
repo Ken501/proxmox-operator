@@ -85,7 +85,8 @@ storage (NFS, CephFS) for the ISOs if you migrate VMs.
 ### `network`
 
 The VM's first network interface, `net0`. It replaces the template's `net0`, with a
-new MAC address, and gets its address from DHCP.
+new MAC address, and gets its address from your DHCP server. See
+[Addresses](../getting-started/plan-your-cluster.md#addresses).
 
 | Field | Default | Meaning |
 |---|---|---|

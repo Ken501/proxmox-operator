@@ -1,5 +1,8 @@
 # How it works
 
+The operator manages worker VMs. etcd, the control plane and the network, DHCP included,
+are yours: see [Plan your cluster](../getting-started/plan-your-cluster.md).
+
 ## The three resources
 
 | Resource | Answers | Karpenter counterpart |
