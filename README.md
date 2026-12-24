@@ -105,7 +105,7 @@ on `v0.x` while the API is alpha, and a `release:major` pull request will make `
 
 Each release publishes the image `ghcr.io/ken501/proxmox-operator:vX.Y.Z` and the Helm
 chart `oci://ghcr.io/ken501/charts/proxmox-operator` version `X.Y.Z`; every merge also
-refreshes the `main` image.
+refreshes the `main` image. Each pull request build pushes `pr-<number>`.
 
 ## License
 

@@ -66,8 +66,9 @@ make helm-lint   # lint and render the chart
 `make e2e` runs the operator in-process against a local API server (envtest) and a
 **real Proxmox VE cluster**. It creates a CloudInitConfig and a VMNodePool of two small
 VMs, waits for both to be Ready (their guest agents report addresses, and each guest's
-host name is its VM name, which shows cloud-init read the ISO), scales down to one,
-then deletes the node pool and waits until its VMs are gone. It needs a token set up as in
+host name is its VM name, which shows cloud-init read the ISO), deletes one directly on
+Proxmox and waits for its replacement, scales down to one, then deletes the node pool
+and checks that no VM or ISO is left. It needs a token set up as in
 [Prepare Proxmox](getting-started/proxmox-setup.md), and skips itself without one:
 
 | Variable | Required | Meaning |
@@ -81,12 +82,24 @@ then deletes the node pool and waits until its VMs are gone. It needs a token se
 | `E2E_NODES` | no | comma-separated placement nodes |
 | `E2E_VMID_RANGE` | no | for example `8000-8099` |
 | `E2E_USERDATA_FILE` | no | a cloud-config file for the VMs |
+| `E2E_SWEEP` | no | `true` first deletes what a killed run left behind. It would also delete a run in progress |
 | `E2E_HOLD` | no | keep the last VM this long before cleaning up, for example `5m` |
 
 ```bash
 set -a; . ./e2e.env; set +a   # your settings, kept out of git
 make e2e
 ```
+
+In CI, the [E2E](../.github/workflows/e2e.yml) workflow runs it on pull requests with the
+`e2e` label, or by hand once the workflow is on `main`. Runs queue and sweep first. Set
+`PROXMOX_URL`, `PROXMOX_TOKEN_ID` and `PROXMOX_TOKEN_SECRET` as repository **secrets** and
+the rest as repository **variables**. The runner must reach the Proxmox API: see below.
+
+## CI runners
+
+CI, Publish and E2E run in containers on the runner named by the `CI_RUNNER` repository
+variable, or on `ubuntu-latest` when it's unset. A self-hosted runner needs Docker, and
+its user must be able to use it. Pull requests from forks always use `ubuntu-latest`.
 
 ## Running the operator locally
 
@@ -135,5 +148,6 @@ pushes:
 
 | Artifact | Tags |
 |---|---|
+| `ghcr.io/ken501/proxmox-operator` | from CI, on every push to a pull request: `pr-<number>` and `pr-<number>-<commit>` |
 | `ghcr.io/ken501/proxmox-operator` | `vX.Y.Z`, `latest`, and on every merge `main` and `sha-<commit>` |
 | `oci://ghcr.io/ken501/charts/proxmox-operator` | `X.Y.Z` (appVersion `vX.Y.Z`) |
