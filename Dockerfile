@@ -1,6 +1,6 @@
 # Build on the runner's own platform and cross-compile, so multi-arch images need no
 # emulation.
-# From the ECR mirror of the official image: Docker Hub limits anonymous pulls.
+# From Google's mirror of the official image: Docker Hub limits anonymous pulls.
 FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27 AS build
 ARG TARGETOS
 ARG TARGETARCH
