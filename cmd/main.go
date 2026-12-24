@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/yaml"
 
 	pvekitv1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/controller"
@@ -40,6 +41,7 @@ func main() {
 		vmidRange    string
 		namespace    string
 		ansibleImage string
+		scheduling   string
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Address the Prometheus metrics endpoint binds to. \"0\" turns it off.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Address the health and readiness probes bind to.")
@@ -49,6 +51,7 @@ func main() {
 	flag.StringVar(&vmidRange, "vmid-range", "", "VMIDs for new VMs, as MIN-MAX. Empty uses the next free VMID.")
 	flag.StringVar(&namespace, "namespace", os.Getenv("POD_NAMESPACE"), "The operator's namespace, where HostConfigs run and find their Secrets and ConfigMaps. Defaults to $POD_NAMESPACE.")
 	flag.StringVar(&ansibleImage, "ansible-image", "docker.io/alpine/ansible:2.22.1", "Ansible image that configures the hosts of HostConfigs.")
+	flag.StringVar(&scheduling, "job-scheduling", "{}", "Where HostConfig Jobs may run: a JSON object with the nodeSelector and tolerations of their pods.")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -76,6 +79,11 @@ func main() {
 
 	if namespace == "" {
 		log.Error(nil, "--namespace or $POD_NAMESPACE is required")
+		os.Exit(1)
+	}
+	var jobScheduling controller.JobScheduling
+	if err := yaml.UnmarshalStrict([]byte(scheduling), &jobScheduling); err != nil {
+		log.Error(err, "invalid --job-scheduling")
 		os.Exit(1)
 	}
 	restCfg := ctrl.GetConfigOrDie()
@@ -128,11 +136,12 @@ func main() {
 		os.Exit(1)
 	}
 	if err := (&controller.HostConfigReconciler{
-		Client:    mgr.GetClient(),
-		Reader:    mgr.GetAPIReader(),
-		Recorder:  mgr.GetEventRecorder("proxmox-operator"),
-		Namespace: namespace,
-		Image:     ansibleImage,
+		Client:     mgr.GetClient(),
+		Reader:     mgr.GetAPIReader(),
+		Recorder:   mgr.GetEventRecorder("proxmox-operator"),
+		Namespace:  namespace,
+		Image:      ansibleImage,
+		Scheduling: jobScheduling,
 		ServerVersion: func() (string, error) {
 			v, err := disco.ServerVersion()
 			if err != nil {

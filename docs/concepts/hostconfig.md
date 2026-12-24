@@ -68,6 +68,7 @@ workers   3/3     True    Ready    12m
 
 `vmNodePoolRef.name` follows a VMNodePool instead: each VM is configured once it is
 `Ready`, at the first address its guest agent reports, and so are VMs the pool adds later.
+If a VM gets another address, the operator follows it without configuring the VM again.
 
 ### `ssh` (required)
 
@@ -142,13 +143,14 @@ sequenceDiagram
 ```
 
 1. The operator works out a hash of the playbooks, variables and `kubeadmJoin`. A host is
-   `Pending` when it's new, its address changed, or it was last configured with another
-   hash.
+   `Pending` when it's new, or it was last configured with another hash. A host listed in
+   `hosts` is also `Pending` when its address changes, since it may be another machine.
 2. It creates a Job named `hostconfig-<name>-<number>` for the pending hosts, up to 40 at a
    time. One Job per HostConfig runs at once; the rest wait for the next one.
 3. The Job waits up to five minutes for each host's SSH, runs the playbooks and then the
    join. It's retried twice when a host fails. The Job avoids running on the nodes it
-   configures when there are others.
+   configures when there are others. It uses the operator's
+   [`nodeSelector` and `tolerations`](../reference/configuration.md#running-on-the-control-plane).
 4. The operator records each host's result. A failed host doesn't hold back the others,
    and is tried again ten minutes later.
 

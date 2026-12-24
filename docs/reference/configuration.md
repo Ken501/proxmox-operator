@@ -34,7 +34,7 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `securityContext` | non-root, not privileged, no privilege escalation, read-only root, drop ALL, `RuntimeDefault` seccomp | see [Security](../security.md) |
 | `resources` | requests 50m CPU / 64Mi, limit 256Mi | |
 | `priorityClassName` | `""` | |
-| `nodeSelector`, `tolerations` | none | |
+| `nodeSelector`, `tolerations` | none | where the operator **and the Jobs of HostConfigs** run; see [Running on the control plane](#running-on-the-control-plane) |
 | `affinity` | not on nodes labelled `pvekit.dev/vmnodepool` | keep this rule if you change it: the operator must not run on a VM it manages |
 | `metrics.enabled` | `true` | serve Prometheus metrics and create a Service |
 | `metrics.port` | `8080` | |
@@ -47,6 +47,20 @@ network, PID, IPC or hostPath, and a read-only root file system; a small `emptyD
 `/tmp` holds cloud-init ISOs while they are built. [Security](../security.md) explains
 each setting.
 
+### Running on the control plane
+
+The operator can't run on the nodes it creates, and the Job that joins your first worker
+needs a node too. If every other node is part of the control plane, let both run there:
+
+```yaml
+nodeSelector:
+  node-role.kubernetes.io/control-plane: ""
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+```
+
 ## Flags
 
 | Flag | Default | Meaning |
@@ -58,6 +72,7 @@ each setting.
 | `--proxmox-pool` | `proxmox-operator` | see `proxmox.pool` |
 | `--vmid-range` | `""` | see `proxmox.vmidRange` |
 | `--ansible-image` | `docker.io/alpine/ansible:2.22.1` | see `hostConfigs.image` |
+| `--job-scheduling` | `{}` | JSON object with the `nodeSelector` and `tolerations` of HostConfig Jobs; the chart passes its own |
 | `--namespace` | `$POD_NAMESPACE` | the operator's namespace, where HostConfigs run |
 | `--zap-log-level` | `info` | log level |
 | `--zap-devel` | `false` | human-readable development logs |

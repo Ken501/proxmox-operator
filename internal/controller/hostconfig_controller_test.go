@@ -183,6 +183,18 @@ func TestHostConfigLifecycle(t *testing.T) {
 		t.Fatalf("status = %+v", got.Status)
 	}
 
+	// A listed host at another address may be another machine.
+	got.Spec.Hosts[1].Address = "192.0.2.3"
+	if err := k8sClient.Update(context.Background(), got); err != nil {
+		t.Fatal(err)
+	}
+	got = runHostConfig(t, r, "life")
+	if run := got.Status.CurrentRun; run == nil || strings.Join(run.Hosts, ",") != "b" {
+		t.Fatalf("run = %+v", run)
+	}
+	finishJob(t, "hostconfig-life-3", "b ok\n", true)
+	got = runHostConfig(t, r, "life")
+
 	// Another playbook configures every host again.
 	got.Spec.Playbooks[0].Inline = "- hosts: all\n  tasks: [{debug: {}}]\n"
 	if err := k8sClient.Update(context.Background(), got); err != nil {
@@ -326,6 +338,21 @@ clusters:
 	got = runHostConfig(t, r, "join")
 	if c := condition(t, got.Status.Conditions, "Ready"); c.Status != metav1.ConditionTrue || !*got.Status.Hosts[0].NodeReady {
 		t.Fatalf("status = %+v", got.Status)
+	}
+
+	// A new lease isn't a reason to configure the VM again; an extra address isn't either.
+	for _, addresses := range [][]string{{"192.0.2.99"}, {"192.0.2.50", "192.0.2.99"}} {
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: "workers"}, pool); err != nil {
+			t.Fatal(err)
+		}
+		pool.Status.VMs[0].Addresses = addresses
+		if err := k8sClient.Status().Update(ctx, pool); err != nil {
+			t.Fatal(err)
+		}
+		got = runHostConfig(t, r, "join")
+		if h := got.Status.Hosts[0]; got.Status.Runs != 1 || h.State != v1alpha1.HostConfigured || h.Address != "192.0.2.99" {
+			t.Fatalf("addresses %v: runs = %d, host = %+v", addresses, got.Status.Runs, h)
+		}
 	}
 
 	// The second VM is configured when it's Ready; the first isn't touched again.

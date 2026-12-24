@@ -55,12 +55,21 @@ type HostConfigReconciler struct {
 	Namespace string
 	// Image is the Ansible image of the Jobs.
 	Image string
+	// Scheduling is where the Jobs may run.
+	Scheduling JobScheduling
 	// ServerVersion returns the API server's version, for example v1.36.0.
 	ServerVersion func() (string, error)
 	// ResyncPeriod is how often a HostConfig is checked again when nothing changed.
 	ResyncPeriod time.Duration
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
+}
+
+// JobScheduling is where Jobs may run: the operator's own node selector and
+// tolerations, so that they can run on the control plane when there is no other node.
+type JobScheduling struct {
+	NodeSelector map[string]string   `json:"nodeSelector,omitempty"`
+	Tolerations  []corev1.Toleration `json:"tolerations,omitempty"`
 }
 
 // problem is a condition that keeps a HostConfig from running until something else
@@ -166,7 +175,14 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 		in.pool = &pool
 		for _, vm := range pool.Status.VMs {
 			if vm.Phase == v1alpha1.VMPhaseReady && len(vm.Addresses) > 0 {
-				in.hosts = append(in.hosts, ansible.Host{Name: vm.Name, Address: vm.Addresses[0], Port: 22})
+				address := vm.Addresses[0]
+				// Keep the known address while the VM still has it: others may come and go
+				for _, h := range hc.Status.Hosts {
+					if h.Name == vm.Name && slices.Contains(vm.Addresses, h.Address) {
+						address = h.Address
+					}
+				}
+				in.hosts = append(in.hosts, ansible.Host{Name: vm.Name, Address: address, Port: 22})
 			}
 		}
 	}
@@ -231,7 +247,7 @@ func (r *HostConfigReconciler) configMapKey(ctx context.Context, name, key strin
 }
 
 // syncHosts makes status.hosts list exactly the resolved hosts, and marks the ones
-// whose configuration or address changed as Pending.
+// whose configuration changed, or that may be another machine, as Pending.
 func (r *HostConfigReconciler) syncHosts(hc *v1alpha1.HostConfig, in *inputs) {
 	hosts := make([]v1alpha1.HostStatus, 0, len(in.hosts))
 	for _, h := range in.hosts {
@@ -240,10 +256,16 @@ func (r *HostConfigReconciler) syncHosts(hc *v1alpha1.HostConfig, in *inputs) {
 		if i >= 0 {
 			old := hc.Status.Hosts[i]
 			running := hc.Status.CurrentRun != nil && slices.Contains(hc.Status.CurrentRun.Hosts, h.Name)
-			current := old.Address == h.Address && old.ConfigHash == in.hash
-			settled := old.State == v1alpha1.HostConfigured || (old.State == v1alpha1.HostFailed && !r.retryDue(old))
-			if running || (current && settled) {
+			sameAddress := old.Address == h.Address
+			// A pool's VM keeps its name for life, so a new DHCP lease changes nothing on
+			// it. A listed host at another address may be another machine.
+			configured := old.State == v1alpha1.HostConfigured && (sameAddress || in.pool != nil)
+			waiting := old.State == v1alpha1.HostFailed && sameAddress && !r.retryDue(old)
+			if running || (old.ConfigHash == in.hash && (configured || waiting)) {
 				st = old
+				if !running {
+					st.Address = h.Address
+				}
 			}
 		}
 		hosts = append(hosts, st)
@@ -384,6 +406,8 @@ func (r *HostConfigReconciler) job(hc *v1alpha1.HostConfig, timeout time.Duratio
 					AutomountServiceAccountToken: ptrTo(false),
 					EnableServiceLinks:           ptrTo(false),
 					Affinity:                     avoidNodes(hc.Status.CurrentRun.Hosts),
+					NodeSelector:                 r.Scheduling.NodeSelector,
+					Tolerations:                  r.Scheduling.Tolerations,
 					SecurityContext: &corev1.PodSecurityContext{
 						RunAsNonRoot: ptrTo(true), RunAsUser: id, RunAsGroup: id, FSGroup: id,
 						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},

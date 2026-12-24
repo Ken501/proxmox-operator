@@ -55,6 +55,7 @@ spec:
             - --vmid-range={{ . }}
             {{- end }}
             - --ansible-image={{ .Values.hostConfigs.image }}
+            - {{ printf "--job-scheduling=%s" (dict "nodeSelector" .Values.nodeSelector "tolerations" .Values.tolerations | toJson) | quote }}
             - --zap-log-level={{ .Values.logLevel }}
           env:
             - name: POD_NAMESPACE

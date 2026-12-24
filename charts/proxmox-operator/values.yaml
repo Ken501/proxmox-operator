@@ -96,6 +96,8 @@ resources:
     memory: 256Mi
 
 priorityClassName: ""
+# -- Where the operator and the Jobs of HostConfigs run. To run them on the control
+# plane, see docs/reference/configuration.md.
 nodeSelector: {}
 tolerations: []
 
