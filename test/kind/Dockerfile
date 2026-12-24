@@ -7,5 +7,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/* && \
     systemctl enable ssh && \
     echo 'ubuntu ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ubuntu
+# Swap belongs to the machine that runs the test, not to this container
+RUN ln -sf /bin/true /usr/sbin/swapoff
 STOPSIGNAL SIGRTMIN+3
 ENTRYPOINT ["/sbin/init"]
