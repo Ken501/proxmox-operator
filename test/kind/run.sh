@@ -17,6 +17,13 @@ CP=$CLUSTER-control-plane
 
 # kubectl from inside the control plane, so the script needs no route to the API server.
 k() { docker exec -i "$CP" kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"; }
+# load <container> <archive>: import images. Through a file: archives piped into docker
+# exec arrived damaged now and then.
+load() {
+  docker cp -q "$2" "$1:/root/images.tar"
+  docker exec "$1" ctr -n k8s.io images import /root/images.tar
+  docker exec "$1" rm /root/images.tar
+}
 step() { printf '\n==> %s\n' "$*"; }
 
 cleanup() {
@@ -48,7 +55,8 @@ step "Create the cluster"
 kind create cluster --name $CLUSTER --image "$NODE_IMAGE" --kubeconfig "$work/kubeconfig" --wait 120s
 docker pull -q "$ANSIBLE_IMAGE"
 for image in $IMAGE "$ANSIBLE_IMAGE"; do
-  docker save "$image" | docker exec -i $CP ctr -n k8s.io images import -
+  docker save -o "$work/images.tar" "$image"
+  load $CP "$work/images.tar"
 done
 
 step "Start the host"
@@ -82,8 +90,9 @@ for _ in $(seq 180); do
 done
 images=$(docker exec $CP crictl images -o json | grep -oE '"[^"]*(kindnetd|kube-proxy|/pause):[^"]+"' | tr -d '"')
 # shellcheck disable=SC2086 # one argument per image
-docker exec $CP ctr -n k8s.io images export --platform "linux/$(docker version -f '{{.Server.Arch}}')" - $images |
-  docker exec -i $HOST ctr -n k8s.io images import -
+docker exec $CP ctr -n k8s.io images export --platform "linux/$(docker version -f '{{.Server.Arch}}')" /root/images.tar $images
+docker cp -q $CP:/root/images.tar "$work/images.tar"
+load $HOST "$work/images.tar"
 
 step "Wait for the HostConfig to be Ready"
 k wait hostconfig/e2e --for=condition=Ready --timeout=900s
