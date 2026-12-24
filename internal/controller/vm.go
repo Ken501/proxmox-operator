@@ -1,0 +1,169 @@
+package controller
+
+import (
+	"crypto/rand"
+	"fmt"
+	"math/big"
+	"slices"
+	"strconv"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/api/resource"
+
+	"github.com/Ken501/proxmox-operator/internal/proxmox"
+)
+
+// Helpers about the VMs the operator creates: names, ownership, tags and the parts
+// of a Proxmox configuration it reads.
+
+// managedTag is the Proxmox tag on every VM the operator creates.
+const managedTag = "pvekit"
+
+// isoPrefix starts the file name of every cloud-init ISO the operator uploads.
+const isoPrefix = "pvekit-"
+
+// Description keys that record which cluster and VMNodePool own a VM.
+const (
+	descCluster  = "pvekit.dev/cluster"
+	descNodePool = "pvekit.dev/vmnodepool"
+)
+
+// suffixChars are the characters of VM name suffixes: no vowels, so no words.
+const suffixChars = "bcdfghjklmnpqrstvwxz2456789"
+
+// vmName returns a new VM name for a node pool, the node pool's name and five random
+// characters.
+func vmName(nodePool string) string {
+	b := make([]byte, 5)
+	for i := range b {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(suffixChars))))
+		if err != nil {
+			panic(err)
+		}
+		b[i] = suffixChars[n.Int64()]
+	}
+	return nodePool + "-" + string(b)
+}
+
+// description is the Proxmox description of a VM the operator creates. The last two
+// lines are how the operator recognises its VMs.
+func description(clusterID, nodePool string) string {
+	return fmt.Sprintf("Managed by proxmox-operator. Don't edit or delete this VM by hand: change or delete the VMNodePool.\n\n%s: %s\n%s: %s\n",
+		descCluster, clusterID, descNodePool, nodePool)
+}
+
+// ownedBy reports whether a VM's description says this cluster's node pool owns it.
+func ownedBy(desc, clusterID, nodePool string) bool {
+	var gotCluster, gotNodePool string
+	for _, line := range strings.Split(desc, "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case descCluster:
+			gotCluster = strings.TrimSpace(value)
+		case descNodePool:
+			gotNodePool = strings.TrimSpace(value)
+		}
+	}
+	return gotCluster == clusterID && gotNodePool == nodePool
+}
+
+// isoFile is the file name of a VM's cloud-init ISO.
+func isoFile(vm string) string { return isoPrefix + vm + ".iso" }
+
+// isoVolume is the volume ID of a VM's cloud-init ISO on a storage.
+func isoVolume(storage, vm string) string { return storage + ":iso/" + isoFile(vm) }
+
+// managed reports whether a VM carries the operator's tag, which it sets with the
+// rest of the VM's configuration.
+func managed(cfg proxmox.VMConfig) bool {
+	tags := strings.FieldsFunc(cfg["tags"], func(r rune) bool { return r == ';' || r == ',' || r == ' ' })
+	return slices.Contains(tags, managedTag)
+}
+
+// cloudInitDrives returns the config keys of Proxmox cloud-init drives, which the
+// operator's ISO replaces.
+func cloudInitDrives(cfg proxmox.VMConfig) []string {
+	var keys []string
+	for k, v := range cfg {
+		if isDiskKey(k) && strings.Contains(strings.SplitN(v, ",", 2)[0], "cloudinit") {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
+// isDiskKey reports whether a config key is a disk or CD-ROM slot (scsi0, ide2...).
+func isDiskKey(k string) bool {
+	for _, bus := range []string{"scsi", "virtio", "sata", "ide"} {
+		if n, ok := strings.CutPrefix(k, bus); ok {
+			_, err := strconv.Atoi(n)
+			return err == nil
+		}
+	}
+	return false
+}
+
+// bootDisk returns the key and size in bytes of a VM's boot disk.
+func bootDisk(cfg proxmox.VMConfig) (string, int64, error) {
+	var candidates []string
+	if order, ok := strings.CutPrefix(cfg["boot"], "order="); ok {
+		candidates = strings.Split(order, ";")
+	}
+	if cfg["bootdisk"] != "" {
+		candidates = append(candidates, cfg["bootdisk"])
+	}
+	for _, k := range candidates {
+		v, ok := cfg[k]
+		if !ok || !isDiskKey(k) || strings.Contains(v, "media=cdrom") {
+			continue
+		}
+		size, err := diskSize(v)
+		return k, size, err
+	}
+	return "", 0, fmt.Errorf("can't find the boot disk in boot=%q bootdisk=%q", cfg["boot"], cfg["bootdisk"])
+}
+
+// diskSize returns the size= option of a disk, in bytes.
+func diskSize(disk string) (int64, error) {
+	for _, opt := range strings.Split(disk, ",") {
+		if v, ok := strings.CutPrefix(opt, "size="); ok {
+			v = strings.TrimSuffix(v, "B")
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+				return n, nil // plain bytes
+			}
+			// Proxmox units are binary: 64G is 64Gi.
+			q, err := resource.ParseQuantity(v + "i")
+			if err != nil {
+				return 0, fmt.Errorf("disk size %q: %w", v, err)
+			}
+			return q.Value(), nil
+		}
+	}
+	return 0, fmt.Errorf("disk %q has no size", disk)
+}
+
+// macOf returns the MAC address of a network device option such as
+// "virtio=BC:24:11:2C:0E:D1,bridge=vmbr0", or "".
+func macOf(nic string) string {
+	opts := strings.Split(nic, ",")
+	for _, opt := range opts {
+		if mac, ok := strings.CutPrefix(opt, "macaddr="); ok {
+			return mac
+		}
+	}
+	// The short form puts the MAC address after the model: virtio=BC:24:11:...
+	if model, mac, ok := strings.Cut(opts[0], "="); ok && model != "model" {
+		return mac
+	}
+	return ""
+}
+
+// volumeOf returns the volume of a disk or CD-ROM option, the part before the first
+// comma.
+func volumeOf(drive string) string { return strings.SplitN(drive, ",", 2)[0] }
+
+// mib returns q in whole MiB.
+func mib(q resource.Quantity) int64 { return q.Value() >> 20 }

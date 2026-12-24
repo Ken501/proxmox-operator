@@ -1,0 +1,116 @@
+# Troubleshooting
+
+Start with the resource's own explanation. Every resource has a `Ready` condition with a
+reason and a message:
+
+```bash
+kubectl describe vmnodepool <name>      # or cloudinitconfig, hostconfig
+```
+
+If that isn't enough, read the operator's log:
+
+```bash
+kubectl -n proxmox-operator logs deploy/proxmox-operator
+```
+
+`--set logLevel=debug` on `helm upgrade` makes it say more.
+
+## The operator doesn't start
+
+| Log message | Fix |
+|---|---|
+| `invalid Proxmox configuration` | the URL, token ID or CA file is malformed; the message says which |
+| `invalid --vmid-range` | `proxmox.vmidRange` must be `MIN-MAX` |
+| `unable to set up the controller` with `no matches for kind` | a CRD is missing: [apply the CRDs](getting-started/installation.md#upgrading) |
+
+If the pod is `Pending`, no node accepts it. The operator never runs on its own workers: see
+[Where the operator runs](getting-started/plan-your-cluster.md#where-the-operator-runs).
+If there is no pod at all, look at the ReplicaSet's events:
+`kubectl -n proxmox-operator describe replicaset`.
+
+## Proxmox can't be reached
+
+The log says `cannot reach the Proxmox VE API`, and resources have the reason
+`ProxmoxError`.
+
+| Error | Cause |
+|---|---|
+| `401` | wrong token ID or secret; the ID has the form `user@realm!token` |
+| `403` | the token misses a grant; see [What each grant is for](getting-started/proxmox-setup.md#what-each-grant-is-for) |
+| `x509: certificate signed by unknown authority` | set [`proxmox.caConfigMap`](getting-started/installation.md#self-signed-certificates) |
+| `connection refused`, `i/o timeout` | wrong URL or port, or a firewall between the pods and Proxmox |
+
+## CloudInitConfig isn't Ready
+
+| Reason | Fix |
+|---|---|
+| `TemplateNotFound` | check the name, that it's a *template*, and that the token has [a grant on it](getting-started/proxmox-setup.md#adding-templates-storages-or-vlans-later). A template without a grant looks the same as a missing one |
+| `StorageNotFound` | the same, for `storage` or `isoStorage` |
+| `StorageContentMissing` | allow *Disk image* on `storage` and *ISO image* on `isoStorage`, under *Datacenter → Storage* |
+| `InvalidUserData` | `userData` isn't valid YAML, or sets the user that `user` also sets |
+
+Changes in Proxmox are noticed within five minutes (`resyncPeriod`).
+
+## VMs aren't created
+
+Read the VMNodePool's `Ready` condition and events.
+
+| What you see | Cause |
+|---|---|
+| `CloudInitConfigNotReady` | fix the CloudInitConfig first |
+| `LimitReached` | `limits`, no online node, or a wait after a failed clone; the message says which |
+| `NodeNotFound` | a name in `placement.nodes` is wrong |
+| `CreateFailed` event | the clone failed. The message is Proxmox's: often a full storage, or a missing `SDN.Use` on the VLAN |
+
+## VMs stay in Starting
+
+The VM runs, but its QEMU guest agent doesn't answer. After 15 minutes it's `Failed`. Open
+the VM's console in Proxmox and check, in this order:
+
+1. **Did it boot?** If not, the template is broken.
+2. **Does it have an address?** `ip addr`. If not, there is no DHCP on that bridge or VLAN.
+3. **Did cloud-init finish?** `cloud-init status --long`, and
+   `/var/log/cloud-init-output.log`.
+4. **Is the agent running?** `systemctl status qemu-guest-agent`. Installing it needs
+   internet access.
+5. **May the token ask it?** The VM's message in the VMNodePool's status says if a
+   privilege is missing.
+
+## VMs get the same address
+
+The template has a machine ID that every clone shares. See
+[Two VMs with the same address](getting-started/plan-your-cluster.md#two-vms-with-the-same-address).
+
+## HostConfig fails
+
+See [When something goes wrong](guides/join-hosts.md#when-something-goes-wrong) in the
+guide. The Job's log has Ansible's output:
+
+```bash
+kubectl -n proxmox-operator get jobs -l pvekit.dev/hostconfig=<name>
+kubectl -n proxmox-operator logs job/hostconfig-<name>-<number>
+```
+
+Jobs are deleted after a day.
+
+## A resource won't delete
+
+A VMNodePool waits until its VMs are gone from Proxmox. Look at its condition and events: a
+VM that was moved out of the pool has a `VMOutsidePool` event and must be deleted by hand.
+
+Only if Proxmox is gone for good, remove the finalizer. **The VMs are then left behind**:
+
+```bash
+kubectl patch vmnodepool <name> --type=merge -p '{"metadata":{"finalizers":null}}'
+```
+
+## Asking for help
+
+Open an [issue](https://github.com/Ken501/proxmox-operator/issues) with:
+
+- the operator's version, Kubernetes' (`kubectl version`) and Proxmox's (`pveversion`);
+- the resource: `kubectl get <kind> <name> -o yaml`;
+- the operator's log from around the problem.
+
+Remove addresses, keys and tokens first. Report security problems
+[privately](../SECURITY.md).

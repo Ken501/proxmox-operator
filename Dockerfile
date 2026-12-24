@@ -1,8 +1,7 @@
-# syntax=docker/dockerfile:1
-
 # Build on the runner's own platform and cross-compile, so multi-arch images need no
 # emulation.
-FROM --platform=$BUILDPLATFORM golang:1.27 AS build
+# From Google's mirror of the official image: Docker Hub limits anonymous pulls.
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27 AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev

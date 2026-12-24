@@ -79,10 +79,23 @@ func TestCloudInitConfigDefaults(t *testing.T) {
 
 func TestVMNodePoolValidation(t *testing.T) {
 	tests := []struct {
-		name    string
-		mutate  func(*v1alpha1.VMNodePoolSpec)
-		wantErr string
+		name         string
+		nodePoolName string
+		mutate       func(*v1alpha1.VMNodePoolSpec)
+		wantErr      string
 	}{
+		{
+			name:         "name with dots",
+			nodePoolName: "web.example",
+			mutate:       func(*v1alpha1.VMNodePoolSpec) {},
+			wantErr:      "must be a DNS label of at most 57 characters",
+		},
+		{
+			name:         "name too long",
+			nodePoolName: strings.Repeat("a", 58),
+			mutate:       func(*v1alpha1.VMNodePoolSpec) {},
+			wantErr:      "must be a DNS label of at most 57 characters",
+		},
 		{name: "valid", mutate: func(*v1alpha1.VMNodePoolSpec) {}},
 		{
 			name: "replicas above maxVMs",
@@ -111,6 +124,9 @@ func TestVMNodePoolValidation(t *testing.T) {
 	for i, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			nodePool := validVMNodePool(fmt.Sprintf("validation-vmnp-%d", i), "any")
+			if tt.nodePoolName != "" {
+				nodePool.Name = tt.nodePoolName
+			}
 			tt.mutate(&nodePool.Spec)
 			err := k8sClient.Create(context.Background(), nodePool)
 			if err == nil {

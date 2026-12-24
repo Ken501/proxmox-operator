@@ -1,0 +1,803 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/cloudinit"
+	"github.com/Ken501/proxmox-operator/internal/proxmox"
+)
+
+// pass is one reconciliation of one VMNodePool: it observes the node pool's VMs in Proxmox,
+// updates status.vms, decides which VMs to create and delete, and moves each VM one
+// or more steps through its life.
+type pass struct {
+	*VMNodePoolReconciler
+	nodePool *v1alpha1.VMNodePool
+	deleting bool
+	// cic is the node pool's CloudInitConfig when it's Ready; VMs are only created and
+	// configured with it.
+	cic *v1alpha1.CloudInitConfig
+	// problem, when set, is why VMs can't be created (the Ready condition).
+	problem *metav1.Condition
+
+	nodes []proxmox.Resource
+	// vms are the node pool's VMs found in Proxmox, by VMID.
+	vms map[int]*observedVM
+	// all VMIDs the token sees, so new VMs don't reuse them.
+	seen map[int]bool
+	// newVMs are entries added in this pass, by name, with the template to clone;
+	// they are cloned once the status that records them is stored.
+	newVMs map[string]v1alpha1.TemplateRef
+
+	busy     bool     // something is in flight: check again soon
+	limit    string   // why the pool can't grow
+	failures []string // VMs that failed in this pass
+	errs     []error  // errors that should be retried with backoff
+}
+
+type observedVM struct {
+	res proxmox.Resource
+	cfg proxmox.VMConfig
+}
+
+// observe finds the node pool's VMs in Proxmox: in the operator's pool, named after the
+// node pool, with a description that names this cluster and node pool.
+func (p *pass) observe(ctx context.Context) error {
+	resources, err := p.Proxmox.Resources(ctx, proxmox.ResourceVM)
+	if err != nil {
+		return fmt.Errorf("listing VMs: %w", err)
+	}
+	if p.nodes, err = p.Proxmox.Resources(ctx, proxmox.ResourceNode); err != nil {
+		return fmt.Errorf("listing nodes: %w", err)
+	}
+	p.seen = map[int]bool{}
+	for _, res := range resources {
+		p.seen[int(res.VMID)] = true
+		if res.Type != "qemu" || res.IsTemplate() || res.Pool != p.Pool || !strings.HasPrefix(res.Name, p.nodePool.Name+"-") {
+			continue
+		}
+		cfg, err := p.Proxmox.VMConfig(ctx, res.Node, int(res.VMID))
+		if proxmox.IsNotFound(err) {
+			continue // deleted since the listing
+		}
+		if err != nil {
+			return fmt.Errorf("reading VM %d: %w", res.VMID, err)
+		}
+		if ownedBy(cfg["description"], p.ClusterID, p.nodePool.Name) {
+			p.vms[int(res.VMID)] = &observedVM{res: res, cfg: cfg}
+		}
+	}
+	return nil
+}
+
+// sync matches status.vms with what observe found: it adopts VMs missing from the
+// status, follows clones still in flight and drops VMs that are gone.
+func (p *pass) sync(ctx context.Context) {
+	now := p.now()
+	var kept []v1alpha1.VMStatus
+	recorded := map[int]bool{}
+	for _, e := range p.nodePool.Status.VMs {
+		recorded[int(e.VMID)] = true
+		if obs, ok := p.vms[int(e.VMID)]; ok {
+			e.Node = obs.res.Node
+			kept = append(kept, e)
+			continue
+		}
+		age := now.Sub(createdAt(e, now))
+		switch e.Phase {
+		case v1alpha1.VMPhaseCreating:
+			// Proxmox adds a clone to the pool when it finishes; until then only its
+			// task and its VMID show it.
+			if keep, msg := p.cloneInFlight(ctx, e, age); keep {
+				p.busy = true
+				kept = append(kept, e)
+			} else {
+				p.fail(e, msg)
+			}
+		case v1alpha1.VMPhaseDeleting:
+			// Gone once its VMID is free. A VMID still taken is a clone or a destroy
+			// in flight, or a VM someone moved out of the pool.
+			free, err := p.Proxmox.VMIDFree(ctx, int(e.VMID))
+			switch {
+			case err != nil:
+				p.errs = append(p.errs, err)
+				kept = append(kept, e)
+			case free:
+				p.finishDelete(ctx, e)
+			case age < createTimeout:
+				p.busy = true
+				kept = append(kept, e)
+			default:
+				p.event(p.nodePool, warning, "VMOutsidePool", "VMID %d (%s) is no longer in pool %q; delete it by hand", e.VMID, e.Name, p.Pool)
+			}
+		default:
+			p.event(p.nodePool, warning, "VMDisappeared", "VM %s (VMID %d) is no longer in Proxmox", e.Name, e.VMID)
+		}
+	}
+	for vmid, obs := range p.vms {
+		if !recorded[vmid] {
+			kept = append(kept, v1alpha1.VMStatus{Name: obs.res.Name, VMID: int32(vmid), Node: obs.res.Node, Phase: v1alpha1.VMPhaseCreating, CreatedAt: &metav1.Time{Time: now}}) //nolint:gosec // VMIDs fit
+			p.event(p.nodePool, normal, "Adopted", "found VM %s (VMID %d) in Proxmox", obs.res.Name, vmid)
+		}
+	}
+	slices.SortFunc(kept, func(a, b v1alpha1.VMStatus) int { return strings.Compare(a.Name, b.Name) })
+	p.nodePool.Status.VMs = kept
+}
+
+// cloneInFlight reports whether the clone of a VM missing from the pool may still be
+// running. When it isn't, msg says why it failed.
+func (p *pass) cloneInFlight(ctx context.Context, e v1alpha1.VMStatus, age time.Duration) (bool, string) {
+	vmid := int(e.VMID)
+	p.mu.Lock()
+	upid := p.tasks[vmid]
+	p.mu.Unlock()
+	if upid != "" {
+		ts, err := p.Proxmox.TaskStatus(ctx, upid)
+		switch {
+		case err != nil:
+			// Unknown; fall through to the VMID check.
+		case !ts.Done():
+			return true, ""
+		case ts.Err() != nil:
+			return false, fmt.Sprintf("cloning VM %s failed: %v", e.Name, ts.Err())
+		default:
+			// Done: the VM shows up in the pool on the next listing.
+			return age < createTimeout, fmt.Sprintf("VM %s was cloned but never appeared in pool %q", e.Name, p.Pool)
+		}
+	}
+	free, err := p.Proxmox.VMIDFree(ctx, vmid)
+	if err != nil {
+		p.errs = append(p.errs, err)
+		return true, ""
+	}
+	if !free {
+		return age < createTimeout, fmt.Sprintf("cloning VM %s took longer than %s", e.Name, createTimeout)
+	}
+	return age < cloneGrace, fmt.Sprintf("cloning VM %s didn't start or failed", e.Name)
+}
+
+// scale marks VMs for deletion when the pool is too big and adds entries for new VMs
+// when it's too small.
+func (p *pass) scale(ctx context.Context) {
+	vms := p.nodePool.Status.VMs
+	if p.deleting {
+		for i := range vms {
+			vms[i].Phase = v1alpha1.VMPhaseDeleting
+		}
+		return
+	}
+	desired := int(ptrValue(p.nodePool.Spec.Replicas))
+	active := activeVMs(vms)
+
+	if extra := len(active) - desired; extra > 0 {
+		victims := slices.Clone(active)
+		slices.SortStableFunc(victims, func(a, b int) int {
+			if d := deletionRank(vms[a]) - deletionRank(vms[b]); d != 0 {
+				return d
+			}
+			return createdAt(vms[b], p.now()).Compare(createdAt(vms[a], p.now())) // newest first
+		})
+		for _, i := range victims[:extra] {
+			vms[i].Phase = v1alpha1.VMPhaseDeleting
+			vms[i].Message = "scaling down"
+			p.event(p.nodePool, normal, "ScalingDown", "deleting VM %s (VMID %d)", vms[i].Name, vms[i].VMID)
+		}
+		return
+	}
+
+	missing := desired - len(active)
+	if missing <= 0 || p.cic == nil || p.problem != nil {
+		return
+	}
+	if b, ok := p.backoff(); ok {
+		p.limit = fmt.Sprintf("waiting until %s to create VMs after a failure", b.until.Format(time.RFC3339))
+		return
+	}
+	creating := 0
+	for _, e := range vms {
+		if e.Phase == v1alpha1.VMPhaseCreating {
+			creating++
+		}
+	}
+	taken := map[int]bool{}
+	for id := range p.seen {
+		taken[id] = true
+	}
+	for _, e := range vms {
+		taken[int(e.VMID)] = true
+	}
+	for ; missing > 0 && creating < maxCreating; missing-- {
+		if msg := p.exceedsLimits(); msg != "" {
+			p.limit = msg
+			return
+		}
+		node, err := pickNode(p.nodes, p.nodePool.Spec.Placement.Nodes, p.nodePool.Status.VMs)
+		if err != nil {
+			p.limit = err.Error()
+			return
+		}
+		tpl, err := pickTemplate(p.cic.Status.Templates, node)
+		if err != nil {
+			p.limit = err.Error()
+			return
+		}
+		vmid, err := allocateVMID(ctx, p.Proxmox, p.VMIDs, taken)
+		if err != nil {
+			p.errs = append(p.errs, err)
+			return
+		}
+		taken[vmid] = true
+		name := p.uniqueName()
+		p.nodePool.Status.VMs = append(p.nodePool.Status.VMs, v1alpha1.VMStatus{
+			Name:      name,
+			VMID:      int32(vmid), //nolint:gosec // VMIDs fit
+			Node:      node,
+			Phase:     v1alpha1.VMPhaseCreating,
+			CreatedAt: &metav1.Time{Time: p.now()},
+			Message:   fmt.Sprintf("cloning template %d from %s", tpl.VMID, tpl.Node),
+		})
+		p.newVMs[name] = tpl
+		creating++
+		p.busy = true
+	}
+}
+
+// deletionRank orders VMs to delete when scaling down: failed first, then those not
+// ready yet, then ready ones.
+func deletionRank(e v1alpha1.VMStatus) int {
+	switch e.Phase {
+	case v1alpha1.VMPhaseFailed:
+		return 0
+	case v1alpha1.VMPhaseReady:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func (p *pass) uniqueName() string {
+	for {
+		name := vmName(p.nodePool.Name)
+		if !slices.ContainsFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name }) {
+			return name
+		}
+	}
+}
+
+// exceedsLimits says which limit one more VM would break, or "".
+func (p *pass) exceedsLimits() string {
+	l := p.nodePool.Spec.Limits
+	if l == nil {
+		return ""
+	}
+	res := p.resources()
+	vm := p.nodePool.Spec.VM
+	count := int32(len(activeVMs(p.nodePool.Status.VMs)) + 1) //nolint:gosec // small
+	if l.MaxVMs != nil && count > *l.MaxVMs {
+		return fmt.Sprintf("limits.maxVMs %d reached", *l.MaxVMs)
+	}
+	if l.Cores != nil && res.Cores+vm.Cores > *l.Cores {
+		return fmt.Sprintf("limits.cores %d reached (%d in use, a VM has %d)", *l.Cores, res.Cores, vm.Cores)
+	}
+	if l.Memory != nil {
+		total := res.Memory.DeepCopy()
+		total.Add(vm.Memory)
+		if total.Cmp(*l.Memory) > 0 {
+			return fmt.Sprintf("limits.memory %s reached (%s in use, a VM has %s)", l.Memory.String(), res.Memory.String(), vm.Memory.String())
+		}
+	}
+	return ""
+}
+
+// resources totals the cores and memory of the pool's VMs that aren't being deleted:
+// from Proxmox when the VM is configured, otherwise from the spec.
+func (p *pass) resources() v1alpha1.PoolResources {
+	var cores int32
+	var memMiB int64
+	for _, i := range activeVMs(p.nodePool.Status.VMs) {
+		e := p.nodePool.Status.VMs[i]
+		c, m := p.nodePool.Spec.VM.Cores, mib(p.nodePool.Spec.VM.Memory)
+		if obs, ok := p.vms[int(e.VMID)]; ok && managed(obs.cfg) {
+			if v, err := strconv.Atoi(obs.cfg["cores"]); err == nil {
+				c = int32(v) //nolint:gosec // small
+			}
+			if v, err := strconv.ParseInt(obs.cfg["memory"], 10, 64); err == nil {
+				m = v
+			}
+		}
+		cores += c
+		memMiB += m
+	}
+	return v1alpha1.PoolResources{Cores: cores, Memory: *resource.NewQuantity(memMiB<<20, resource.BinarySI)}
+}
+
+// progress moves each recorded VM forward: configure and start new ones, delete the
+// ones marked for deletion.
+func (p *pass) progress(ctx context.Context) {
+	for i := range p.nodePool.Status.VMs {
+		e := &p.nodePool.Status.VMs[i]
+		if _, isNew := p.newVMs[e.Name]; isNew {
+			continue // cloned after the status is stored
+		}
+		obs, ok := p.vms[int(e.VMID)]
+		if !ok {
+			continue // clone in flight, followed by sync
+		}
+		if e.Phase == v1alpha1.VMPhaseDeleting {
+			p.deleteVM(ctx, e, obs)
+			continue
+		}
+		p.advance(ctx, e, obs)
+	}
+}
+
+// advance takes a VM through configuration, its cloud-init ISO and start-up. Each
+// step checks Proxmox first, so a pass that stopped half-way picks up where it was.
+func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedVM) {
+	node, vmid, cfg := obs.res.Node, int(e.VMID), obs.cfg
+	if lock := cfg["lock"]; lock != "" {
+		e.Message = fmt.Sprintf("waiting for Proxmox lock %q", lock)
+		p.busy = true
+		return
+	}
+	if p.cic == nil {
+		// Without a Ready config nothing new is configured; running VMs are still
+		// followed.
+		if managed(cfg) && obs.res.Status == "running" {
+			p.checkUp(ctx, e, node, vmid, cfg)
+		}
+		return
+	}
+	fail := func(step string, err error) {
+		e.Phase = v1alpha1.VMPhaseFailed
+		e.Message = fmt.Sprintf("%s: %v", step, err)
+		p.errs = append(p.errs, fmt.Errorf("VM %s: %s", e.Name, e.Message))
+	}
+
+	running := obs.res.Status == "running"
+	if running && managed(cfg) {
+		// Configured and booted: spec changes apply to new VMs only.
+		p.checkUp(ctx, e, node, vmid, cfg)
+		return
+	}
+
+	if !managed(cfg) {
+		e.Phase = v1alpha1.VMPhaseCreating
+		if err := p.Proxmox.UpdateVMConfig(ctx, node, vmid, p.hardware(cfg)); err != nil {
+			fail("configuring the VM", err)
+			return
+		}
+		var err error
+		if cfg, err = p.Proxmox.VMConfig(ctx, node, vmid); err != nil {
+			fail("reading the VM's configuration", err)
+			return
+		}
+	}
+
+	if want := p.nodePool.Spec.VM.DiskSize; want != nil {
+		disk, size, err := bootDisk(cfg)
+		if err != nil {
+			fail("finding the boot disk", err)
+			return
+		}
+		if size < want.Value() {
+			upid, err := p.Proxmox.ResizeDisk(ctx, node, vmid, disk, fmt.Sprintf("%dM", mib(*want)))
+			if err == nil {
+				err = p.Proxmox.WaitTask(ctx, upid, shortTask)
+			}
+			if err != nil {
+				fail("growing the boot disk", err)
+				return
+			}
+		}
+	}
+
+	iso := isoVolume(p.cic.Spec.ISOStorage, e.Name)
+	if volumeOf(cfg["ide2"]) != iso {
+		e.Phase = v1alpha1.VMPhaseCreating
+		if err := p.uploadISO(ctx, e, node); err != nil {
+			fail("uploading the cloud-init ISO", err)
+			return
+		}
+		if err := p.Proxmox.UpdateVMConfig(ctx, node, vmid, url.Values{"ide2": {iso + ",media=cdrom"}}); err != nil {
+			fail("attaching the cloud-init ISO", err)
+			return
+		}
+	}
+
+	if running {
+		// Running but never configured: someone started it early. Configured now,
+		// it boots with the right settings next time.
+		e.Message = "configured while running; restart the VM to apply"
+		return
+	}
+	if _, err := p.Proxmox.StartVM(ctx, node, vmid); err != nil {
+		fail("starting the VM", err)
+		return
+	}
+	if e.Phase != v1alpha1.VMPhaseStarting {
+		p.event(p.nodePool, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)
+	}
+	e.Phase = v1alpha1.VMPhaseStarting
+	e.Message = ""
+	p.busy = true
+}
+
+// checkUp asks a running VM's QEMU guest agent for its addresses. The VM is Ready
+// once the agent reports one; until then it is Starting, and Failed after
+// agentTimeout. A Ready VM whose agent stops answering keeps its phase and its last
+// addresses.
+func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, vmid int, cfg proxmox.VMConfig) {
+	addrs, err := p.guestAddresses(ctx, node, vmid, cfg)
+	if err == nil && len(addrs) > 0 {
+		e.Addresses = addrs
+		if e.Phase != v1alpha1.VMPhaseReady {
+			p.event(p.nodePool, normal, "Ready", "VM %s (VMID %d) is up on %s at %s", e.Name, vmid, node, strings.Join(addrs, ", "))
+			p.resetBackoff()
+		}
+		e.Phase = v1alpha1.VMPhaseReady
+		e.Message = ""
+		return
+	}
+	if e.Phase == v1alpha1.VMPhaseReady {
+		return
+	}
+
+	var apiErr *proxmox.APIError
+	switch {
+	case errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden:
+		e.Message = fmt.Sprintf("the API token can't read the QEMU guest agent (%v): grant VM.Monitor (Proxmox VE 8) or VM.GuestAgent.Audit (9) on the operator's pool", err)
+	case err != nil:
+		e.Message = fmt.Sprintf("waiting for the QEMU guest agent: %v", err)
+	default:
+		e.Message = "waiting for the QEMU guest agent to report an address"
+	}
+	if p.now().Sub(createdAt(*e, p.now())) > agentTimeout {
+		e.Phase = v1alpha1.VMPhaseFailed
+		e.Message += fmt.Sprintf(" (nothing %s after creation: is qemu-guest-agent installed and running in the guest?)", agentTimeout)
+		return
+	}
+	e.Phase = v1alpha1.VMPhaseStarting
+	p.busy = true
+}
+
+// guestAddresses returns the addresses the guest agent reports for the VM's net0,
+// matched by MAC address: IPv4 first, without loopback and link-local addresses.
+func (p *pass) guestAddresses(ctx context.Context, node string, vmid int, cfg proxmox.VMConfig) ([]string, error) {
+	ifaces, err := p.Proxmox.GuestNetworkInterfaces(ctx, node, vmid)
+	if err != nil {
+		return nil, err
+	}
+	mac := macOf(cfg["net0"])
+	var v4, v6 []string
+	for _, iface := range ifaces {
+		if mac == "" || !strings.EqualFold(iface.HardwareAddress, mac) {
+			continue
+		}
+		for _, a := range iface.IPAddresses {
+			ip, err := netip.ParseAddr(a.Address)
+			if err != nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+				continue
+			}
+			if ip.Is4() {
+				v4 = append(v4, ip.String())
+			} else {
+				v6 = append(v6, ip.String())
+			}
+		}
+	}
+	return append(v4, v6...), nil
+}
+
+// hardware returns the configuration that turns a fresh clone into one of the pool's
+// VMs. The managed tag in it marks the step as done.
+func (p *pass) hardware(cfg proxmox.VMConfig) url.Values {
+	vm, net := p.nodePool.Spec.VM, p.cic.Spec.Network
+	params := url.Values{
+		"cores":  {strconv.Itoa(int(vm.Cores))},
+		"memory": {strconv.FormatInt(mib(vm.Memory), 10)},
+		"onboot": {boolParam(ptrValue(vm.StartOnBoot))},
+		"tags":   {strings.Join(append([]string{managedTag, p.nodePool.Name}, p.cic.Spec.Tags...), ";")},
+		"agent":  {"enabled=1"},
+	}
+	if vm.CPUType != "" {
+		params.Set("cpu", vm.CPUType)
+	}
+	nic := fmt.Sprintf("%s,bridge=%s", net.Model, net.Bridge)
+	if net.VLAN != nil {
+		nic += fmt.Sprintf(",tag=%d", *net.VLAN)
+	}
+	params.Set("net0", nic)
+	if drives := cloudInitDrives(cfg); len(drives) > 0 {
+		slices.Sort(drives)
+		params.Set("delete", strings.Join(drives, ","))
+	}
+	return params
+}
+
+// uploadISO builds the VM's cloud-init ISO and uploads it to the config's ISO storage
+// on the VM's node, unless it's already there.
+func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string) error {
+	storage := p.cic.Spec.ISOStorage
+	vols, err := p.Proxmox.StorageContent(ctx, node, storage, "iso")
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(vols, func(v proxmox.Volume) bool { return v.VolID == isoVolume(storage, e.Name) }) {
+		return nil
+	}
+	in := cloudinit.Input{
+		Hostname:          e.Name,
+		User:              p.cic.Spec.User,
+		SSHAuthorizedKeys: p.cic.Spec.SSHAuthorizedKeys,
+		UserData:          p.cic.Spec.UserData,
+	}
+	if ptrValue(p.cic.Spec.InstallGuestAgent) {
+		// Started before the user's commands, so the VM reports its address early.
+		in.Packages = []string{"qemu-guest-agent"}
+		in.RunCmdFirst = []string{"systemctl start qemu-guest-agent"}
+	}
+	userData, err := cloudinit.UserData(in)
+	if err != nil {
+		return err
+	}
+	iso, err := cloudinit.ISO(map[string][]byte{
+		"user-data": userData,
+		"meta-data": cloudinit.MetaData(e.Name, e.Name),
+	})
+	if err != nil {
+		return err
+	}
+	upid, err := p.Proxmox.UploadISO(ctx, node, storage, isoFile(e.Name), iso)
+	if err != nil {
+		return err
+	}
+	return p.Proxmox.WaitTask(ctx, upid, shortTask)
+}
+
+// deleteVM powers a VM off and destroys it. Its ISO is deleted once the VM is gone.
+func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observedVM) {
+	node, vmid, cfg := obs.res.Node, int(e.VMID), obs.cfg
+	p.busy = true
+	if vol := volumeOf(cfg["ide2"]); strings.Contains(vol, ":iso/"+isoPrefix) {
+		p.mu.Lock()
+		p.isos[vmid] = vol
+		p.mu.Unlock()
+	}
+	if lock := cfg["lock"]; lock != "" {
+		e.Message = fmt.Sprintf("waiting for Proxmox lock %q", lock)
+		return
+	}
+	if obs.res.Status == "running" {
+		upid, err := p.Proxmox.StopVM(ctx, node, vmid)
+		if err == nil {
+			err = p.Proxmox.WaitTask(ctx, upid, shortTask)
+		}
+		if err != nil {
+			e.Message = fmt.Sprintf("stopping the VM: %v", err)
+			p.errs = append(p.errs, fmt.Errorf("VM %s: %s", e.Name, e.Message))
+			return
+		}
+	}
+	upid, err := p.Proxmox.DeleteVM(ctx, node, vmid)
+	if err != nil {
+		e.Message = fmt.Sprintf("deleting the VM: %v", err)
+		p.errs = append(p.errs, fmt.Errorf("VM %s: %s", e.Name, e.Message))
+		return
+	}
+	// Destroying takes a moment; the next pass sees the VM gone.
+	_ = p.Proxmox.WaitTask(ctx, upid, 10*time.Second)
+	e.Message = "deleting"
+}
+
+// finishDelete cleans up after a VM that is gone: its cloud-init ISO, best effort.
+func (p *pass) finishDelete(ctx context.Context, e v1alpha1.VMStatus) {
+	vmid := int(e.VMID)
+	p.mu.Lock()
+	vol := p.isos[vmid]
+	delete(p.isos, vmid)
+	delete(p.tasks, vmid)
+	p.mu.Unlock()
+	if vol == "" && p.cic != nil {
+		vol = isoVolume(p.cic.Spec.ISOStorage, e.Name)
+	}
+	if vol != "" {
+		storage, _, _ := strings.Cut(vol, ":")
+		upid, err := p.Proxmox.DeleteVolume(ctx, e.Node, storage, vol)
+		if err == nil {
+			err = p.Proxmox.WaitTask(ctx, upid, shortTask)
+		}
+		if err != nil && !proxmox.IsNotFound(err) {
+			ctrl.LoggerFrom(ctx).Info("couldn't delete a cloud-init ISO; delete it by hand", "volume", vol, "node", e.Node, "error", err.Error())
+		}
+	}
+	p.event(p.nodePool, normal, "Deleted", "deleted VM %s (VMID %d)", e.Name, vmid)
+}
+
+// fail records a VM that couldn't be created; it is dropped from the status, and
+// creating VMs backs off.
+func (p *pass) fail(e v1alpha1.VMStatus, msg string) {
+	p.failures = append(p.failures, msg)
+	p.event(p.nodePool, warning, "CreateFailed", "%s", msg)
+	p.mu.Lock()
+	delete(p.tasks, int(e.VMID))
+	p.mu.Unlock()
+	p.setBackoff()
+}
+
+// cloneNew starts the clones of the VMs this pass recorded. It reports whether any
+// failed, in which case their entries were removed and the status must be stored
+// again.
+func (p *pass) cloneNew(ctx context.Context) bool {
+	failed := false
+	for name, tpl := range p.newVMs {
+		i := slices.IndexFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name })
+		e := p.nodePool.Status.VMs[i]
+		upid, err := p.Proxmox.CloneVM(ctx, tpl.Node, int(tpl.VMID), proxmox.CloneOptions{
+			NewID:       int(e.VMID),
+			Name:        e.Name,
+			Description: description(p.ClusterID, p.nodePool.Name),
+			Pool:        p.Pool,
+			Storage:     p.cic.Spec.Storage,
+			Target:      e.Node,
+		})
+		if err != nil {
+			p.fail(e, fmt.Sprintf("cloning template %d to VM %s (VMID %d) on %s: %v", tpl.VMID, e.Name, e.VMID, e.Node, err))
+			p.nodePool.Status.VMs = slices.Delete(p.nodePool.Status.VMs, i, i+1)
+			failed = true
+			continue
+		}
+		p.mu.Lock()
+		p.tasks[int(e.VMID)] = upid
+		p.mu.Unlock()
+		p.event(p.nodePool, normal, "Creating", "cloning template %d to VM %s (VMID %d) on %s", tpl.VMID, e.Name, e.VMID, e.Node)
+	}
+	return failed
+}
+
+// readyCondition summarises the pool.
+func (p *pass) readyCondition() metav1.Condition {
+	if p.problem != nil {
+		return *p.problem
+	}
+	vms := p.nodePool.Status.VMs
+	if p.deleting {
+		return notReady(v1alpha1.ReasonDeleting, "deleting %d VM(s)", len(vms))
+	}
+	desired := int(ptrValue(p.nodePool.Spec.Replicas))
+	active := activeVMs(vms)
+	ready, deletingCount := 0, len(vms)-len(active)
+	var failed []string
+	for _, i := range active {
+		switch vms[i].Phase {
+		case v1alpha1.VMPhaseReady:
+			ready++
+		case v1alpha1.VMPhaseFailed:
+			failed = append(failed, vms[i].Name+": "+vms[i].Message)
+		}
+	}
+	failed = append(failed, p.failures...)
+	summary := fmt.Sprintf("%d/%d VMs ready", ready, desired)
+	switch {
+	case len(failed) > 0:
+		return notReady(v1alpha1.ReasonVMFailed, "%s; %s", summary, strings.Join(failed, "; "))
+	case p.limit != "" && len(active) < desired:
+		return notReady(v1alpha1.ReasonLimitReached, "%s; %s", summary, p.limit)
+	case ready == desired && len(active) == desired && deletingCount == 0:
+		return metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonReady, Message: summary}
+	case deletingCount > 0:
+		return notReady(v1alpha1.ReasonProvisioning, "%s; deleting %d VM(s)", summary, deletingCount)
+	default:
+		return notReady(v1alpha1.ReasonProvisioning, "%s", summary)
+	}
+}
+
+// setConditions sets both conditions and the counters of the status.
+func (p *pass) setConditions(configCond, ready metav1.Condition) {
+	ready.Type = v1alpha1.ConditionReady
+	for _, c := range []metav1.Condition{configCond, ready} {
+		c.ObservedGeneration = p.nodePool.Generation
+		meta.SetStatusCondition(&p.nodePool.Status.Conditions, c)
+	}
+	st := &p.nodePool.Status
+	st.Replicas = int32(len(activeVMs(st.VMs))) //nolint:gosec // small
+	st.ReadyReplicas = 0
+	for _, e := range st.VMs {
+		if e.Phase == v1alpha1.VMPhaseReady {
+			st.ReadyReplicas++
+		}
+	}
+	res := p.resources()
+	st.Resources = &res
+}
+
+// result says when to look at the node pool again.
+func (p *pass) result() ctrl.Result {
+	if p.busy || len(p.errs) > 0 {
+		return ctrl.Result{RequeueAfter: busyRequeue}
+	}
+	if b, ok := p.backoff(); ok {
+		return ctrl.Result{RequeueAfter: b.until.Sub(p.now())}
+	}
+	for _, e := range p.nodePool.Status.VMs {
+		switch e.Phase {
+		case v1alpha1.VMPhaseReady:
+		case v1alpha1.VMPhaseFailed:
+			// Still checked, but not every few seconds.
+			return ctrl.Result{RequeueAfter: failedRequeue}
+		default:
+			return ctrl.Result{RequeueAfter: busyRequeue}
+		}
+	}
+	return ctrl.Result{RequeueAfter: p.ResyncPeriod}
+}
+
+func (p *pass) backoff() (backoff, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	b, ok := p.backoffs[p.nodePool.Name]
+	return b, ok && p.now().Before(b.until)
+}
+
+func (p *pass) setBackoff() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	b := p.backoffs[p.nodePool.Name]
+	b.delay = min(max(2*b.delay, minBackoff), maxBackoff)
+	b.until = p.now().Add(b.delay)
+	p.backoffs[p.nodePool.Name] = b
+}
+
+func (p *pass) resetBackoff() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.backoffs, p.nodePool.Name)
+}
+
+// activeVMs returns the indexes of the VMs not being deleted.
+func activeVMs(vms []v1alpha1.VMStatus) []int {
+	var out []int
+	for i, e := range vms {
+		if e.Phase != v1alpha1.VMPhaseDeleting {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+func createdAt(e v1alpha1.VMStatus, fallback time.Time) time.Time {
+	if e.CreatedAt != nil {
+		return e.CreatedAt.Time
+	}
+	return fallback
+}
+
+func ptrValue[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
+}
+
+func boolParam(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
+}

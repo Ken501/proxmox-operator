@@ -3,10 +3,6 @@
 This creates a pool of two plain Ubuntu VMs. You need the operator
 [installed](installation.md) and an Ubuntu cloud image template in Proxmox.
 
-> **Status:** this version checks both resources against Proxmox and reports their
-> conditions; creating the VMs is the next feature on the [roadmap](../README.md#project-status).
-> The VMNodePool stops at `Ready: False` with the reason `Provisioning` until then.
-
 ## 1. Describe how VMs are built
 
 A [CloudInitConfig](../concepts/cloudinitconfig.md) names the template, where disks
@@ -86,10 +82,28 @@ web    ubuntu   2          2     2       3m
 ```
 
 Each VM is named after the node pool with a random suffix (`web-7xk2p`), lives in the
-operator's Proxmox pool, and is listed in the node pool's status:
+operator's Proxmox pool, and is listed in the node pool's status. The node pool's events show
+each step:
 
 ```bash
 kubectl get vmnodepool web -o yaml
+kubectl describe vmnodepool web
+```
+
+```text
+Events:
+  Type    Reason    From              Message
+  Normal  Creating  proxmox-operator  cloning template 9000 to VM web-7xk2p (VMID 8001) on pve1
+  Normal  Started   proxmox-operator  started VM web-7xk2p (VMID 8001) on pve1
+  Normal  Ready     proxmox-operator  VM web-7xk2p (VMID 8001) is up on pve1 at 192.0.2.21
+```
+
+The VMs get their addresses from DHCP, with their name as hostname, and accept the
+SSH keys of the CloudInitConfig. Cloud-init installs the QEMU guest agent, which
+reports the addresses; they are in the status:
+
+```bash
+kubectl get vmnodepool web -o jsonpath='{range .status.vms[*]}{.name}{"\t"}{.addresses}{"\n"}{end}'
 ```
 
 ## 3. Scale and clean up
@@ -101,7 +115,5 @@ kubectl delete vmnodepool web               # deletes the VMs, then the node poo
 
 ## Next
 
-- Join the VMs to Kubernetes and let the operator add nodes for pending pods: see
-  [CloudInitConfig → Joining Kubernetes](../concepts/cloudinitconfig.md#joining-kubernetes)
-  and [VMNodePool → Scaling for pending pods](../concepts/vmnodepool.md#scaling-for-pending-pods).
+- [Join the VMs to your cluster](../guides/join-hosts.md) with a HostConfig.
 - [How it works](../concepts/overview.md)

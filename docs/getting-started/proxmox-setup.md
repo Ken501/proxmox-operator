@@ -7,7 +7,8 @@ dedicated user whose token can do exactly what the operator needs and nothing mo
 - clone your **templates**, but not change or delete them;
 - write disks to **one storage**, and cloud-init ISOs to **another**;
 - attach VMs to **one bridge or VLAN**;
-- read the nodes' status, to place VMs.
+- read the nodes' status, to place VMs;
+- ask its VMs' **QEMU guest agent** for their IP addresses.
 
 It takes about five minutes. Run the commands as `root` on any node of the cluster
 (the configuration is cluster-wide), or use the web UI equivalents under
@@ -25,7 +26,13 @@ DISK_STORAGE=local-lvm         # storage for the VMs' disks (content: images)
 ISO_STORAGE=operator-cloudinit # storage for cloud-init ISOs (created below)
 BRIDGE=vmbr0                   # bridge the VMs attach to
 VLAN=                          # VLAN tag the VMs use, or empty for untagged
+AGENT_PRIV=VM.Monitor          # Proxmox VE 8; on Proxmox VE 9: VM.GuestAgent.Audit
 ```
+
+`AGENT_PRIV` lets the operator read its VMs' addresses from the QEMU guest agent.
+Proxmox VE 9 has a dedicated, read-only privilege for it; version 8 only has
+`VM.Monitor` (see [What each grant is for](#what-each-grant-is-for)). Check your version
+with `pveversion`.
 
 If several templates share a name, for example one per node, list all their VMIDs in
 `TEMPLATES`.
@@ -35,7 +42,7 @@ If several templates share a name, for example one per node, list all their VMID
 ```bash
 pveum pool add "$POOL" --comment "VMs managed by proxmox-operator"
 
-pveum role add ProxmoxOperatorVM --privs "VM.Allocate VM.Audit VM.Config.CDROM VM.Config.CPU VM.Config.Cloudinit VM.Config.Disk VM.Config.HWType VM.Config.Memory VM.Config.Network VM.Config.Options VM.PowerMgmt Pool.Audit"
+pveum role add ProxmoxOperatorVM --privs "VM.Allocate VM.Audit VM.Config.CDROM VM.Config.CPU VM.Config.Cloudinit VM.Config.Disk VM.Config.HWType VM.Config.Memory VM.Config.Network VM.Config.Options VM.PowerMgmt Pool.Audit $AGENT_PRIV"
 pveum role add ProxmoxOperatorTemplate --privs "VM.Audit VM.Clone"
 pveum role add ProxmoxOperatorDisk --privs "Datastore.AllocateSpace Datastore.Audit"
 pveum role add ProxmoxOperatorISO --privs "Datastore.Allocate Datastore.AllocateTemplate Datastore.Audit"
@@ -46,8 +53,8 @@ pvesm add dir "$ISO_STORAGE" --path /var/lib/proxmox-operator/cloudinit --conten
 ```
 
 The ISO storage is a plain directory on each node. The operator uploads each VM's
-cloud-init ISO to the node the VM runs on and deletes it once the VM has booted, so it
-holds a few kilobytes at a time. It is **dedicated** because deleting an ISO needs
+cloud-init ISO to the node the VM runs on and deletes it with the VM; each ISO is a few
+kilobytes. It is **dedicated** because deleting an ISO needs
 `Datastore.Allocate`, which allows deleting *any* volume on that storage: on a storage
 of its own, that right can't touch anything else.
 
@@ -88,13 +95,27 @@ user. The user has no password and can't log in to the web UI.
 | | | `VM.Config.*` | set CPU, memory, disks, network, CD-ROM, cloud-init and options (name, tags, start at boot) on its VMs |
 | | | `VM.PowerMgmt` | start and shut down its VMs |
 | | | `Pool.Audit` | list the pool's members |
+| | | `VM.Monitor` (PVE 8) or `VM.GuestAgent.Audit` (PVE 9) | read each VM's addresses from its QEMU guest agent; see the note below |
 | `/vms/<template>` | ProxmoxOperatorTemplate | `VM.Clone`, `VM.Audit` | clone the template and read its configuration |
 | `/storage/<disk storage>` | ProxmoxOperatorDisk | `Datastore.AllocateSpace`, `Datastore.Audit` | write the clones' disks, check the storage |
 | `/storage/<ISO storage>` | ProxmoxOperatorISO | `Datastore.AllocateTemplate` | upload cloud-init ISOs |
 | | | `Datastore.Allocate` | delete them again |
 | | | `Datastore.Audit` | check the storage |
-| `/sdn/zones/localnetwork/<bridge>[/<vlan>]` | ProxmoxOperatorNetwork | `SDN.Use` | attach VMs to the bridge (and VLAN) |
+| `/sdn/zones/localnetwork/<bridge>[/<vlan>]` | ProxmoxOperatorNetwork | `SDN.Use` | attach VMs to the bridge (and VLAN); see the note below |
 | `/nodes` | ProxmoxOperatorNodeAudit | `Sys.Audit` | read nodes' free memory to place VMs (read-only) |
+
+**Guest agent note.** On Proxmox VE 9, `VM.GuestAgent.Audit` allows only informational
+agent commands. On Proxmox VE 8 the agent needs `VM.Monitor`, which also covers the
+agent's `exec` and file commands and read-only (`info`) QEMU monitor commands; other
+monitor commands need `Sys.Modify`, which the token doesn't have. Granted on the pool,
+it reaches only the operator's own VMs, which the token can already rebuild with any
+cloud-init, so it adds no new reach. Without it, VMs never become Ready (the message
+says which privilege is missing).
+
+**Network note.** Proxmox checks `SDN.Use` for the template's network when cloning,
+before the operator sets the VM's own. If the template's `net0` uses another VLAN than
+the VMs, grant the role on that VLAN too, or on the whole bridge
+(`/sdn/zones/localnetwork/<bridge>`).
 
 Because VM rights apply to the pool, the token can't see or touch any VM outside it,
 and every VM it creates goes into it. The operator only ever deletes VMs it created,
@@ -116,12 +137,17 @@ You should see your templates, and no other VM.
 VMs are full clones of a template. The template needs:
 
 - **cloud-init** installed (all distribution cloud images have it);
-- the **QEMU guest agent** installed and enabled (`agent: enabled=1`);
+- an **empty machine ID**, or several VMs may get the same address. Cloud images that were
+  never started have one; see
+  [Two VMs with the same address](plan-your-cluster.md#two-vms-with-the-same-address);
 - one boot disk. The operator grows it to the VMNodePool's `diskSize`; the image's
   cloud-init grows the partition and file system on first boot.
 
 The Proxmox cloud-init drive of the template is replaced by the operator's own ISO in
-each clone.
+each clone. The operator enables the **QEMU guest agent** on each VM, and cloud-init
+installs it (`qemu-guest-agent`) on first boot, so stock cloud images work. If your
+image already runs the agent, set `installGuestAgent: false` on the CloudInitConfig to
+skip the install and boot faster.
 
 ## Adding templates, storages or VLANs later
 

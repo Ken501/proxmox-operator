@@ -18,7 +18,7 @@ it.
 | `allowPrivilegeEscalation` | `false` | no setuid, no gaining privileges |
 | `privileged` | `false` | no access to host devices |
 | `capabilities.drop` | `ALL` | no Linux capabilities at all |
-| `readOnlyRootFilesystem` | `true` | the image can't be changed at run time; only an `emptyDir` is writable |
+| `readOnlyRootFilesystem` | `true` | the image can't be changed at run time; only the `emptyDir` at `/tmp`, where cloud-init ISOs are built, is writable |
 | `seccompProfile` | `RuntimeDefault` (pod and container) | the container runtime's syscall filter |
 | `hostNetwork`, `hostPID`, `hostIPC` | `false` | no access to the node's network, processes or IPC |
 | volumes | no `hostPath` | nothing of the node's file system is mounted |
@@ -68,10 +68,40 @@ nothing in the operator needs more.
 ## Kubernetes permissions
 
 The ClusterRole is listed in [Configuration → Kubernetes permissions](reference/configuration.md#kubernetes-permissions).
-It grants the operator's own resources, Events, and `get` on the `kube-system`
-namespace only (by name); leader election uses a Role in the operator's namespace.
-Nothing grants Secrets, Pods or Nodes until a feature needs them, and the release notes
-say when one does.
+It grants the operator's own resources, Events, `get` on Nodes, and `get` on the
+`kube-system` namespace only (by name). Everything else is a Role in one namespace:
+
+- in the operator's namespace: leader election, and what HostConfigs need (Jobs, their
+  pods, Secrets and ConfigMaps);
+- in `kube-system`: creating and deleting Secrets, for bootstrap tokens, but not reading
+  them;
+- in `kube-public`: reading the ConfigMap `cluster-info`.
+
+Set the Helm value `hostConfigs.kubeadmJoin=false` to drop the last two if you don't join
+hosts.
+
+> Deleting Secrets in `kube-system` can't be limited to bootstrap tokens with RBAC. The
+> operator only deletes tokens it created.
+
+## HostConfig
+
+A [HostConfig](concepts/hostconfig.md) runs commands as root on other machines.
+
+- **Who may create one.** Anyone who can create or change HostConfigs is root on every
+  host whose SSH key is in the operator's namespace. They can also read any Secret there,
+  including the Proxmox token, by naming it as a key or variables Secret. Grant it to
+  cluster administrators only. No built-in role includes it.
+- **The Job's pod** meets the restricted Pod Security Standard: UID and GID 65532, a
+  read-only root file system, no capabilities, and no Kubernetes API token.
+- **Keys.** The SSH private key is mounted into the Job's pod from your Secret; the
+  operator doesn't copy it or log it.
+- **Host keys.** Without `ssh.knownHosts` any host key is accepted. An attacker who can
+  redirect the connection could then receive the playbooks, their variables and the
+  bootstrap token. Set `knownHosts` on networks you don't trust.
+- **Bootstrap tokens.** Each run gets its own. It expires five minutes after the run's
+  `timeout` and is deleted when the run ends. The hosts check the cluster's CA by its hash.
+- **Logs.** Ansible's output stays in the Job's log for a day. Set `no_log: true` on tasks
+  that handle secrets.
 
 ## The Proxmox token
 
@@ -84,6 +114,10 @@ say when one does.
 - **Verified TLS.** The operator checks Proxmox's certificate. For a self-signed
   certificate, give it the CA (`proxmox.caConfigMap`) rather than turning verification
   off.
+- **Guest agent.** Reading addresses needs `VM.GuestAgent.Audit` on Proxmox VE 9
+  (informational commands only) or `VM.Monitor` on 8, which also allows the agent's
+  `exec` and file commands. Either is granted on the operator's pool only, whose VMs the
+  token can already rebuild with any cloud-init, so neither adds reach.
 - **Ownership.** The operator only changes and deletes VMs whose description names its
   cluster and one of its node pools, inside its resource pool.
 

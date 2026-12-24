@@ -3,7 +3,8 @@ package v1alpha1
 // Condition types.
 const (
 	// ConditionReady is true when the object is fully usable: a CloudInitConfig's
-	// templates and storages exist, or a VMNodePool's VMs are all Ready.
+	// templates and storages exist, a VMNodePool's VMs are all
+	// Ready, or a HostConfig's hosts are all configured.
 	ConditionReady = "Ready"
 
 	// ConditionCloudInitConfigReady is true when a VMNodePool's CloudInitConfig exists
@@ -24,4 +25,22 @@ const (
 	ReasonInvalidSpec             = "InvalidSpec"
 	ReasonNodeNotFound            = "NodeNotFound"
 	ReasonProvisioning            = "Provisioning"
+	ReasonLimitReached            = "LimitReached"
+	ReasonVMFailed                = "VMFailed"
+	ReasonDeleting                = "Deleting"
+	ReasonVMNodePoolNotFound      = "VMNodePoolNotFound"
+	ReasonSecretNotFound          = "SecretNotFound"
+	ReasonConfigMapNotFound       = "ConfigMapNotFound"
+	ReasonJoinNotPossible         = "JoinNotPossible"
+	ReasonWaitingForHosts         = "WaitingForHosts"
+	ReasonRunning                 = "Running"
+	ReasonRunError                = "RunError"
+	ReasonHostFailed              = "HostFailed"
+	ReasonNodesNotReady           = "NodesNotReady"
 )
+
+// Finalizer keeps a VMNodePool until its VMs are deleted.
+const Finalizer = "pvekit.dev/vms"
+
+// RerunAnnotation on a HostConfig configures all its hosts again when its value changes.
+const RerunAnnotation = "pvekit.dev/rerun"

@@ -330,6 +330,14 @@ spec:
                 items:
                   description: VMStatus is the observed state of one VM in a pool.
                   properties:
+                    addresses:
+                      description: |-
+                        Addresses are the IP addresses of the VM's first network interface, as its
+                        QEMU guest agent reports them: IPv4 first, without loopback and link-local
+                        addresses.
+                      items:
+                        type: string
+                      type: array
                     createdAt:
                       description: CreatedAt is when the operator created the VM.
                       format: date-time
@@ -376,6 +384,10 @@ spec:
                 x-kubernetes-list-type: map
             type: object
         type: object
+        x-kubernetes-validations:
+        - message: 'the name must be a DNS label of at most 57 characters: VM names
+            add a 6-character suffix and are used as hostnames'
+          rule: self.metadata.name.size() <= 57 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
     served: true
     storage: true
     subresources:

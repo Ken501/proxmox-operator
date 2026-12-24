@@ -3,6 +3,8 @@ package controller
 
 import (
 	"context"
+	"net/url"
+	"time"
 
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
@@ -12,4 +14,22 @@ import (
 type ProxmoxAPI interface {
 	Resources(ctx context.Context, typ proxmox.ResourceType) ([]proxmox.Resource, error)
 	Storages(ctx context.Context) ([]proxmox.Storage, error)
+
+	NextID(ctx context.Context) (int, error)
+	VMIDFree(ctx context.Context, vmid int) (bool, error)
+	VMConfig(ctx context.Context, node string, vmid int) (proxmox.VMConfig, error)
+	UpdateVMConfig(ctx context.Context, node string, vmid int, params url.Values) error
+	CloneVM(ctx context.Context, node string, vmid int, opts proxmox.CloneOptions) (string, error)
+	ResizeDisk(ctx context.Context, node string, vmid int, disk, size string) (string, error)
+	StartVM(ctx context.Context, node string, vmid int) (string, error)
+	StopVM(ctx context.Context, node string, vmid int) (string, error)
+	DeleteVM(ctx context.Context, node string, vmid int) (string, error)
+	GuestNetworkInterfaces(ctx context.Context, node string, vmid int) ([]proxmox.GuestInterface, error)
+
+	StorageContent(ctx context.Context, node, storage, content string) ([]proxmox.Volume, error)
+	UploadISO(ctx context.Context, node, storage, filename string, data []byte) (string, error)
+	DeleteVolume(ctx context.Context, node, storage, volid string) (string, error)
+
+	TaskStatus(ctx context.Context, upid string) (proxmox.TaskStatus, error)
+	WaitTask(ctx context.Context, upid string, timeout time.Duration) error
 }

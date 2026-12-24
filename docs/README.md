@@ -6,14 +6,30 @@ describe *how* VMs are built once, describe pools of VMs, and the operator keeps
 pools at the right size, including adding nodes to your cluster when pods can't be
 scheduled.
 
+## Where to start
+
+| You want to | Read |
+|---|---|
+| understand what this is, from zero | [Introduction](introduction.md) |
+| know what you manage and what the operator manages | [Plan your cluster](getting-started/plan-your-cluster.md) |
+| try it, step by step | [Tutorial](getting-started/tutorial.md) |
+| install it, knowing Kubernetes and Proxmox | [Install the operator](getting-started/installation.md) |
+| look up a word | [Glossary](glossary.md) |
+| fix something | [Troubleshooting](troubleshooting.md) |
+
 ## Contents
 
 **Getting started**
+
+- [Plan your cluster](getting-started/plan-your-cluster.md): who manages what, where the
+  operator runs, addresses, and replacing workers you already have.
 
 1. [Prepare Proxmox](getting-started/proxmox-setup.md): a least-privilege user, its API
    token and the storage the operator needs.
 2. [Install the operator](getting-started/installation.md) with Helm.
 3. [Quickstart](getting-started/quickstart.md): your first CloudInitConfig and VMNodePool.
+4. [Tutorial](getting-started/tutorial.md): all of it in one go, up to working Kubernetes
+   nodes.
 
 **Concepts**
 
@@ -23,6 +39,12 @@ scheduled.
   network, cloud-init, joining Kubernetes).
 - [VMNodePool](concepts/vmnodepool.md): pools of VMs (size, placement, replicas, limits,
   scaling).
+- [HostConfig](concepts/hostconfig.md): configures VMs and other machines over SSH with
+  Ansible, and joins them to the cluster.
+
+**Guides**
+
+- [Join machines to the cluster](guides/join-hosts.md) with a HostConfig, step by step.
 
 **Reference**
 
@@ -33,12 +55,17 @@ scheduled.
 
 **Operating**
 
+- [Operations](operations.md): health, metrics, backup, upgrades, rotating credentials.
+- [Troubleshooting](troubleshooting.md): symptoms and fixes.
+- [FAQ](faq.md)
 - [Security](security.md): the pod's security defaults, running as another UID/GID,
   Pod Security enforcement, and how the Proxmox token is protected.
 
 **Contributing**
 
+- [Contributing](../CONTRIBUTING.md): how to report, suggest and change things.
 - [Development](development.md): building, testing, generating code and docs, releases.
+- [Roadmap](../ROADMAP.md) and [governance](../GOVERNANCE.md)
 
 ## Project status
 
@@ -49,9 +76,14 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | CRDs with validation, defaults and printer columns | Done |
 | CloudInitConfig: checks the template and storages against Proxmox | Done |
 | VMNodePool: checks its CloudInitConfig, VM size and placement | Done |
-| VMNodePool: creates, starts and deletes VMs to keep `replicas` | Planned |
-| Cloud-init ISO generation and upload | Planned |
-| Joining VMs to Kubernetes with kubeadm | Planned |
+| VMNodePool: creates, configures, starts and deletes VMs to keep `replicas` | Done |
+| Cloud-init: merges `userData` with hostname, user and SSH keys, delivers it as a NoCloud ISO | Done |
+| Deleting a VMNodePool deletes its VMs and ISOs (finalizer) | Done |
+| VM addresses from the QEMU guest agent; a VM is Ready once the agent answers | Done |
+| HostConfig: configures hosts over SSH with Ansible, in Jobs | Done |
+| HostConfig: joins hosts and a VMNodePool's VMs to the cluster with kubeadm | Done |
+| Joining VMs through cloud-init (`CloudInitConfig.spec.kubernetes`) | Planned |
+| Draining and deleting the Node when its VM is deleted | Planned |
 | Adding VMs for pending pods, removing empty ones | Planned |
 
 The concept pages describe the full design and say where a behaviour is still planned.

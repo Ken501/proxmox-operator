@@ -11,10 +11,6 @@ counterpart to Karpenter's NodePool.
 - **Scale subresource:** yes (`kubectl scale vmnodepool <name> --replicas N`)
 - **Field reference:** [API reference → VMNodePool](../reference/api.md#vmnodepool)
 
-> **Status:** today the controller checks the node pool (its CloudInitConfig, VM size and
-> placement) and reports conditions; creating VMs and scaling for pending pods are
-> planned. See the [project status](../README.md#project-status).
-
 ## Examples
 
 A fixed pool of plain VMs:
@@ -68,6 +64,9 @@ spec:
     consolidateAfter: 10m
 ```
 
+The node pool's name must be a DNS label (lower-case letters, digits and `-`) of at most
+57 characters: VM names add a 6-character suffix and are used as hostnames.
+
 ## Fields
 
 ### `cloudInitConfigRef` (required)
@@ -90,8 +89,8 @@ How many VMs the pool always has. Default `0`.
 ### `limits`
 
 Ceilings for the whole pool; any unset field has no limit. The operator never creates
-a VM that would take the pool over one of them, and reports pods it couldn't make room
-for. `replicas` must not exceed `maxVMs`.
+a VM that would take the pool over one of them, and says which limit stopped it in the
+`Ready` condition (`LimitReached`). `replicas` must not exceed `maxVMs`.
 
 | Field | Meaning |
 |---|---|
@@ -115,18 +114,20 @@ single VM size.
 ### `placement`
 
 `nodes` lists the Proxmox nodes VMs may run on; empty means any node the operator can
-see. Each node in the list must exist (`NodeNotFound` otherwise). New VMs go to the node
-with the fewest VMs of this pool, and among those to the one with the most free memory.
+see. Each node in the list must exist (`NodeNotFound` otherwise). New VMs go to the
+online node with the fewest VMs of this pool, and among those to the one with the most
+free memory. The template is cloned from that node when it has one, otherwise across
+nodes (see [CloudInitConfig → template](cloudinitconfig.md#template-required)).
 
 ### `kubernetes`
 
-Labels and taints of the nodes the VMs register as, applied when they join. Ignored
-when the CloudInitConfig doesn't join Kubernetes. The operator also adds (planned):
+Labels and taints of the nodes the VMs register as, applied when a
+[HostConfig](hostconfig.md#joining-the-cluster) joins them. The operator also adds:
 
 | Label | Value |
 |---|---|
 | `pvekit.dev/vmnodepool` | the VMNodePool's name |
-| `pvekit.dev/proxmox-node` | the Proxmox node the VM runs on |
+| `pvekit.dev/proxmox-node` | the Proxmox node the VM runs on (planned) |
 
 ### `disruption`
 
@@ -154,6 +155,55 @@ Nodes the operator added are removed once they have run only DaemonSet pods for
 `consolidateAfter`, never taking the pool below `replicas`. Removal cordons and drains
 the node (respecting PodDisruptionBudgets), deletes the Node and then the VM.
 
+## How a VM is created and deleted
+
+To add a VM the operator:
+
+1. picks a node and a VMID (the next free one, or the lowest free one in the operator's
+   `vmidRange`), and records the VM in `status.vms` as `Creating`;
+2. full-clones the template to the node pool's CloudInitConfig `storage`, into the
+   operator's pool, with a description naming its owner;
+3. sets cores, memory, CPU type, start-at-boot, `net0` and tags, and removes the
+   template's cloud-init drive;
+4. grows the boot disk to `vm.diskSize`;
+5. uploads the VM's cloud-init ISO and attaches it;
+6. starts the VM, which is `Starting` until its QEMU guest agent answers;
+7. reads the VM's addresses from the agent: the VM is `Ready` once the agent reports
+   an address for `net0`. The addresses go to `status.vms[].addresses` and are
+   refreshed on every check.
+
+A VM whose agent hasn't answered 15 minutes after its creation is `Failed`, with a
+hint in its message (is `qemu-guest-agent` installed? does the token have the agent
+privilege?); it becomes `Ready` as soon as the agent answers. A `Ready` VM whose agent
+stops answering, during a reboot for example, stays `Ready` with its last addresses.
+
+At most three VMs of a node pool are created at the same time. If a clone fails, the VM
+is dropped, a `CreateFailed` event says why, and the node pool waits before trying again:
+30 seconds, doubling up to 10 minutes, until a VM comes up.
+
+To remove a VM it powers it off (it is about to be destroyed), destroys it with its
+disks, and deletes its ISO. When scaling down it removes failed VMs first, then VMs
+not ready yet, then the newest. It doesn't drain Kubernetes nodes yet: drain the newest
+ones yourself first.
+
+A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replaced.
+
+## Events
+
+`kubectl describe vmnodepool <name>` shows what happened:
+
+| Reason | Type | When |
+|---|---|---|
+| `Creating` | Normal | a clone started |
+| `Started` | Normal | a VM was started |
+| `Ready` | Normal | a VM is up; the message has its addresses |
+| `ScalingDown` | Normal | a VM was picked for deletion |
+| `Deleted` | Normal | a VM is gone |
+| `Adopted` | Normal | a VM of the node pool was found in Proxmox but not in the status |
+| `CreateFailed` | Warning | a clone failed; the message has Proxmox's error |
+| `VMDisappeared` | Warning | a VM was deleted outside the operator |
+| `VMOutsidePool` | Warning | a VM being deleted was moved out of the pool; delete it by hand |
+
 ## VM phases
 
 Each VM in `status.vms` has a phase:
@@ -161,11 +211,11 @@ Each VM in `status.vms` has a phase:
 | Phase | Meaning |
 |---|---|
 | `Creating` | being cloned and configured |
-| `Starting` | started, booting |
+| `Starting` | started, booting, until its QEMU guest agent reports an address |
 | `Joining` | running, joining Kubernetes (only when the config joins Kubernetes) |
-| `Ready` | running, and its node is Ready when it joins Kubernetes |
+| `Ready` | running, its guest agent reports an address, and its node is Ready when it joins Kubernetes |
 | `Deleting` | being drained and deleted |
-| `Failed` | couldn't be created or started; `message` says why |
+| `Failed` | a step failed, or the guest agent didn't answer within 15 minutes; `message` says why, and the operator keeps trying |
 
 ## Status
 
@@ -182,11 +232,13 @@ status:
       vmid: 8001
       node: pve1
       phase: Ready
+      addresses: [192.0.2.21, "2001:db8::21"]
       createdAt: "2026-10-09T15:04:05Z"
     - name: web-q9d4m
       vmid: 8002
       node: pve2
       phase: Ready
+      addresses: [192.0.2.22]
       createdAt: "2026-10-09T15:04:07Z"
   conditions:
     - type: CloudInitConfigReady
@@ -211,13 +263,17 @@ the pool's totals, which `limits` are checked against.
 | `Ready` | False | `CloudInitConfigNotFound`, `CloudInitConfigNotReady` | as above |
 | `Ready` | False | `InvalidSpec` | `vm.memory` or `vm.diskSize` isn't a whole number of MiB, or memory is below 16Mi |
 | `Ready` | False | `NodeNotFound` | a node in `placement.nodes` doesn't exist or the token can't see it |
-| `Ready` | False | `Provisioning` | the spec is valid and VMs are being created |
+| `Ready` | False | `Provisioning` | VMs are being created or deleted; the message counts the ready ones |
+| `Ready` | False | `LimitReached` | a limit, no online node, or the backoff after a failure keeps the pool below `replicas` |
+| `Ready` | False | `VMFailed` | a VM couldn't be created or a step failed; the message has the error |
+| `Ready` | False | `Deleting` | the node pool is being deleted with its VMs |
 | `Ready` | Unknown | `ProxmoxError` | the API couldn't be reached; retried with backoff |
 
 ## Validation
 
 The API server rejects a VMNodePool when:
 
+- its name isn't a DNS label of at most 57 characters;
 - `cloudInitConfigRef.name` is empty;
 - `replicas` is negative or above `limits.maxVMs`;
 - `vm.cores` is outside 1–512;
@@ -225,7 +281,7 @@ The API server rejects a VMNodePool when:
 
 ## Deleting a VMNodePool
 
-> **Status:** planned.
-
-Deleting a VMNodePool deletes its VMs first: nodes are drained, Nodes deleted, VMs shut
-down and destroyed with their disks. The node pool disappears once its last VM is gone.
+Deleting a VMNodePool deletes its VMs first: the node pool's finalizer, `pvekit.dev/vms`, keeps
+it until every VM is powered off, destroyed with its disks and its ISO deleted. (Draining
+Kubernetes nodes first is planned.) If Proxmox can't be reached, the node pool waits; to
+give up on its VMs, delete them in Proxmox and remove the finalizer by hand.

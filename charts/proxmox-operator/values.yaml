@@ -25,6 +25,20 @@ proxmox:
   caConfigMap: ""
   # -- Turn off TLS verification. Prefer caConfigMap.
   insecureSkipVerify: false
+  # -- Proxmox resource pool the operator creates its VMs in. The API token's VM
+  # rights should be granted on this pool only (docs/getting-started/proxmox-setup.md).
+  pool: proxmox-operator
+  # -- VMIDs for new VMs, as MIN-MAX (for example 8000-8999). Empty uses the next free
+  # VMID.
+  vmidRange: ""
+
+hostConfigs:
+  # -- Ansible image of the Jobs that configure hosts. It needs ansible-playbook, an
+  # OpenSSH client and a POSIX shell.
+  image: docker.io/alpine/ansible:2.22.1
+  # -- Let HostConfigs join hosts to this cluster (kubeadmJoin). It grants creating and
+  # deleting, but not reading, Secrets in kube-system, for the bootstrap tokens.
+  kubeadmJoin: true
 
 # -- How often objects are checked against Proxmox again when nothing changed in
 # Kubernetes.
@@ -82,6 +96,8 @@ resources:
     memory: 256Mi
 
 priorityClassName: ""
+# -- Where the operator and the Jobs of HostConfigs run. To run them on the control
+# plane, see docs/reference/configuration.md.
 nodeSelector: {}
 tolerations: []
 

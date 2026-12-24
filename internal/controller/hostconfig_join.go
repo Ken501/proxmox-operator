@@ -1,0 +1,169 @@
+package controller
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"maps"
+	"math/big"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/version"
+	"k8s.io/client-go/tools/clientcmd"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/ansible"
+)
+
+// nodePoolLabel is on the Kubernetes nodes of a VMNodePool's VMs. The chart keeps the
+// operator off nodes that have it.
+const nodePoolLabel = "pvekit.dev/vmnodepool"
+
+// tokenMargin is how much longer than its run a bootstrap token stays valid.
+const tokenMargin = 5 * time.Minute
+
+// join creates the run's bootstrap token and returns how its hosts join the cluster.
+func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig, in *inputs, timeout time.Duration) (*ansible.Join, error) {
+	spec := hc.Spec.KubeadmJoin
+	endpoint, hashes, err := r.clusterInfo(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if spec.APIServerEndpoint != "" {
+		endpoint = spec.APIServerEndpoint
+	}
+	server, err := r.ServerVersion()
+	if err != nil {
+		return nil, fmt.Errorf("reading the API server's version: %w", err)
+	}
+	v, err := version.ParseGeneric(server)
+	if err != nil {
+		return nil, fmt.Errorf("the API server's version: %w", err)
+	}
+
+	id, secret := hc.Status.CurrentRun.BootstrapTokenID, randomString(16)
+	token := &corev1.Secret{
+		ObjectMeta: r.runMeta(hc, metav1.NamespaceSystem, tokenSecretName(id)),
+		Type:       corev1.SecretTypeBootstrapToken,
+		StringData: map[string]string{
+			"token-id":                       id,
+			"token-secret":                   secret,
+			"description":                    "proxmox-operator: HostConfig " + hc.Name,
+			"expiration":                     r.now().Add(timeout + tokenMargin).UTC().Format(time.RFC3339),
+			"usage-bootstrap-authentication": "true",
+			"usage-bootstrap-signing":        "true",
+			"auth-extra-groups":              "system:bootstrappers:kubeadm:default-node-token",
+		},
+	}
+	if err := r.replace(ctx, token); err != nil {
+		return nil, err
+	}
+
+	labels := map[string]string{}
+	j := &ansible.Join{
+		APIServerEndpoint:     endpoint,
+		Token:                 id + "." + secret,
+		CACertHashes:          hashes,
+		KubernetesMinor:       fmt.Sprintf("v%d.%d", v.Major(), v.Minor()),
+		InstallPackages:       spec.InstallPackages == nil || *spec.InstallPackages,
+		IgnorePreflightErrors: spec.IgnorePreflightErrors,
+	}
+	if in.pool != nil {
+		if k := in.pool.Spec.Kubernetes; k != nil {
+			maps.Copy(labels, k.Labels)
+			if len(k.Taints) > 0 {
+				j.Taints = k.Taints
+			}
+		}
+		labels[nodePoolLabel] = in.pool.Name
+	}
+	maps.Copy(labels, spec.Labels)
+	pairs := make([]string, 0, len(labels))
+	for _, k := range slices.Sorted(maps.Keys(labels)) {
+		pairs = append(pairs, k+"="+labels[k])
+	}
+	j.Labels = strings.Join(pairs, ",")
+	return j, nil
+}
+
+// clusterInfo reads the API server's host:port and the hashes that pin the cluster's
+// CA from the ConfigMap kubeadm publishes for joining nodes.
+func (r *HostConfigReconciler) clusterInfo(ctx context.Context) (string, []string, error) {
+	var cm corev1.ConfigMap
+	err := r.Reader.Get(ctx, types.NamespacedName{Namespace: metav1.NamespacePublic, Name: "cluster-info"}, &cm)
+	if client.IgnoreNotFound(err) != nil {
+		return "", nil, err
+	}
+	if err != nil {
+		return "", nil, problemf(v1alpha1.ReasonJoinNotPossible, "the ConfigMap kube-public/cluster-info doesn't exist: this isn't a kubeadm cluster")
+	}
+	endpoint, hashes, err := parseClusterInfo(cm.Data["kubeconfig"])
+	if err != nil {
+		return "", nil, problemf(v1alpha1.ReasonJoinNotPossible, "the ConfigMap kube-public/cluster-info: %v", err)
+	}
+	return endpoint, hashes, nil
+}
+
+func parseClusterInfo(kubeconfig string) (string, []string, error) {
+	cfg, err := clientcmd.Load([]byte(kubeconfig))
+	if err != nil {
+		return "", nil, err
+	}
+	// kubeadm writes one cluster, without a name.
+	for _, c := range cfg.Clusters {
+		u, err := url.Parse(c.Server)
+		if err != nil {
+			return "", nil, err
+		}
+		hashes, err := caHashes(c.CertificateAuthorityData)
+		return u.Host, hashes, err
+	}
+	return "", nil, errors.New("its kubeconfig has no cluster")
+}
+
+// caHashes returns kubeadm's pins of the certificates: sha256 of the public key info.
+func caHashes(data []byte) ([]string, error) {
+	var hashes []string
+	for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+		hashes = append(hashes, "sha256:"+hex.EncodeToString(sum[:]))
+	}
+	if len(hashes) == 0 {
+		return nil, errors.New("its kubeconfig has no CA certificate")
+	}
+	return hashes, nil
+}
+
+func tokenSecretName(id string) string { return "bootstrap-token-" + id }
+
+// randomString returns n random characters of a bootstrap token's alphabet.
+func randomString(n int) string {
+	const chars = "abcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, n)
+	for i := range b {
+		x, err := rand.Int(rand.Reader, big.NewInt(int64(len(chars))))
+		if err != nil {
+			panic(err)
+		}
+		b[i] = chars[x.Int64()]
+	}
+	return string(b)
+}
+
+func ptrTo[T any](v T) *T { return &v }

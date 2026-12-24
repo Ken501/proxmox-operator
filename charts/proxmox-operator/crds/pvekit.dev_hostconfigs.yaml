@@ -1,0 +1,408 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: hostconfigs.pvekit.dev
+spec:
+  group: pvekit.dev
+  names:
+    categories:
+    - pvekit
+    kind: HostConfig
+    listKind: HostConfigList
+    plural: hostconfigs
+    shortNames:
+    - hc
+    singular: hostconfig
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.summary
+      name: Hosts
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          HostConfig configures remote hosts over SSH with Ansible and can join them to the
+          cluster with kubeadm. Each run is a Job in the operator's namespace.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              HostConfigSpec describes how remote hosts are configured: which hosts, how to log in
+              to them over SSH, and what Ansible runs on them.
+            properties:
+              hosts:
+                description: |-
+                  Hosts are the machines to configure. They can be any machines the cluster
+                  reaches over SSH, not only VMs the operator created.
+                items:
+                  description: Host is a machine to configure.
+                  properties:
+                    address:
+                      description: Address is the IP address or DNS name to connect
+                        to.
+                      maxLength: 253
+                      pattern: ^[a-zA-Z0-9]([a-zA-Z0-9.:-]*[a-zA-Z0-9])?$
+                      type: string
+                    name:
+                      description: |-
+                        Name identifies the host. It is its Ansible inventory name and, with
+                        KubeadmJoin, its Kubernetes node name.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    port:
+                      default: 22
+                      description: Port is the SSH port.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                  required:
+                  - address
+                  - name
+                  type: object
+                maxItems: 200
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              kubeadmJoin:
+                description: |-
+                  KubeadmJoin, when set, joins every host to the cluster the operator runs in with
+                  `kubeadm join`, after the playbooks. Each host becomes a worker node named after
+                  the host.
+                properties:
+                  apiServerEndpoint:
+                    description: |-
+                      APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.
+                      When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`
+                      namespace, which kubeadm creates.
+                    pattern: ^[^:/\s]+:[0-9]{1,5}$
+                    type: string
+                  ignorePreflightErrors:
+                    description: IgnorePreflightErrors are kubeadm preflight checks
+                      whose errors become warnings.
+                    items:
+                      type: string
+                    type: array
+                  installPackages:
+                    default: true
+                    description: |-
+                      InstallPackages prepares the host first: swap off, kernel modules and sysctls,
+                      containerd, and kubeadm and kubelet of the cluster's minor version from
+                      pkgs.k8s.io. It supports Debian and Ubuntu. Set it to false when the image or a
+                      playbook already provides them.
+                    type: boolean
+                  labels:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added
+                      too.
+                    type: object
+                type: object
+              playbooks:
+                description: Playbooks run in order on every host. The play's `hosts`
+                  should be `all`.
+                items:
+                  description: Playbook is an Ansible playbook.
+                  properties:
+                    configMapRef:
+                      description: |-
+                        ConfigMapRef selects a ConfigMap key that holds the playbook's YAML. A change to
+                        it configures the hosts again, within the operator's resync period.
+                      properties:
+                        key:
+                          description: Key in the object.
+                          minLength: 1
+                          type: string
+                        name:
+                          description: Name of the object, in the operator's namespace.
+                          minLength: 1
+                          type: string
+                      required:
+                      - key
+                      - name
+                      type: object
+                    inline:
+                      description: Inline is the playbook's YAML.
+                      minLength: 1
+                      type: string
+                  type: object
+                  x-kubernetes-validations:
+                  - message: set exactly one of inline or configMapRef
+                    rule: has(self.inline) != has(self.configMapRef)
+                maxItems: 20
+                minItems: 1
+                type: array
+              ssh:
+                description: SSH is how to log in to the hosts.
+                properties:
+                  knownHosts:
+                    description: |-
+                      KnownHosts are the hosts' public keys, in the format of an OpenSSH known_hosts
+                      file. When set, hosts whose key is missing or different are refused. When unset,
+                      any host key is accepted, which doesn't protect against an impersonated host.
+                    type: string
+                  privateKeySecretRef:
+                    description: |-
+                      PrivateKeySecretRef selects the private key, without a passphrase, in a Secret in
+                      the operator's namespace. The key defaults to `ssh-privatekey`, the one a
+                      `kubernetes.io/ssh-auth` Secret uses.
+                    properties:
+                      key:
+                        default: ssh-privatekey
+                        description: Key in the Secret.
+                        type: string
+                      name:
+                        description: Name of the Secret, in the operator's namespace.
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  user:
+                    description: User to log in as. Unless it is root, it needs passwordless
+                      sudo.
+                    maxLength: 32
+                    pattern: ^[a-z_][a-z0-9_-]*$
+                    type: string
+                required:
+                - privateKeySecretRef
+                - user
+                type: object
+              timeout:
+                default: 30m
+                description: Timeout bounds one run, including its retries.
+                type: string
+              variables:
+                additionalProperties:
+                  type: string
+                description: |-
+                  Variables are passed to the playbooks as extra variables. They are stored in
+                  plain text: use VariablesSecretRef for secrets.
+                type: object
+              variablesSecretRef:
+                description: |-
+                  VariablesSecretRef selects a Secret key that holds a YAML or JSON document of
+                  extra variables. They take precedence over Variables.
+                properties:
+                  key:
+                    description: Key in the object.
+                    minLength: 1
+                    type: string
+                  name:
+                    description: Name of the object, in the operator's namespace.
+                    minLength: 1
+                    type: string
+                required:
+                - key
+                - name
+                type: object
+              vmNodePoolRef:
+                description: |-
+                  VMNodePoolRef configures every VM of a VMNodePool, including VMs the pool adds
+                  later, as soon as each one is Ready.
+                properties:
+                  name:
+                    description: Name of the VMNodePool.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+            required:
+            - ssh
+            type: object
+            x-kubernetes-validations:
+            - message: set exactly one of hosts or vmNodePoolRef
+              rule: has(self.hosts) != has(self.vmNodePoolRef)
+            - message: set playbooks, kubeadmJoin or both
+              rule: has(self.playbooks) || has(self.kubeadmJoin)
+          status:
+            description: HostConfigStatus is the observed state of a HostConfig.
+            properties:
+              conditions:
+                description: |-
+                  Conditions describe the state. `Ready` is true when every host is configured
+                  and, with KubeadmJoin, its node is Ready.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              currentRun:
+                description: CurrentRun is the run in progress.
+                properties:
+                  bootstrapTokenID:
+                    description: BootstrapTokenID is the ID (not the secret) of the
+                      run's kubeadm bootstrap token.
+                    type: string
+                  configHash:
+                    description: ConfigHash identifies the configuration the run applies.
+                    type: string
+                  hosts:
+                    description: Hosts are the names of the hosts the run configures.
+                    items:
+                      type: string
+                    type: array
+                  jobName:
+                    description: JobName is the Job that runs Ansible, in the operator's
+                      namespace.
+                    type: string
+                required:
+                - configHash
+                - hosts
+                - jobName
+                type: object
+              hosts:
+                description: Hosts are the hosts and their state.
+                items:
+                  description: HostStatus is the observed state of a host.
+                  properties:
+                    address:
+                      description: Address the host was last configured at.
+                      type: string
+                    configHash:
+                      description: ConfigHash identifies the configuration the last
+                        run applied.
+                      type: string
+                    lastRunTime:
+                      description: LastRunTime is when the last run on the host finished.
+                      format: date-time
+                      type: string
+                    message:
+                      description: Message explains the state.
+                      type: string
+                    name:
+                      description: Name of the host.
+                      type: string
+                    nodeReady:
+                      description: |-
+                        NodeReady is whether the host's Kubernetes node is Ready. It is only set with
+                        KubeadmJoin.
+                      type: boolean
+                    state:
+                      description: State is where the host is in its configuration.
+                      enum:
+                      - Pending
+                      - Running
+                      - Configured
+                      - Failed
+                      type: string
+                  required:
+                  - address
+                  - name
+                  - state
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: ObservedGeneration is the generation the status was computed
+                  for.
+                format: int64
+                type: integer
+              runs:
+                description: Runs counts the runs started so far; it numbers the Jobs.
+                format: int64
+                type: integer
+              summary:
+                description: Summary is the number of configured hosts out of all
+                  hosts, for example `2/3`.
+                type: string
+            type: object
+        type: object
+        x-kubernetes-validations:
+        - message: 'the name must be a DNS label of at most 40 characters: Job names
+            are built from it'
+          rule: self.metadata.name.size() <= 40 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+    served: true
+    storage: true
+    subresources:
+      status: {}

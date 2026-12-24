@@ -8,13 +8,20 @@ import (
 	"strconv"
 	"time"
 
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/discovery"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/yaml"
 
 	pvekitv1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/controller"
@@ -30,11 +37,21 @@ func main() {
 		probeAddr    string
 		leaderElect  bool
 		resyncPeriod time.Duration
+		pool         string
+		vmidRange    string
+		namespace    string
+		ansibleImage string
+		scheduling   string
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Address the Prometheus metrics endpoint binds to. \"0\" turns it off.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Address the health and readiness probes bind to.")
 	flag.BoolVar(&leaderElect, "leader-elect", false, "Elect a leader, so that only one replica reconciles at a time.")
 	flag.DurationVar(&resyncPeriod, "proxmox-resync-period", 5*time.Minute, "How often objects are checked against Proxmox again when nothing changed in Kubernetes.")
+	flag.StringVar(&pool, "proxmox-pool", "proxmox-operator", "Proxmox resource pool the operator creates its VMs in.")
+	flag.StringVar(&vmidRange, "vmid-range", "", "VMIDs for new VMs, as MIN-MAX. Empty uses the next free VMID.")
+	flag.StringVar(&namespace, "namespace", os.Getenv("POD_NAMESPACE"), "The operator's namespace, where HostConfigs run and find their Secrets and ConfigMaps. Defaults to $POD_NAMESPACE.")
+	flag.StringVar(&ansibleImage, "ansible-image", "docker.io/alpine/ansible:2.22.1", "Ansible image that configures the hosts of HostConfigs.")
+	flag.StringVar(&scheduling, "job-scheduling", "{}", "Where HostConfig Jobs may run: a JSON object with the nodeSelector and tolerations of their pods.")
 	opts := zap.Options{}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -48,6 +65,11 @@ func main() {
 		log.Error(err, "invalid Proxmox configuration")
 		os.Exit(1)
 	}
+	vmids, err := controller.ParseVMIDRange(vmidRange)
+	if err != nil {
+		log.Error(err, "invalid --vmid-range")
+		os.Exit(1)
+	}
 	ctx := ctrl.SetupSignalHandler()
 	checkProxmox(ctx, pve)
 
@@ -55,7 +77,21 @@ func main() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(pvekitv1alpha1.AddToScheme(scheme))
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+	if namespace == "" {
+		log.Error(nil, "--namespace or $POD_NAMESPACE is required")
+		os.Exit(1)
+	}
+	var jobScheduling controller.JobScheduling
+	if err := yaml.UnmarshalStrict([]byte(scheduling), &jobScheduling); err != nil {
+		log.Error(err, "invalid --job-scheduling")
+		os.Exit(1)
+	}
+	restCfg := ctrl.GetConfigOrDie()
+	mgr, err := ctrl.NewManager(restCfg, ctrl.Options{
+		// The operator may only see Jobs in its own namespace.
+		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
+			&batchv1.Job{}: {Namespaces: map[string]cache.Config{namespace: {}}},
+		}},
 		Scheme:                 scheme,
 		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
 		HealthProbeBindAddress: probeAddr,
@@ -75,12 +111,47 @@ func main() {
 		log.Error(err, "unable to set up the controller", "controller", "CloudInitConfig")
 		os.Exit(1)
 	}
+	clusterID, err := clusterID(ctx, mgr.GetAPIReader())
+	if err != nil {
+		log.Error(err, "unable to read the cluster's identity")
+		os.Exit(1)
+	}
+	log.Info("managing VMs", "pool", pool, "vmidRange", vmidRange, "clusterID", clusterID)
 	if err := (&controller.VMNodePoolReconciler{
 		Client:       mgr.GetClient(),
 		Proxmox:      pve,
+		Recorder:     mgr.GetEventRecorder("proxmox-operator"),
 		ResyncPeriod: resyncPeriod,
+		Pool:         pool,
+		VMIDs:        vmids,
+		ClusterID:    clusterID,
 	}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "unable to set up the controller", "controller", "VMNodePool")
+		os.Exit(1)
+	}
+
+	disco, err := discovery.NewDiscoveryClientForConfig(restCfg)
+	if err != nil {
+		log.Error(err, "unable to create the discovery client")
+		os.Exit(1)
+	}
+	if err := (&controller.HostConfigReconciler{
+		Client:     mgr.GetClient(),
+		Reader:     mgr.GetAPIReader(),
+		Recorder:   mgr.GetEventRecorder("proxmox-operator"),
+		Namespace:  namespace,
+		Image:      ansibleImage,
+		Scheduling: jobScheduling,
+		ServerVersion: func() (string, error) {
+			v, err := disco.ServerVersion()
+			if err != nil {
+				return "", err
+			}
+			return v.GitVersion, nil
+		},
+		ResyncPeriod: resyncPeriod,
+	}).SetupWithManager(mgr); err != nil {
+		log.Error(err, "unable to set up the controller", "controller", "HostConfig")
 		os.Exit(1)
 	}
 
@@ -111,6 +182,17 @@ func proxmoxConfigFromEnv() proxmox.Config {
 		CAFile:             os.Getenv("PROXMOX_CA_FILE"),
 		InsecureSkipVerify: insecure,
 	}
+}
+
+// clusterID identifies this Kubernetes cluster: the UID of its kube-system
+// namespace, which is unique and never changes. It is written into each VM's
+// description so that clusters sharing a Proxmox pool never take each other's VMs.
+func clusterID(ctx context.Context, c client.Reader) (string, error) {
+	var ns corev1.Namespace
+	if err := c.Get(ctx, types.NamespacedName{Name: "kube-system"}, &ns); err != nil {
+		return "", err
+	}
+	return string(ns.UID), nil
 }
 
 // checkProxmox logs whether the API answers. A failure is not fatal: the

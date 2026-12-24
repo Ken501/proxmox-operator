@@ -137,12 +137,13 @@ type VMPhase string
 const (
 	// VMPhaseCreating means the VM is being cloned and configured.
 	VMPhaseCreating VMPhase = "Creating"
-	// VMPhaseStarting means the VM has been started and is booting.
+	// VMPhaseStarting means the VM has been started and is booting, until its QEMU
+	// guest agent reports an address.
 	VMPhaseStarting VMPhase = "Starting"
 	// VMPhaseJoining means the VM is running and joining Kubernetes.
 	VMPhaseJoining VMPhase = "Joining"
-	// VMPhaseReady means the VM is running and, when it joins Kubernetes, its node is
-	// Ready.
+	// VMPhaseReady means the VM is running, its QEMU guest agent reports an address
+	// and, when it joins Kubernetes, its node is Ready.
 	VMPhaseReady VMPhase = "Ready"
 	// VMPhaseDeleting means the VM is being drained and deleted.
 	VMPhaseDeleting VMPhase = "Deleting"
@@ -164,6 +165,12 @@ type VMStatus struct {
 
 	// Phase is where the VM is in its life.
 	Phase VMPhase `json:"phase"`
+
+	// Addresses are the IP addresses of the VM's first network interface, as its
+	// QEMU guest agent reports them: IPv4 first, without loopback and link-local
+	// addresses.
+	// +optional
+	Addresses []string `json:"addresses,omitempty"`
 
 	// NodeName is the name of the Kubernetes node the VM registered as.
 	// +optional
@@ -227,6 +234,7 @@ type VMNodePoolStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:subresource:scale:specpath=.spec.replicas,statuspath=.status.replicas
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 57 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="the name must be a DNS label of at most 57 characters: VM names add a 6-character suffix and are used as hostnames"
 // +kubebuilder:resource:scope=Cluster,shortName=vmnp,categories=pvekit
 // +kubebuilder:printcolumn:name="Config",type=string,JSONPath=`.spec.cloudInitConfigRef.name`
 // +kubebuilder:printcolumn:name="Replicas",type=integer,JSONPath=`.spec.replicas`

@@ -1,0 +1,105 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/proxmox"
+)
+
+// VMIDRange limits the VMIDs the operator gives its VMs.
+type VMIDRange struct {
+	Min, Max int
+}
+
+// ParseVMIDRange parses "MIN-MAX". An empty string means no range.
+func ParseVMIDRange(s string) (*VMIDRange, error) {
+	if s == "" {
+		return nil, nil
+	}
+	lo, hi, ok := strings.Cut(s, "-")
+	minID, err1 := strconv.Atoi(strings.TrimSpace(lo))
+	maxID, err2 := strconv.Atoi(strings.TrimSpace(hi))
+	if !ok || err1 != nil || err2 != nil || minID < 100 || maxID < minID || maxID > 999999999 {
+		return nil, fmt.Errorf("VMID range %q must be MIN-MAX with 100 <= MIN <= MAX <= 999999999", s)
+	}
+	return &VMIDRange{Min: minID, Max: maxID}, nil
+}
+
+// pickNode chooses the Proxmox node for a new VM: among the online nodes the node pool
+// allows, the one with the fewest of the node pool's VMs, then the most free memory.
+func pickNode(nodes []proxmox.Resource, allowed []string, vms []v1alpha1.VMStatus) (string, error) {
+	perNode := map[string]int{}
+	for _, vm := range vms {
+		if vm.Phase != v1alpha1.VMPhaseDeleting {
+			perNode[vm.Node]++
+		}
+	}
+	var candidates []proxmox.Resource
+	for _, n := range nodes {
+		if n.Status == "online" && (len(allowed) == 0 || slices.Contains(allowed, n.Node)) {
+			candidates = append(candidates, n)
+		}
+	}
+	if len(candidates) == 0 {
+		return "", errors.New("no allowed Proxmox node is online")
+	}
+	slices.SortFunc(candidates, func(a, b proxmox.Resource) int {
+		if d := perNode[a.Node] - perNode[b.Node]; d != 0 {
+			return d
+		}
+		if d := (b.MaxMem - b.Mem) - (a.MaxMem - a.Mem); d != 0 {
+			if d > 0 {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(a.Node, b.Node)
+	})
+	return candidates[0].Node, nil
+}
+
+// pickTemplate chooses the template to clone for a VM on node: the one on that node,
+// otherwise the first one, which Proxmox clones across nodes when its disks are on
+// shared storage.
+func pickTemplate(templates []v1alpha1.TemplateRef, node string) (v1alpha1.TemplateRef, error) {
+	if len(templates) == 0 {
+		return v1alpha1.TemplateRef{}, errors.New("the CloudInitConfig has no templates")
+	}
+	for _, t := range templates {
+		if t.Node == node {
+			return t, nil
+		}
+	}
+	return templates[0], nil
+}
+
+// allocateVMID returns a free VMID that isn't in taken. Without a range it starts at
+// the next free VMID Proxmox suggests.
+func allocateVMID(ctx context.Context, pve ProxmoxAPI, r *VMIDRange, taken map[int]bool) (int, error) {
+	if r == nil {
+		next, err := pve.NextID(ctx)
+		if err != nil {
+			return 0, err
+		}
+		r = &VMIDRange{Min: next, Max: 999999999}
+	}
+	for id := r.Min; id <= r.Max; id++ {
+		if taken[id] {
+			continue // a VM of this pass took it; its clone hasn't started yet
+		}
+		free, err := pve.VMIDFree(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		if free {
+			return id, nil
+		}
+	}
+	return 0, fmt.Errorf("no free VMID left in %d-%d", r.Min, r.Max)
+}

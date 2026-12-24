@@ -90,6 +90,16 @@ func TestCloudInitConfigReconcile(t *testing.T) {
 			wantReason: v1alpha1.ReasonInvalidUserData,
 		},
 		{
+			name: "user set twice",
+			mutate: func(s *v1alpha1.CloudInitConfigSpec, _ *fakeProxmox) {
+				s.User = "ops"
+				s.UserData = "#cloud-config\nusers: [default]\n"
+			},
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  v1alpha1.ReasonInvalidUserData,
+			wantMessage: "set the user in one place",
+		},
+		{
 			name:       "Proxmox unreachable",
 			mutate:     func(_ *v1alpha1.CloudInitConfigSpec, f *fakeProxmox) { f.err = errProxmoxDown },
 			wantStatus: metav1.ConditionUnknown,
