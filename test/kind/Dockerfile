@@ -1,6 +1,6 @@
 # A machine as a cloud image would give: Ubuntu with systemd, SSH and a sudo user, and
 # nothing of Kubernetes.
-FROM public.ecr.aws/docker/library/ubuntu:24.04
+FROM mirror.gcr.io/library/ubuntu:24.04
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       dbus iproute2 iptables kmod openssh-server python3 sudo systemd systemd-sysv && \

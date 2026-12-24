@@ -76,7 +76,8 @@ sed "s/HOST_ADDRESS/$address/" test/kind/hostconfig.yaml | k apply -f -
 # The cluster's own images, so that the new node pulls nothing from Docker Hub.
 step "Wait for containerd on the host, then copy the cluster's network images"
 for _ in $(seq 180); do
-  docker exec $HOST sh -c 'grep -qs "SystemdCgroup = true" /etc/containerd/config.toml && ctr version' >/dev/null 2>&1 && break
+  # Written after the join playbook's last restart of containerd
+  docker exec $HOST test -e /etc/apt/sources.list.d/kubernetes.list && break
   sleep 2
 done
 images=$(docker exec $CP crictl images -o json | grep -oE '"[^"]*(kindnetd|kube-proxy|/pause):[^"]+"' | tr -d '"')

@@ -70,7 +70,7 @@ jobs:
     name: HostConfig in kind
     runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER) || 'ubuntu-latest' }}
     container:
-      image: public.ecr.aws/docker/library/docker:29
+      image: mirror.gcr.io/library/docker:29
     timeout-minutes: 30
     env:
       HELM_VERSION: v4.3.0
