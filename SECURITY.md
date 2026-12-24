@@ -7,8 +7,9 @@ Report vulnerabilities privately through
 not in a public issue. Include the version, what an attacker could do, and how to
 reproduce it.
 
-This is a small project without a guaranteed response time. We aim to confirm a report
-within a week, agree on when to publish it with you, and credit you if you like.
+This is a small project maintained in spare time, so there is no guaranteed response time.
+Reports are handled as time allows. We agree on when to publish with you, and credit you if
+you like.
 
 ## Supported versions
 
