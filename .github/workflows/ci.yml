@@ -65,6 +65,38 @@ jobs:
       - name: Lint and render the chart
         run: make helm-lint
 
+  # The operator joins an Ubuntu container to a kind cluster over SSH, with kubeadm
+  kind:
+    name: HostConfig in kind
+    runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    container:
+      image: public.ecr.aws/docker/library/docker:29
+    timeout-minutes: 30
+    env:
+      HELM_VERSION: v4.3.0
+      KIND_VERSION: v0.33.0
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install kind and Helm
+        run: |
+          apk add -q bash curl openssh-keygen
+          arch=$(docker version -f '{{.Server.Arch}}')
+          cd "$(mktemp -d)"
+          curl -fsSLO "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-$arch"
+          curl -fsSLO "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-$arch.sha256sum"
+          sha256sum -c "kind-linux-$arch.sha256sum"
+          install -m 755 "kind-linux-$arch" /usr/local/bin/kind
+          file="helm-$HELM_VERSION-linux-$arch.tar.gz"
+          curl -fsSLO "https://get.helm.sh/$file"
+          curl -fsSLO "https://get.helm.sh/$file.sha256sum"
+          sha256sum -c "$file.sha256sum"
+          tar -xzf "$file"
+          install -m 755 "linux-$arch/helm" /usr/local/bin/helm
+
+      - name: Test
+        run: test/kind/run.sh
+
   image:
     name: Image
     runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER) || 'ubuntu-latest' }}

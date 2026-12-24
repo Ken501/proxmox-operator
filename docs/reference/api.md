@@ -6,11 +6,12 @@
 
 ## pvekit.dev/v1alpha1
 
-Package v1alpha1 contains the v1alpha1 API of the pvekit.dev group: VMNodePool and
-CloudInitConfig.
+Package v1alpha1 contains the v1alpha1 API of the pvekit.dev group: VMNodePool,
+CloudInitConfig and HostConfig.
 
 ### Resource Types
 - [CloudInitConfig](#cloudinitconfig)
+- [HostConfig](#hostconfig)
 - [VMNodePool](#vmnodepool)
 
 
@@ -113,6 +114,187 @@ _Appears in:_
 | `consolidateAfter` _string_ | ConsolidateAfter is how long a node must run nothing but DaemonSet pods before<br />the operator drains it and deletes its VM. The pool never shrinks below<br />Replicas. `Never` turns scale-down off. | 5m | Pattern: `^(([0-9]+(s\|m\|h))+\|Never)$` <br />Optional: \{\} <br /> |
 
 
+#### Host
+
+
+
+Host is a machine to configure.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name identifies the host. It is its Ansible inventory name and, with<br />KubeadmJoin, its Kubernetes node name. |  | MaxLength: 63 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br /> |
+| `address` _string_ | Address is the IP address or DNS name to connect to. |  | MaxLength: 253 <br />Pattern: `^[a-zA-Z0-9]([a-zA-Z0-9.:-]*[a-zA-Z0-9])?$` <br /> |
+| `port` _integer_ | Port is the SSH port. | 22 | Maximum: 65535 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+
+
+#### HostConfig
+
+
+
+HostConfig configures remote hosts over SSH with Ansible and can join them to the
+cluster with kubeadm. Each run is a Job in the operator's namespace.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `pvekit.dev/v1alpha1` | | |
+| `kind` _string_ | `HostConfig` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
+| `spec` _[HostConfigSpec](#hostconfigspec)_ |  |  |  |
+| `status` _[HostConfigStatus](#hostconfigstatus)_ |  |  |  |
+
+
+#### HostConfigRun
+
+
+
+HostConfigRun is a run in progress.
+
+
+
+_Appears in:_
+- [HostConfigStatus](#hostconfigstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `jobName` _string_ | JobName is the Job that runs Ansible, in the operator's namespace. |  |  |
+| `configHash` _string_ | ConfigHash identifies the configuration the run applies. |  |  |
+| `hosts` _string array_ | Hosts are the names of the hosts the run configures. |  |  |
+| `bootstrapTokenID` _string_ | BootstrapTokenID is the ID (not the secret) of the run's kubeadm bootstrap token. |  | Optional: \{\} <br /> |
+
+
+#### HostConfigSpec
+
+
+
+HostConfigSpec describes how remote hosts are configured: which hosts, how to log in
+to them over SSH, and what Ansible runs on them.
+
+
+
+_Appears in:_
+- [HostConfig](#hostconfig)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `hosts` _[Host](#host) array_ | Hosts are the machines to configure. They can be any machines the cluster<br />reaches over SSH, not only VMs the operator created. |  | MaxItems: 200 <br />MinItems: 1 <br />Optional: \{\} <br /> |
+| `vmNodePoolRef` _[VMNodePoolReference](#vmnodepoolreference)_ | VMNodePoolRef configures every VM of a VMNodePool, including VMs the pool adds<br />later, as soon as each one is Ready. |  | Optional: \{\} <br /> |
+| `ssh` _[SSHSpec](#sshspec)_ | SSH is how to log in to the hosts. |  |  |
+| `playbooks` _[Playbook](#playbook) array_ | Playbooks run in order on every host. The play's `hosts` should be `all`. |  | MaxItems: 20 <br />MinItems: 1 <br />Optional: \{\} <br /> |
+| `variables` _object (keys:string, values:string)_ | Variables are passed to the playbooks as extra variables. They are stored in<br />plain text: use VariablesSecretRef for secrets. |  | Optional: \{\} <br /> |
+| `variablesSecretRef` _[KeyReference](#keyreference)_ | VariablesSecretRef selects a Secret key that holds a YAML or JSON document of<br />extra variables. They take precedence over Variables. |  | Optional: \{\} <br /> |
+| `kubeadmJoin` _[KubeadmJoin](#kubeadmjoin)_ | KubeadmJoin, when set, joins every host to the cluster the operator runs in with<br />`kubeadm join`, after the playbooks. Each host becomes a worker node named after<br />the host. |  | Optional: \{\} <br /> |
+| `timeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#duration-v1-meta)_ | Timeout bounds one run, including its retries. | 30m | Optional: \{\} <br /> |
+
+
+#### HostConfigStatus
+
+
+
+HostConfigStatus is the observed state of a HostConfig.
+
+
+
+_Appears in:_
+- [HostConfig](#hostconfig)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `hosts` _[HostStatus](#hoststatus) array_ | Hosts are the hosts and their state. |  | Optional: \{\} <br /> |
+| `summary` _string_ | Summary is the number of configured hosts out of all hosts, for example `2/3`. |  | Optional: \{\} <br /> |
+| `runs` _integer_ | Runs counts the runs started so far; it numbers the Jobs. |  | Optional: \{\} <br /> |
+| `currentRun` _[HostConfigRun](#hostconfigrun)_ | CurrentRun is the run in progress. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the state. `Ready` is true when every host is configured<br />and, with KubeadmJoin, its node is Ready. |  | Optional: \{\} <br /> |
+| `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
+
+
+#### HostState
+
+_Underlying type:_ _string_
+
+HostState is where a host is in its configuration.
+
+_Validation:_
+- Enum: [Pending Running Configured Failed]
+
+_Appears in:_
+- [HostStatus](#hoststatus)
+
+| Field | Description |
+| --- | --- |
+| `Pending` | HostPending means the host waits for a run.<br /> |
+| `Running` | HostRunning means Ansible is running on the host.<br /> |
+| `Configured` | HostConfigured means the last run succeeded with the current configuration.<br /> |
+| `Failed` | HostFailed means the last run failed; it is retried later.<br /> |
+
+
+#### HostStatus
+
+
+
+HostStatus is the observed state of a host.
+
+
+
+_Appears in:_
+- [HostConfigStatus](#hostconfigstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name of the host. |  |  |
+| `address` _string_ | Address the host was last configured at. |  |  |
+| `state` _[HostState](#hoststate)_ | State is where the host is in its configuration. |  | Enum: [Pending Running Configured Failed] <br /> |
+| `configHash` _string_ | ConfigHash identifies the configuration the last run applied. |  | Optional: \{\} <br /> |
+| `lastRunTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | LastRunTime is when the last run on the host finished. |  | Optional: \{\} <br /> |
+| `nodeReady` _boolean_ | NodeReady is whether the host's Kubernetes node is Ready. It is only set with<br />KubeadmJoin. |  | Optional: \{\} <br /> |
+| `message` _string_ | Message explains the state. |  | Optional: \{\} <br /> |
+
+
+#### KeyReference
+
+
+
+KeyReference selects a key of a Secret or ConfigMap in the operator's namespace.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+- [Playbook](#playbook)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name of the object, in the operator's namespace. |  | MinLength: 1 <br /> |
+| `key` _string_ | Key in the object. |  | MinLength: 1 <br /> |
+
+
+#### KubeadmJoin
+
+
+
+KubeadmJoin configures how hosts join the cluster the operator runs in.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiServerEndpoint` _string_ | APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.<br />When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`<br />namespace, which kubeadm creates. |  | Pattern: `^[^:/\s]+:[0-9]\{1,5\}$` <br />Optional: \{\} <br /> |
+| `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io. It supports Debian and Ubuntu. Set it to false when the image or a<br />playbook already provides them. | true | Optional: \{\} <br /> |
+| `labels` _object (keys:string, values:string)_ | Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added<br />too. |  | Optional: \{\} <br /> |
+| `ignorePreflightErrors` _string array_ | IgnorePreflightErrors are kubeadm preflight checks whose errors become warnings. |  | Optional: \{\} <br /> |
+
+
 #### KubernetesJoin
 
 
@@ -199,6 +381,23 @@ _Appears in:_
 | `nodes` _string array_ | Nodes are the Proxmox nodes VMs may run on. When empty, any node the operator<br />can see may be used. The operator spreads a pool's VMs across these nodes,<br />preferring the node with the most free memory. |  | Optional: \{\} <br /> |
 
 
+#### Playbook
+
+
+
+Playbook is an Ansible playbook.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `inline` _string_ | Inline is the playbook's YAML. |  | MinLength: 1 <br />Optional: \{\} <br /> |
+| `configMapRef` _[KeyReference](#keyreference)_ | ConfigMapRef selects a ConfigMap key that holds the playbook's YAML. A change to<br />it configures the hosts again, within the operator's resync period. |  | Optional: \{\} <br /> |
+
+
 #### PoolResources
 
 
@@ -214,6 +413,41 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `cores` _integer_ | Cores is the total number of CPU cores. |  |  |
 | `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is the total memory. |  |  |
+
+
+#### SSHKeyReference
+
+
+
+SSHKeyReference selects an SSH private key in a Secret.
+
+
+
+_Appears in:_
+- [SSHSpec](#sshspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name of the Secret, in the operator's namespace. |  | MinLength: 1 <br /> |
+| `key` _string_ | Key in the Secret. | ssh-privatekey | Optional: \{\} <br /> |
+
+
+#### SSHSpec
+
+
+
+SSHSpec is how to log in to the hosts.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `user` _string_ | User to log in as. Unless it is root, it needs passwordless sudo. |  | MaxLength: 32 <br />Pattern: `^[a-z_][a-z0-9_-]*$` <br /> |
+| `privateKeySecretRef` _[SSHKeyReference](#sshkeyreference)_ | PrivateKeySecretRef selects the private key, without a passphrase, in a Secret in<br />the operator's namespace. The key defaults to `ssh-privatekey`, the one a<br />`kubernetes.io/ssh-auth` Secret uses. |  |  |
+| `knownHosts` _string_ | KnownHosts are the hosts' public keys, in the format of an OpenSSH known_hosts<br />file. When set, hosts whose key is missing or different are refused. When unset,<br />any host key is accepted, which doesn't protect against an impersonated host. |  | Optional: \{\} <br /> |
 
 
 #### TemplateRef
@@ -270,6 +504,22 @@ NodePool.
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
 | `spec` _[VMNodePoolSpec](#vmnodepoolspec)_ |  |  |  |
 | `status` _[VMNodePoolStatus](#vmnodepoolstatus)_ |  |  |  |
+
+
+#### VMNodePoolReference
+
+
+
+VMNodePoolReference names a VMNodePool.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name of the VMNodePool. |  | MinLength: 1 <br /> |
 
 
 #### VMNodePoolSpec

@@ -12,6 +12,8 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `proxmox.insecureSkipVerify` | `false` | turn off TLS verification |
 | `proxmox.pool` | `proxmox-operator` | resource pool the operator creates its VMs in, and the only place it looks for them |
 | `proxmox.vmidRange` | `""` | VMIDs for new VMs, `MIN-MAX` (for example `8000-8999`); empty uses Proxmox's next free VMID |
+| `hostConfigs.image` | `docker.io/alpine/ansible:2.22.1` | Ansible image of the Jobs that run [HostConfigs](../concepts/hostconfig.md); it needs `ansible-playbook`, an OpenSSH client and a POSIX shell |
+| `hostConfigs.kubeadmJoin` | `true` | allow `kubeadmJoin`: grants creating and deleting Secrets in `kube-system` and reading `kube-public/cluster-info` |
 | `resyncPeriod` | `5m` | how often objects are checked against Proxmox again when nothing changed in Kubernetes |
 | `logLevel` | `info` | `debug`, `info` or `error` |
 | `replicaCount` | `1` | operator replicas; one leader acts, the others wait |
@@ -55,6 +57,8 @@ each setting.
 | `--proxmox-resync-period` | `5m` | see `resyncPeriod` |
 | `--proxmox-pool` | `proxmox-operator` | see `proxmox.pool` |
 | `--vmid-range` | `""` | see `proxmox.vmidRange` |
+| `--ansible-image` | `docker.io/alpine/ansible:2.22.1` | see `hostConfigs.image` |
+| `--namespace` | `$POD_NAMESPACE` | the operator's namespace, where HostConfigs run |
 | `--zap-log-level` | `info` | log level |
 | `--zap-devel` | `false` | human-readable development logs |
 
@@ -62,6 +66,7 @@ each setting.
 
 | Variable | Meaning |
 |---|---|
+| `POD_NAMESPACE` | the operator's namespace; the chart sets it |
 | `PROXMOX_URL` | API URL |
 | `PROXMOX_TOKEN_ID` | token ID, `user@realm!token` |
 | `PROXMOX_TOKEN_SECRET` | token secret |
@@ -74,12 +79,22 @@ The chart's ClusterRole lets the operator:
 
 | Resource | Verbs | Why |
 |---|---|---|
-| `cloudinitconfigs` | get, list, watch | read configs |
+| `cloudinitconfigs`, `hostconfigs` | get, list, watch | read them |
 | `vmnodepools` | get, list, watch, update, patch | read node pools, add and remove the `pvekit.dev/vms` finalizer |
-| `vmnodepools/finalizers` | update | the same, where the API server checks it |
-| `cloudinitconfigs/status`, `vmnodepools/status` | get, patch, update | report status |
+| `vmnodepools/finalizers`, `hostconfigs/finalizers` | update | the same, and owning Jobs, where the API server checks it |
+| `nodes` | get | whether a joined host's node is Ready |
+| `cloudinitconfigs/status`, `vmnodepools/status`, `hostconfigs/status` | get, patch, update | report status |
 | `events` (core and `events.k8s.io`) | create, patch | the node pool's events |
 | the `kube-system` namespace only | get | its UID identifies the cluster in VM descriptions |
 
-A Role in its namespace covers the leader-election Lease. Later features add what they
-need (Nodes, Pods, bootstrap token Secrets), and the release notes say so.
+Roles add, in one namespace each:
+
+| Namespace | Resource | Verbs | Why |
+|---|---|---|---|
+| the operator's | `leases` | get, list, watch, create, update, patch, delete | leader election |
+| the operator's | `jobs` | get, list, watch, create | HostConfig runs |
+| the operator's | `pods` | list | each run's result |
+| the operator's | `secrets` | get, create, delete | SSH keys and variables; each run's files |
+| the operator's | `configmaps` | get | playbooks |
+| `kube-system` | `secrets` | create, delete | bootstrap tokens, with `hostConfigs.kubeadmJoin` |
+| `kube-public` | `configmaps` (`cluster-info`) | get | API server address and CA, with `hostConfigs.kubeadmJoin` |

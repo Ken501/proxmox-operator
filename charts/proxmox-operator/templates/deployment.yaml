@@ -54,8 +54,13 @@ spec:
             {{- with .Values.proxmox.vmidRange }}
             - --vmid-range={{ . }}
             {{- end }}
+            - --ansible-image={{ .Values.hostConfigs.image }}
             - --zap-log-level={{ .Values.logLevel }}
           env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
             - name: PROXMOX_URL
               value: {{ $url | quote }}
             - name: PROXMOX_TOKEN_ID

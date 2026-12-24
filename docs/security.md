@@ -68,10 +68,40 @@ nothing in the operator needs more.
 ## Kubernetes permissions
 
 The ClusterRole is listed in [Configuration → Kubernetes permissions](reference/configuration.md#kubernetes-permissions).
-It grants the operator's own resources, Events, and `get` on the `kube-system`
-namespace only (by name); leader election uses a Role in the operator's namespace.
-Nothing grants Secrets, Pods or Nodes until a feature needs them, and the release notes
-say when one does.
+It grants the operator's own resources, Events, `get` on Nodes, and `get` on the
+`kube-system` namespace only (by name). Everything else is a Role in one namespace:
+
+- in the operator's namespace: leader election, and what HostConfigs need (Jobs, their
+  pods, Secrets and ConfigMaps);
+- in `kube-system`: creating and deleting Secrets, for bootstrap tokens, but not reading
+  them;
+- in `kube-public`: reading the ConfigMap `cluster-info`.
+
+Set the Helm value `hostConfigs.kubeadmJoin=false` to drop the last two if you don't join
+hosts.
+
+> Deleting Secrets in `kube-system` can't be limited to bootstrap tokens with RBAC. The
+> operator only deletes tokens it created.
+
+## HostConfig
+
+A [HostConfig](concepts/hostconfig.md) runs commands as root on other machines.
+
+- **Who may create one.** Anyone who can create or change HostConfigs is root on every
+  host whose SSH key is in the operator's namespace. They can also read any Secret there,
+  including the Proxmox token, by naming it as a key or variables Secret. Grant it to
+  cluster administrators only. No built-in role includes it.
+- **The Job's pod** meets the restricted Pod Security Standard: UID and GID 65532, a
+  read-only root file system, no capabilities, and no Kubernetes API token.
+- **Keys.** The SSH private key is mounted into the Job's pod from your Secret; the
+  operator doesn't copy it or log it.
+- **Host keys.** Without `ssh.knownHosts` any host key is accepted. An attacker who can
+  redirect the connection could then receive the playbooks, their variables and the
+  bootstrap token. Set `knownHosts` on networks you don't trust.
+- **Bootstrap tokens.** Each run gets its own. It expires five minutes after the run's
+  `timeout` and is deleted when the run ends. The hosts check the cluster's CA by its hash.
+- **Logs.** Ansible's output stays in the Job's log for a day. Set `no_log: true` on tasks
+  that handle secrets.
 
 ## The Proxmox token
 

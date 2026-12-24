@@ -32,6 +32,14 @@ proxmox:
   # VMID.
   vmidRange: ""
 
+hostConfigs:
+  # -- Ansible image of the Jobs that configure hosts. It needs ansible-playbook, an
+  # OpenSSH client and a POSIX shell.
+  image: docker.io/alpine/ansible:2.22.1
+  # -- Let HostConfigs join hosts to this cluster (kubeadmJoin). It grants creating and
+  # deleting, but not reading, Secrets in kube-system, for the bootstrap tokens.
+  kubeadmJoin: true
+
 # -- How often objects are checked against Proxmox again when nothing changed in
 # Kubernetes.
 resyncPeriod: 5m

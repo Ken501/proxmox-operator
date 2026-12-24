@@ -1,0 +1,392 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+)
+
+const testNamespace = "default"
+
+func hostConfigReconciler() *HostConfigReconciler {
+	return &HostConfigReconciler{
+		Client: k8sClient, Reader: k8sClient, Namespace: testNamespace, Image: "ansible:test",
+		ServerVersion: func() (string, error) { return "v1.36.1+test", nil },
+		ResyncPeriod:  5 * time.Minute,
+	}
+}
+
+func newHostConfig(name string, mutate func(*v1alpha1.HostConfigSpec)) *v1alpha1.HostConfig {
+	hc := &v1alpha1.HostConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Spec: v1alpha1.HostConfigSpec{
+			Hosts:     []v1alpha1.Host{{Name: "a", Address: "192.0.2.1"}, {Name: "b", Address: "192.0.2.2"}},
+			SSH:       v1alpha1.SSHSpec{User: "ubuntu", PrivateKeySecretRef: v1alpha1.SSHKeyReference{Name: name + "-ssh"}},
+			Playbooks: []v1alpha1.Playbook{{Inline: "- hosts: all\n  tasks: []\n"}},
+		},
+	}
+	if mutate != nil {
+		mutate(&hc.Spec)
+	}
+	return hc
+}
+
+func createSSHSecret(t *testing.T, hc *v1alpha1.HostConfig) {
+	t.Helper()
+	create(t, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: hc.Name + "-ssh"},
+		StringData: map[string]string{"ssh-privatekey": "key"},
+	})
+}
+
+func getHostConfig(t *testing.T, name string) *v1alpha1.HostConfig {
+	t.Helper()
+	var hc v1alpha1.HostConfig
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: name}, &hc); err != nil {
+		t.Fatal(err)
+	}
+	return &hc
+}
+
+func runHostConfig(t *testing.T, r *HostConfigReconciler, name string) *v1alpha1.HostConfig {
+	t.Helper()
+	if err := reconcileOnce(t, r, name); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	return getHostConfig(t, name)
+}
+
+// finishJob ends a Job as the Job controller would, with a pod that left message.
+func finishJob(t *testing.T, name, message string, ok bool) {
+	t.Helper()
+	ctx := context.Background()
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: name + "-pod", Labels: map[string]string{batchv1.JobNameLabel: name}},
+		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "ansible", Image: "x"}}},
+	}
+	create(t, pod)
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{
+		Name: "ansible", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Message: message}},
+	}}
+	if err := k8sClient.Status().Update(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	var job batchv1.Job
+	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: name}, &job); err != nil {
+		t.Fatal(err)
+	}
+	now := metav1.Now()
+	job.Status.StartTime = &now
+	if ok {
+		job.Status.CompletionTime = &now
+		job.Status.Succeeded = 1
+		job.Status.Conditions = []batchv1.JobCondition{
+			{Type: batchv1.JobSuccessCriteriaMet, Status: corev1.ConditionTrue},
+			{Type: batchv1.JobComplete, Status: corev1.ConditionTrue},
+		}
+	} else {
+		job.Status.Failed = 1
+		job.Status.Conditions = []batchv1.JobCondition{
+			{Type: batchv1.JobFailureTarget, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"},
+			{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"},
+		}
+	}
+	if err := k8sClient.Status().Update(ctx, &job); err != nil {
+		t.Fatalf("finishing Job %s: %v", name, err)
+	}
+}
+
+func hostStates(hc *v1alpha1.HostConfig) string {
+	var out []string
+	for _, h := range hc.Status.Hosts {
+		out = append(out, h.Name+"="+string(h.State))
+	}
+	return strings.Join(out, " ")
+}
+
+func secretExists(t *testing.T, namespace, name string) bool {
+	t.Helper()
+	err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: namespace, Name: name}, &corev1.Secret{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		t.Fatal(err)
+	}
+	return err == nil
+}
+
+func TestHostConfigLifecycle(t *testing.T) {
+	r := hostConfigReconciler()
+	hc := newHostConfig("life", nil)
+	create(t, hc)
+
+	// Without its key, nothing runs.
+	got := runHostConfig(t, r, "life")
+	if c := condition(t, got.Status.Conditions, "Ready"); c.Reason != v1alpha1.ReasonSecretNotFound {
+		t.Fatalf("condition = %+v", c)
+	}
+	createSSHSecret(t, hc)
+
+	got = runHostConfig(t, r, "life")
+	if hostStates(got) != "a=Running b=Running" || got.Status.CurrentRun == nil || got.Status.CurrentRun.JobName != "hostconfig-life-1" {
+		t.Fatalf("status = %+v", got.Status)
+	}
+	if !secretExists(t, testNamespace, "hostconfig-life-1") {
+		t.Fatal("the run's files are missing")
+	}
+	// A second pass doesn't start another run.
+	if got = runHostConfig(t, r, "life"); got.Status.Runs != 1 {
+		t.Fatalf("runs = %d", got.Status.Runs)
+	}
+
+	// b fails: a is done, b waits before it's retried.
+	finishJob(t, "hostconfig-life-1", "a ok\nb unreachable\n", false)
+	got = runHostConfig(t, r, "life")
+	if hostStates(got) != "a=Configured b=Failed" || got.Status.Summary != "1/2" || got.Status.CurrentRun != nil {
+		t.Fatalf("status = %+v", got.Status)
+	}
+	if !strings.Contains(got.Status.Hosts[1].Message, "SSH") {
+		t.Errorf("message = %q", got.Status.Hosts[1].Message)
+	}
+	if c := condition(t, got.Status.Conditions, "Ready"); c.Reason != v1alpha1.ReasonHostFailed {
+		t.Errorf("condition = %+v", c)
+	}
+	if secretExists(t, testNamespace, "hostconfig-life-1") {
+		t.Error("the run's files were kept")
+	}
+
+	// After the wait only b runs again.
+	r.Now = func() time.Time { return time.Now().Add(hostRetry + time.Second) }
+	got = runHostConfig(t, r, "life")
+	if run := got.Status.CurrentRun; run == nil || run.JobName != "hostconfig-life-2" || strings.Join(run.Hosts, ",") != "b" {
+		t.Fatalf("run = %+v", run)
+	}
+	finishJob(t, "hostconfig-life-2", "b ok\n", true)
+	got = runHostConfig(t, r, "life")
+	if c := condition(t, got.Status.Conditions, "Ready"); c.Status != metav1.ConditionTrue || got.Status.Summary != "2/2" {
+		t.Fatalf("status = %+v", got.Status)
+	}
+
+	// Another playbook configures every host again.
+	got.Spec.Playbooks[0].Inline = "- hosts: all\n  tasks: [{debug: {}}]\n"
+	if err := k8sClient.Update(context.Background(), got); err != nil {
+		t.Fatal(err)
+	}
+	got = runHostConfig(t, r, "life")
+	if run := got.Status.CurrentRun; run == nil || strings.Join(run.Hosts, ",") != "a,b" {
+		t.Fatalf("run = %+v", run)
+	}
+}
+
+func TestHostConfigRecreatesMissingJob(t *testing.T) {
+	r := hostConfigReconciler()
+	hc := newHostConfig("missing", nil)
+	create(t, hc)
+	createSSHSecret(t, hc)
+	runHostConfig(t, r, "missing")
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "hostconfig-missing-1"}}
+	if err := k8sClient.Delete(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	got := runHostConfig(t, r, "missing")
+	if got.Status.Runs != 1 {
+		t.Errorf("runs = %d, want the same run", got.Status.Runs)
+	}
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: testNamespace, Name: job.Name}, job); err != nil {
+		t.Errorf("the Job wasn't created again: %v", err)
+	}
+}
+
+func TestHostConfigJobIsRestricted(t *testing.T) {
+	ctx := context.Background()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "restricted-jobs", Labels: map[string]string{"pod-security.kubernetes.io/enforce": "restricted"}}}
+	create(t, ns)
+	r := hostConfigReconciler()
+	r.Namespace = ns.Name
+	hc := newHostConfig("psa", func(s *v1alpha1.HostConfigSpec) {
+		s.VariablesSecretRef = &v1alpha1.KeyReference{Name: "vars", Key: "vars.yaml"}
+	})
+	hc.UID = "uid"
+	hc.Status.CurrentRun = &v1alpha1.HostConfigRun{JobName: "psa", Hosts: []string{"a", "b"}}
+	job := r.job(hc, time.Minute)
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: "psa"}, Spec: job.Spec.Template.Spec}
+	if err := k8sClient.Create(ctx, pod); err != nil {
+		t.Fatalf("the pod was refused: %v", err)
+	}
+	if *job.Spec.Template.Spec.AutomountServiceAccountToken {
+		t.Error("the pod mounts an API token")
+	}
+}
+
+func TestHostConfigJoinsNodePool(t *testing.T) {
+	ctx := context.Background()
+	ca := testCA(t)
+	create(t, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "kube-public", Name: "cluster-info"},
+		Data: map[string]string{"kubeconfig": fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: ""
+  cluster:
+    server: https://k8s.example.com:6443
+    certificate-authority-data: %s
+`, base64.StdEncoding.EncodeToString(ca))},
+	})
+	pool := &v1alpha1.VMNodePool{
+		ObjectMeta: metav1.ObjectMeta{Name: "workers"},
+		Spec:       validVMNodePool("workers", "any").Spec,
+	}
+	pool.Spec.Kubernetes = &v1alpha1.KubernetesNode{
+		Labels: map[string]string{"tier": "batch"},
+		Taints: []corev1.Taint{{Key: "batch", Effect: corev1.TaintEffectNoSchedule}},
+	}
+	create(t, pool)
+	hc := newHostConfig("join", func(s *v1alpha1.HostConfigSpec) {
+		s.Hosts, s.Playbooks = nil, nil
+		s.VMNodePoolRef = &v1alpha1.VMNodePoolReference{Name: "workers"}
+		s.KubeadmJoin = &v1alpha1.KubeadmJoin{}
+	})
+	create(t, hc)
+	createSSHSecret(t, hc)
+	r := hostConfigReconciler()
+
+	got := runHostConfig(t, r, "join")
+	if c := condition(t, got.Status.Conditions, "Ready"); c.Reason != v1alpha1.ReasonWaitingForHosts {
+		t.Fatalf("condition = %+v", c)
+	}
+
+	pool.Status.VMs = []v1alpha1.VMStatus{
+		{Name: "workers-aaaaa", VMID: 100, Node: "pve1", Phase: v1alpha1.VMPhaseReady, Addresses: []string{"192.0.2.10"}},
+		{Name: "workers-bbbbb", VMID: 101, Node: "pve1", Phase: v1alpha1.VMPhaseStarting},
+	}
+	if err := k8sClient.Status().Update(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	got = runHostConfig(t, r, "join")
+	run := got.Status.CurrentRun
+	if run == nil || strings.Join(run.Hosts, ",") != "workers-aaaaa" {
+		t.Fatalf("run = %+v, want only the Ready VM", run)
+	}
+	tokenName := "bootstrap-token-" + run.BootstrapTokenID
+	var token, files corev1.Secret
+	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: "kube-system", Name: tokenName}, &token); err != nil {
+		t.Fatal(err)
+	}
+	if token.Type != corev1.SecretTypeBootstrapToken || len(token.Data["token-secret"]) != 16 || len(token.Data["expiration"]) == 0 {
+		t.Errorf("token = %+v", token)
+	}
+	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: run.JobName}, &files); err != nil {
+		t.Fatal(err)
+	}
+	hashes, err := caHashes(ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"apiServerEndpoint":"k8s.example.com:6443"`, hashes[0], `"pvekit_kubernetes_minor":"v1.36"`,
+		"pvekit.dev/vmnodepool=workers,tier=batch", `"effect":"NoSchedule"`,
+		string(token.Data["token-id"]) + "." + string(token.Data["token-secret"]),
+	} {
+		if !bytes.Contains(files.Data["join.json"], []byte(want)) {
+			t.Errorf("join.json lacks %s: %s", want, files.Data["join.json"])
+		}
+	}
+
+	// Joined, but the node isn't Ready until the kubelet says so.
+	finishJob(t, run.JobName, "workers-aaaaa ok\n", true)
+	got = runHostConfig(t, r, "join")
+	if c := condition(t, got.Status.Conditions, "Ready"); c.Reason != v1alpha1.ReasonNodesNotReady {
+		t.Fatalf("condition = %+v", c)
+	}
+	if secretExists(t, "kube-system", tokenName) {
+		t.Error("the bootstrap token was kept")
+	}
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "workers-aaaaa"}}
+	create(t, node)
+	node.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
+	if err := k8sClient.Status().Update(ctx, node); err != nil {
+		t.Fatal(err)
+	}
+	got = runHostConfig(t, r, "join")
+	if c := condition(t, got.Status.Conditions, "Ready"); c.Status != metav1.ConditionTrue || !*got.Status.Hosts[0].NodeReady {
+		t.Fatalf("status = %+v", got.Status)
+	}
+
+	// The second VM is configured when it's Ready; the first isn't touched again.
+	if err := k8sClient.Get(ctx, types.NamespacedName{Name: "workers"}, pool); err != nil {
+		t.Fatal(err)
+	}
+	pool.Status.VMs[1].Phase, pool.Status.VMs[1].Addresses = v1alpha1.VMPhaseReady, []string{"192.0.2.11"}
+	if err := k8sClient.Status().Update(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	got = runHostConfig(t, r, "join")
+	if run := got.Status.CurrentRun; run == nil || strings.Join(run.Hosts, ",") != "workers-bbbbb" {
+		t.Fatalf("run = %+v", run)
+	}
+}
+
+func TestHostConfigValidation(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*v1alpha1.HostConfigSpec)
+		want   string
+	}{
+		{"valid", func(*v1alpha1.HostConfigSpec) {}, ""},
+		{"hosts and pool", func(s *v1alpha1.HostConfigSpec) { s.VMNodePoolRef = &v1alpha1.VMNodePoolReference{Name: "x"} }, "exactly one of hosts or vmNodePoolRef"},
+		{"nothing to do", func(s *v1alpha1.HostConfigSpec) { s.Playbooks = nil }, "set playbooks, kubeadmJoin or both"},
+		{"empty playbook", func(s *v1alpha1.HostConfigSpec) { s.Playbooks[0] = v1alpha1.Playbook{} }, "exactly one of inline or configMapRef"},
+		{"address with options", func(s *v1alpha1.HostConfigSpec) { s.Hosts[0].Address = "-oProxyCommand=x" }, "address"},
+		{"template in address", func(s *v1alpha1.HostConfigSpec) { s.Hosts[0].Address = "{{ x }}" }, "address"},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hc := newHostConfig(fmt.Sprintf("valid-%d", i), tt.mutate)
+			err := k8sClient.Create(context.Background(), hc)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = k8sClient.Delete(context.Background(), hc) })
+				got := getHostConfig(t, hc.Name)
+				if got.Spec.Hosts[0].Port != 22 || got.Spec.SSH.PrivateKeySecretRef.Key != "ssh-privatekey" || got.Spec.Timeout.Duration != 30*time.Minute {
+					t.Errorf("defaults: %+v", got.Spec)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want one containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func testCA(t *testing.T) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), IsCA: true}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}

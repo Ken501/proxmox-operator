@@ -1,0 +1,612 @@
+package controller
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/ansible"
+)
+
+const (
+	// maxRunHosts is how many hosts one run configures. Their results must fit in a
+	// container's termination message (4 KiB).
+	maxRunHosts = 40
+	// hostRetry is how long a failed host waits before it's configured again.
+	hostRetry = 10 * time.Minute
+	// nodeRequeue is how often nodes that aren't Ready yet are checked.
+	nodeRequeue = 15 * time.Second
+	// defaultRunTimeout matches spec.timeout's default.
+	defaultRunTimeout = 30 * time.Minute
+)
+
+// hostConfigLabel names the HostConfig on the objects of its runs.
+const hostConfigLabel = "pvekit.dev/hostconfig"
+
+// HostConfigReconciler configures the hosts of each HostConfig by running Ansible in
+// Jobs, and joins them to the cluster.
+type HostConfigReconciler struct {
+	client.Client
+	// Reader reads Secrets, ConfigMaps, Pods and Nodes without caching them.
+	Reader   client.Reader
+	Recorder events.EventRecorder
+	// Namespace is the operator's: the runs and the objects a HostConfig names are in it.
+	Namespace string
+	// Image is the Ansible image of the Jobs.
+	Image string
+	// ServerVersion returns the API server's version, for example v1.36.0.
+	ServerVersion func() (string, error)
+	// ResyncPeriod is how often a HostConfig is checked again when nothing changed.
+	ResyncPeriod time.Duration
+	// Now returns the current time; tests replace it.
+	Now func() time.Time
+}
+
+// problem is a condition that keeps a HostConfig from running until something else
+// changes. It isn't an error of the operator.
+type problem struct{ reason, message string }
+
+func (p *problem) Error() string { return p.message }
+
+func problemf(reason, format string, args ...any) error {
+	return &problem{reason, fmt.Sprintf(format, args...)}
+}
+
+// inputs is a HostConfig with everything it refers to.
+type inputs struct {
+	hosts     []ansible.Host
+	pool      *v1alpha1.VMNodePool
+	playbooks []string
+	hash      string
+}
+
+// Reconcile starts, follows and records the runs of one HostConfig.
+func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	var hc v1alpha1.HostConfig
+	if err := r.Get(ctx, req.NamespacedName, &hc); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if !hc.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil // its Jobs and Secrets are garbage collected
+	}
+
+	after, cond, err := r.reconcile(ctx, &hc)
+	var p *problem
+	if errors.As(err, &p) {
+		cond, after, err = notReady(p.reason, "%s", p.message), min(time.Minute, r.ResyncPeriod), nil
+	}
+	if err != nil {
+		cond = unknown(v1alpha1.ReasonRunError, "%v", err)
+	}
+	cond.Type = v1alpha1.ConditionReady
+	cond.ObservedGeneration = hc.Generation
+	meta.SetStatusCondition(&hc.Status.Conditions, cond)
+	hc.Status.ObservedGeneration = hc.Generation
+	configured := 0
+	for _, h := range hc.Status.Hosts {
+		if h.State == v1alpha1.HostConfigured {
+			configured++
+		}
+	}
+	hc.Status.Summary = fmt.Sprintf("%d/%d", configured, len(hc.Status.Hosts))
+	// An update, not a patch: a pass on a stale copy conflicts and is retried.
+	if uerr := r.Status().Update(ctx, &hc); uerr != nil {
+		return ctrl.Result{}, errors.Join(err, uerr)
+	}
+	return ctrl.Result{RequeueAfter: after}, err
+}
+
+func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostConfig) (time.Duration, metav1.Condition, error) {
+	var none metav1.Condition
+	exists := false
+	if hc.Status.CurrentRun != nil {
+		var err error
+		if exists, err = r.follow(ctx, hc); err != nil {
+			return 0, none, err
+		}
+	}
+	in, err := r.resolve(ctx, hc)
+	if err != nil {
+		return 0, none, err
+	}
+	if run := hc.Status.CurrentRun; run != nil && !exists {
+		// The Job was recorded but never created, or was deleted by hand.
+		if run.ConfigHash == in.hash {
+			err = r.createRun(ctx, hc, in)
+		} else {
+			err = r.endRun(ctx, hc)
+		}
+		if err != nil {
+			return 0, none, err
+		}
+	}
+	r.syncHosts(hc, in)
+	if hc.Status.CurrentRun == nil {
+		if err := r.startRun(ctx, hc, in); err != nil {
+			return 0, none, err
+		}
+	}
+	return r.summarize(ctx, hc)
+}
+
+// resolve reads what hc refers to: its hosts, playbooks and Secrets.
+func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostConfig) (*inputs, error) {
+	in := &inputs{}
+	for _, h := range hc.Spec.Hosts {
+		in.hosts = append(in.hosts, ansible.Host{Name: h.Name, Address: h.Address, Port: h.Port})
+	}
+	if ref := hc.Spec.VMNodePoolRef; ref != nil {
+		var pool v1alpha1.VMNodePool
+		if err := r.Get(ctx, types.NamespacedName{Name: ref.Name}, &pool); apierrors.IsNotFound(err) {
+			return nil, problemf(v1alpha1.ReasonVMNodePoolNotFound, "VMNodePool %q doesn't exist", ref.Name)
+		} else if err != nil {
+			return nil, err
+		}
+		in.pool = &pool
+		for _, vm := range pool.Status.VMs {
+			if vm.Phase == v1alpha1.VMPhaseReady && len(vm.Addresses) > 0 {
+				in.hosts = append(in.hosts, ansible.Host{Name: vm.Name, Address: vm.Addresses[0], Port: 22})
+			}
+		}
+	}
+
+	if _, err := r.secretKey(ctx, hc.Spec.SSH.PrivateKeySecretRef.Name, sshKeyOf(hc)); err != nil {
+		return nil, err
+	}
+	hash := sha256.New()
+	enc := json.NewEncoder(hash)
+	if ref := hc.Spec.VariablesSecretRef; ref != nil {
+		v, err := r.secretKey(ctx, ref.Name, ref.Key)
+		if err != nil {
+			return nil, err
+		}
+		_ = enc.Encode(sha256.Sum256(v))
+	}
+	for _, p := range hc.Spec.Playbooks {
+		text := p.Inline
+		if ref := p.ConfigMapRef; ref != nil {
+			var err error
+			if text, err = r.configMapKey(ctx, ref.Name, ref.Key); err != nil {
+				return nil, err
+			}
+		}
+		in.playbooks = append(in.playbooks, text)
+	}
+	// What makes a host's configuration out of date: not the login or the timeout.
+	_ = enc.Encode([]any{in.playbooks, hc.Spec.Variables, hc.Spec.KubeadmJoin, hc.Annotations[v1alpha1.RerunAnnotation]})
+	in.hash = hex.EncodeToString(hash.Sum(nil))[:12]
+	return in, nil
+}
+
+func sshKeyOf(hc *v1alpha1.HostConfig) string {
+	if k := hc.Spec.SSH.PrivateKeySecretRef.Key; k != "" {
+		return k
+	}
+	return corev1.SSHAuthPrivateKey
+}
+
+func (r *HostConfigReconciler) secretKey(ctx context.Context, name, key string) ([]byte, error) {
+	var s corev1.Secret
+	err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: name}, &s)
+	if client.IgnoreNotFound(err) != nil {
+		return nil, err
+	}
+	if err != nil || len(s.Data[key]) == 0 {
+		return nil, problemf(v1alpha1.ReasonSecretNotFound, "Secret %s/%s with the key %q doesn't exist", r.Namespace, name, key)
+	}
+	return s.Data[key], nil
+}
+
+func (r *HostConfigReconciler) configMapKey(ctx context.Context, name, key string) (string, error) {
+	var cm corev1.ConfigMap
+	err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: name}, &cm)
+	if client.IgnoreNotFound(err) != nil {
+		return "", err
+	}
+	if err != nil || cm.Data[key] == "" {
+		return "", problemf(v1alpha1.ReasonConfigMapNotFound, "ConfigMap %s/%s with the key %q doesn't exist", r.Namespace, name, key)
+	}
+	return cm.Data[key], nil
+}
+
+// syncHosts makes status.hosts list exactly the resolved hosts, and marks the ones
+// whose configuration or address changed as Pending.
+func (r *HostConfigReconciler) syncHosts(hc *v1alpha1.HostConfig, in *inputs) {
+	hosts := make([]v1alpha1.HostStatus, 0, len(in.hosts))
+	for _, h := range in.hosts {
+		st := v1alpha1.HostStatus{Name: h.Name, Address: h.Address, State: v1alpha1.HostPending}
+		i := slices.IndexFunc(hc.Status.Hosts, func(s v1alpha1.HostStatus) bool { return s.Name == h.Name })
+		if i >= 0 {
+			old := hc.Status.Hosts[i]
+			running := hc.Status.CurrentRun != nil && slices.Contains(hc.Status.CurrentRun.Hosts, h.Name)
+			current := old.Address == h.Address && old.ConfigHash == in.hash
+			settled := old.State == v1alpha1.HostConfigured || (old.State == v1alpha1.HostFailed && !r.retryDue(old))
+			if running || (current && settled) {
+				st = old
+			}
+		}
+		hosts = append(hosts, st)
+	}
+	hc.Status.Hosts = hosts
+}
+
+func (r *HostConfigReconciler) retryDue(h v1alpha1.HostStatus) bool {
+	return h.LastRunTime == nil || !r.now().Before(h.LastRunTime.Add(hostRetry))
+}
+
+// startRun records a run for the pending hosts, then creates it. Recording first
+// means that a crash in between is picked up instead of forgotten.
+func (r *HostConfigReconciler) startRun(ctx context.Context, hc *v1alpha1.HostConfig, in *inputs) error {
+	run := &v1alpha1.HostConfigRun{ConfigHash: in.hash}
+	for i := range hc.Status.Hosts {
+		h := &hc.Status.Hosts[i]
+		if h.State == v1alpha1.HostPending && len(run.Hosts) < maxRunHosts {
+			h.State = v1alpha1.HostRunning
+			run.Hosts = append(run.Hosts, h.Name)
+		}
+	}
+	if len(run.Hosts) == 0 {
+		return nil
+	}
+	if hc.Spec.KubeadmJoin != nil {
+		run.BootstrapTokenID = randomString(6)
+	}
+	hc.Status.Runs++
+	run.JobName = fmt.Sprintf("hostconfig-%s-%d", hc.Name, hc.Status.Runs)
+	hc.Status.CurrentRun = run
+	if err := r.Status().Update(ctx, hc); err != nil {
+		return err
+	}
+	return r.createRun(ctx, hc, in)
+}
+
+// createRun creates the current run's bootstrap token, files and Job.
+func (r *HostConfigReconciler) createRun(ctx context.Context, hc *v1alpha1.HostConfig, in *inputs) error {
+	run := hc.Status.CurrentRun
+	spec := ansible.Run{
+		User:       hc.Spec.SSH.User,
+		KnownHosts: hc.Spec.SSH.KnownHosts,
+		Playbooks:  in.playbooks,
+		Variables:  hc.Spec.Variables,
+	}
+	for _, h := range in.hosts {
+		if slices.Contains(run.Hosts, h.Name) {
+			spec.Hosts = append(spec.Hosts, h)
+		}
+	}
+	timeout := defaultRunTimeout
+	if hc.Spec.Timeout != nil {
+		timeout = hc.Spec.Timeout.Duration
+	}
+	if hc.Spec.KubeadmJoin != nil {
+		join, err := r.join(ctx, hc, in, timeout)
+		if err != nil {
+			return err
+		}
+		spec.Join = join
+	}
+	data, err := ansible.Files(spec)
+	if err != nil {
+		return err
+	}
+	files := &corev1.Secret{ObjectMeta: r.runMeta(hc, r.Namespace, run.JobName), Data: data}
+	if err := r.replace(ctx, files); err != nil {
+		return err
+	}
+	job := r.job(hc, timeout)
+	if err := r.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("creating Job %s: %w", job.Name, err)
+	}
+	r.event(hc, normal, "RunStarted", "Job %s configures %s", job.Name, strings.Join(run.Hosts, ", "))
+	return nil
+}
+
+func (r *HostConfigReconciler) runMeta(hc *v1alpha1.HostConfig, namespace, name string) metav1.ObjectMeta {
+	return metav1.ObjectMeta{
+		Namespace: namespace,
+		Name:      name,
+		Labels:    map[string]string{hostConfigLabel: hc.Name, "app.kubernetes.io/managed-by": "proxmox-operator"},
+		OwnerReferences: []metav1.OwnerReference{
+			*metav1.NewControllerRef(hc, v1alpha1.GroupVersion.WithKind("HostConfig")),
+		},
+	}
+}
+
+// replace creates a Secret, in place of one an interrupted pass left behind.
+func (r *HostConfigReconciler) replace(ctx context.Context, s *corev1.Secret) error {
+	err := r.Create(ctx, s.DeepCopy())
+	if apierrors.IsAlreadyExists(err) {
+		if err := r.Delete(ctx, s.DeepCopy()); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("replacing Secret %s/%s: %w", s.Namespace, s.Name, err)
+		}
+		err = r.Create(ctx, s.DeepCopy())
+	}
+	if err != nil {
+		return fmt.Errorf("creating Secret %s/%s: %w", s.Namespace, s.Name, err)
+	}
+	return nil
+}
+
+// job is the Job of the current run. Its pod meets the restricted Pod Security
+// Standard and has no access to the Kubernetes API.
+func (r *HostConfigReconciler) job(hc *v1alpha1.HostConfig, timeout time.Duration) *batchv1.Job {
+	m := r.runMeta(hc, r.Namespace, hc.Status.CurrentRun.JobName)
+	secret := func(name string, items ...corev1.KeyToPath) corev1.VolumeSource {
+		return corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: name, Items: items, DefaultMode: ptrTo(int32(0o440))}}
+	}
+	volumes := []corev1.Volume{
+		{Name: "run", VolumeSource: secret(m.Name)},
+		{Name: "ssh", VolumeSource: secret(hc.Spec.SSH.PrivateKeySecretRef.Name, corev1.KeyToPath{Key: sshKeyOf(hc), Path: ansible.KeyFile})},
+		{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+	}
+	mounts := []corev1.VolumeMount{
+		{Name: "run", MountPath: ansible.RunDir, ReadOnly: true},
+		{Name: "run", MountPath: "/etc/passwd", SubPath: ansible.PasswdFile, ReadOnly: true},
+		{Name: "ssh", MountPath: ansible.SSHDir, ReadOnly: true},
+		{Name: "tmp", MountPath: "/tmp"},
+	}
+	if ref := hc.Spec.VariablesSecretRef; ref != nil {
+		volumes = append(volumes, corev1.Volume{Name: "variables", VolumeSource: secret(ref.Name, corev1.KeyToPath{Key: ref.Key, Path: ansible.VariablesFile})})
+		mounts = append(mounts, corev1.VolumeMount{Name: "variables", MountPath: ansible.VariablesDir, ReadOnly: true})
+	}
+	id := ptrTo(int64(ansible.UID))
+	return &batchv1.Job{
+		ObjectMeta: m,
+		Spec: batchv1.JobSpec{
+			BackoffLimit:            ptrTo(int32(2)),
+			ActiveDeadlineSeconds:   ptrTo(int64(timeout.Seconds())),
+			TTLSecondsAfterFinished: ptrTo(int32(24 * 60 * 60)),
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: m.Labels},
+				Spec: corev1.PodSpec{
+					RestartPolicy:                corev1.RestartPolicyNever,
+					AutomountServiceAccountToken: ptrTo(false),
+					EnableServiceLinks:           ptrTo(false),
+					Affinity:                     avoidNodes(hc.Status.CurrentRun.Hosts),
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot: ptrTo(true), RunAsUser: id, RunAsGroup: id, FSGroup: id,
+						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+					},
+					Containers: []corev1.Container{{
+						Name:    "ansible",
+						Image:   r.Image,
+						Command: []string{"/bin/sh", ansible.RunDir + "/run.sh"},
+						Env: []corev1.EnvVar{
+							{Name: "HOME", Value: "/tmp"},
+							{Name: "ANSIBLE_CONFIG", Value: ansible.RunDir + "/ansible.cfg"},
+						},
+						VolumeMounts: mounts,
+						SecurityContext: &corev1.SecurityContext{
+							AllowPrivilegeEscalation: ptrTo(false),
+							ReadOnlyRootFilesystem:   ptrTo(true),
+							Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+						},
+					}},
+					Volumes: volumes,
+				},
+			},
+		},
+	}
+}
+
+// avoidNodes prefers nodes other than the named ones: a playbook may restart the
+// container runtime of the hosts it configures. It is only a preference, so that a
+// cluster made of nothing but these hosts still works.
+func avoidNodes(names []string) *corev1.Affinity {
+	var fields []corev1.NodeSelectorRequirement
+	for _, name := range names {
+		fields = append(fields, corev1.NodeSelectorRequirement{
+			Key: metav1.ObjectNameField, Operator: corev1.NodeSelectorOpNotIn, Values: []string{name},
+		})
+	}
+	return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+		PreferredDuringSchedulingIgnoredDuringExecution: []corev1.PreferredSchedulingTerm{{
+			Weight: 100, Preference: corev1.NodeSelectorTerm{MatchFields: fields},
+		}},
+	}}
+}
+
+// follow looks at the current run's Job and records its result once it has finished.
+// It reports whether the Job exists.
+func (r *HostConfigReconciler) follow(ctx context.Context, hc *v1alpha1.HostConfig) (bool, error) {
+	run := hc.Status.CurrentRun
+	var job batchv1.Job
+	if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: run.JobName}, &job); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	finished, reason := jobFinished(&job)
+	if !finished {
+		return true, nil
+	}
+	results, err := r.results(ctx, &job)
+	if err != nil {
+		return true, err
+	}
+	now := metav1.NewTime(r.now())
+	var failed []string
+	for i := range hc.Status.Hosts {
+		h := &hc.Status.Hosts[i]
+		if !slices.Contains(run.Hosts, h.Name) {
+			continue
+		}
+		h.LastRunTime, h.ConfigHash, h.Message = &now, run.ConfigHash, ""
+		if results[h.Name] == ansible.ResultOK {
+			h.State = v1alpha1.HostConfigured
+			continue
+		}
+		h.State = v1alpha1.HostFailed
+		switch results[h.Name] {
+		case ansible.ResultUnreachable:
+			h.Message = "couldn't connect over SSH"
+		case ansible.ResultFailed:
+			h.Message = "a task failed"
+		default:
+			h.Message = fmt.Sprintf("the run ended without a result (%s)", reason)
+		}
+		h.Message += fmt.Sprintf("; see: kubectl -n %s logs job/%s", r.Namespace, run.JobName)
+		failed = append(failed, h.Name)
+	}
+	if len(failed) > 0 {
+		r.event(hc, warning, "RunFailed", "Job %s failed on %s", run.JobName, strings.Join(failed, ", "))
+	} else {
+		r.event(hc, normal, "RunSucceeded", "Job %s configured %s", run.JobName, strings.Join(run.Hosts, ", "))
+	}
+	return true, r.endRun(ctx, hc)
+}
+
+// endRun deletes the run's Secrets; the Job and its logs stay for a day.
+func (r *HostConfigReconciler) endRun(ctx context.Context, hc *v1alpha1.HostConfig) error {
+	run := hc.Status.CurrentRun
+	stale := []types.NamespacedName{{Namespace: r.Namespace, Name: run.JobName}}
+	if run.BootstrapTokenID != "" {
+		stale = append(stale, types.NamespacedName{Namespace: metav1.NamespaceSystem, Name: tokenSecretName(run.BootstrapTokenID)})
+	}
+	for _, key := range stale {
+		s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}}
+		if err := r.Delete(ctx, s); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("deleting Secret %s: %w", key, err)
+		}
+	}
+	hc.Status.CurrentRun = nil
+	return nil
+}
+
+func jobFinished(job *batchv1.Job) (bool, string) {
+	for _, c := range job.Status.Conditions {
+		if c.Status == corev1.ConditionTrue && (c.Type == batchv1.JobComplete || c.Type == batchv1.JobFailed) {
+			return true, c.Reason
+		}
+	}
+	return false, ""
+}
+
+// results reads each host's result from the Job's last pod that left one.
+func (r *HostConfigReconciler) results(ctx context.Context, job *batchv1.Job) (map[string]string, error) {
+	var pods corev1.PodList
+	if err := r.Reader.List(ctx, &pods, client.InNamespace(r.Namespace), client.MatchingLabels{batchv1.JobNameLabel: job.Name}); err != nil {
+		return nil, fmt.Errorf("listing the pods of Job %s: %w", job.Name, err)
+	}
+	slices.SortFunc(pods.Items, func(a, b corev1.Pod) int { return b.CreationTimestamp.Compare(a.CreationTimestamp.Time) })
+	for _, pod := range pods.Items {
+		for _, c := range pod.Status.ContainerStatuses {
+			if t := c.State.Terminated; t != nil && t.Message != "" {
+				return ansible.ParseResults(t.Message), nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+// summarize returns the Ready condition and when to look again.
+func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostConfig) (time.Duration, metav1.Condition, error) {
+	var failed, nodes []string
+	for i := range hc.Status.Hosts {
+		h := &hc.Status.Hosts[i]
+		h.NodeReady = nil
+		if hc.Spec.KubeadmJoin != nil && h.State == v1alpha1.HostConfigured {
+			ready, err := r.nodeReady(ctx, h.Name)
+			if err != nil {
+				return 0, metav1.Condition{}, err
+			}
+			h.NodeReady = &ready
+			if !ready {
+				nodes = append(nodes, h.Name)
+			}
+		}
+		if h.State == v1alpha1.HostFailed {
+			failed = append(failed, h.Name+": "+h.Message)
+		}
+	}
+	run := hc.Status.CurrentRun
+	switch {
+	case run != nil:
+		// The Job is watched; this only covers a missed event.
+		return time.Minute, notReady(v1alpha1.ReasonRunning, "Job %s is configuring %s", run.JobName, strings.Join(run.Hosts, ", ")), nil
+	case len(failed) > 0:
+		return min(hostRetry, r.ResyncPeriod), notReady(v1alpha1.ReasonHostFailed, "%s", strings.Join(failed, "; ")), nil
+	case len(hc.Status.Hosts) == 0:
+		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "the VMNodePool has no Ready VMs yet"), nil
+	case len(nodes) > 0:
+		return nodeRequeue, notReady(v1alpha1.ReasonNodesNotReady, "joined, but these nodes aren't Ready: %s", strings.Join(nodes, ", ")), nil
+	}
+	return r.ResyncPeriod, metav1.Condition{
+		Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonReady,
+		Message: fmt.Sprintf("%d host(s) configured", len(hc.Status.Hosts)),
+	}, nil
+}
+
+func (r *HostConfigReconciler) nodeReady(ctx context.Context, name string) (bool, error) {
+	var node corev1.Node
+	if err := r.Reader.Get(ctx, types.NamespacedName{Name: name}, &node); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	for _, c := range node.Status.Conditions {
+		if c.Type == corev1.NodeReady {
+			return c.Status == corev1.ConditionTrue, nil
+		}
+	}
+	return false, nil
+}
+
+func (r *HostConfigReconciler) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+func (r *HostConfigReconciler) event(hc *v1alpha1.HostConfig, eventType, reason, format string, args ...any) {
+	if r.Recorder != nil {
+		r.Recorder.Eventf(hc, nil, eventType, reason, reason, format, args...)
+	}
+}
+
+// forNodePool maps a VMNodePool to the HostConfigs that configure its VMs.
+func (r *HostConfigReconciler) forNodePool(ctx context.Context, obj client.Object) []reconcile.Request {
+	var list v1alpha1.HostConfigList
+	if err := r.List(ctx, &list); err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, "listing HostConfigs", "vmNodePool", obj.GetName())
+		return nil
+	}
+	var reqs []reconcile.Request
+	for _, hc := range list.Items {
+		if ref := hc.Spec.VMNodePoolRef; ref != nil && ref.Name == obj.GetName() {
+			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Name: hc.Name}})
+		}
+	}
+	return reqs
+}
+
+// SetupWithManager registers the reconciler.
+func (r *HostConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		// The rerun annotation asks for another run.
+		For(&v1alpha1.HostConfig{}, builder.WithPredicates(predicate.Or[client.Object](
+			predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{},
+		))).
+		Owns(&batchv1.Job{}).
+		Watches(&v1alpha1.VMNodePool{}, handler.EnqueueRequestsFromMapFunc(r.forNodePool)).
+		Named("hostconfig").
+		Complete(r)
+}

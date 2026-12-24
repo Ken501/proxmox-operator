@@ -1,0 +1,126 @@
+- name: Join the Kubernetes cluster
+  hosts: all
+  gather_facts: true
+  tasks:
+    # kubeadm writes this file when a node joins, so joined hosts are left alone
+    - name: Check whether the host already joined
+      ansible.builtin.stat:
+        path: /etc/kubernetes/kubelet.conf
+      register: pvekit_joined
+
+    - name: Prepare the host
+      when: pvekit_install_packages and not pvekit_joined.stat.exists
+      block:
+        - name: Check the distribution
+          ansible.builtin.assert:
+            that: ansible_facts['os_family'] == 'Debian'
+            fail_msg: installPackages supports Debian and Ubuntu; set it to false and install containerd, kubeadm and kubelet with a playbook
+
+        - name: Turn swap off
+          ansible.builtin.command: swapoff -a
+          changed_when: false
+
+        - name: Keep swap off after a reboot
+          ansible.builtin.replace:
+            path: /etc/fstab
+            regexp: '^([^#\n]\S*\s+\S+\s+swap\s.*)$'
+            replace: '# \1'
+
+        - name: Load the kernel modules at boot
+          ansible.builtin.copy:
+            dest: /etc/modules-load.d/pvekit-kubernetes.conf
+            content: "overlay\nbr_netfilter\n"
+            mode: "0644"
+
+        - name: Load the kernel modules now
+          ansible.builtin.command: modprobe -a overlay br_netfilter
+          changed_when: false
+
+        - name: Set the network sysctls
+          ansible.builtin.copy:
+            dest: /etc/sysctl.d/99-pvekit-kubernetes.conf
+            content: |
+              net.bridge.bridge-nf-call-iptables = 1
+              net.bridge.bridge-nf-call-ip6tables = 1
+              net.ipv4.ip_forward = 1
+            mode: "0644"
+
+        - name: Apply the sysctls
+          ansible.builtin.command: sysctl -p /etc/sysctl.d/99-pvekit-kubernetes.conf
+          changed_when: false
+
+        - name: Install containerd
+          ansible.builtin.apt:
+            name: [containerd, ca-certificates, gpg]
+            update_cache: true
+            lock_timeout: 300
+
+        - name: Create the containerd configuration directory
+          ansible.builtin.file:
+            path: /etc/containerd
+            state: directory
+            mode: "0755"
+
+        # kubeadm clusters use the systemd cgroup driver
+        - name: Configure containerd
+          ansible.builtin.shell: containerd config default | sed 's/SystemdCgroup = false/SystemdCgroup = true/' > /etc/containerd/config.toml
+          changed_when: true
+
+        - name: Restart containerd
+          ansible.builtin.systemd_service:
+            name: containerd
+            state: restarted
+            enabled: true
+
+        - name: Create the keyring directory
+          ansible.builtin.file:
+            path: /etc/apt/keyrings
+            state: directory
+            mode: "0755"
+
+        - name: Add the Kubernetes package key
+          ansible.builtin.get_url:
+            url: "https://pkgs.k8s.io/core:/stable:/{{ pvekit_kubernetes_minor }}/deb/Release.key"
+            dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
+            mode: "0644"
+
+        - name: Add the Kubernetes packages
+          ansible.builtin.copy:
+            dest: /etc/apt/sources.list.d/kubernetes.list
+            content: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.asc] https://pkgs.k8s.io/core:/stable:/{{ pvekit_kubernetes_minor }}/deb/ /\n"
+            mode: "0644"
+
+        - name: Install kubeadm and kubelet
+          ansible.builtin.apt:
+            name: [kubeadm, kubelet]
+            update_cache: true
+            lock_timeout: 300
+
+        - name: Hold their versions
+          ansible.builtin.command: apt-mark hold kubeadm kubelet
+          changed_when: false
+
+        - name: Start kubelet at boot
+          ansible.builtin.systemd_service:
+            name: kubelet
+            enabled: true
+
+    - name: Join
+      when: not pvekit_joined.stat.exists
+      block:
+        - name: Write the join configuration
+          ansible.builtin.copy:
+            dest: /etc/kubernetes/pvekit-join.json
+            content: "{{ pvekit_join | combine({'nodeRegistration': {'name': inventory_hostname}}, recursive=true) | to_json }}"
+            mode: "0600"
+          no_log: true
+
+        - name: Run kubeadm join
+          ansible.builtin.command: kubeadm join --config /etc/kubernetes/pvekit-join.json
+          args:
+            creates: /etc/kubernetes/kubelet.conf
+      always:
+        - name: Delete the join configuration
+          ansible.builtin.file:
+            path: /etc/kubernetes/pvekit-join.json
+            state: absent

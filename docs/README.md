@@ -23,6 +23,12 @@ scheduled.
   network, cloud-init, joining Kubernetes).
 - [VMNodePool](concepts/vmnodepool.md): pools of VMs (size, placement, replicas, limits,
   scaling).
+- [HostConfig](concepts/hostconfig.md): configures VMs and other machines over SSH with
+  Ansible, and joins them to the cluster.
+
+**Guides**
+
+- [Join machines to the cluster](guides/join-hosts.md) with a HostConfig, step by step.
 
 **Reference**
 
@@ -53,7 +59,10 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | Cloud-init: merges `userData` with hostname, user and SSH keys, delivers it as a NoCloud ISO | Done |
 | Deleting a VMNodePool deletes its VMs and ISOs (finalizer) | Done |
 | VM addresses from the QEMU guest agent; a VM is Ready once the agent answers | Done |
-| Joining VMs to Kubernetes with kubeadm | Planned |
+| HostConfig: configures hosts over SSH with Ansible, in Jobs | Done |
+| HostConfig: joins hosts and a VMNodePool's VMs to the cluster with kubeadm | Done |
+| Joining VMs through cloud-init (`CloudInitConfig.spec.kubernetes`) | Planned |
+| Draining and deleting the Node when its VM is deleted | Planned |
 | Adding VMs for pending pods, removing empty ones | Planned |
 
 The concept pages describe the full design and say where a behaviour is still planned.

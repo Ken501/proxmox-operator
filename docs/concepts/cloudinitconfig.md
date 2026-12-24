@@ -177,7 +177,8 @@ digits and `_ . + -`.
 
 ## Joining Kubernetes
 
-> **Status:** planned. Today the field is validated and stored.
+> **Status:** planned. Today the field is validated and stored. To join VMs to the
+> cluster now, use a [HostConfig](hostconfig.md#joining-the-cluster).
 
 With `kubernetes` set, the operator turns each VM into a node with `kubeadm join`:
 
