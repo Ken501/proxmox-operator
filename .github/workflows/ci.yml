@@ -22,7 +22,7 @@ jobs:
     name: Generate, lint and test
     runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER) || 'ubuntu-latest' }}
     container:
-      image: public.ecr.aws/docker/library/golang:1.27
+      image: mirror.gcr.io/library/golang:1.27
     timeout-minutes: 30
     defaults:
       run:
@@ -69,7 +69,7 @@ jobs:
     name: Image
     runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER) || 'ubuntu-latest' }}
     container:
-      image: public.ecr.aws/docker/library/docker:29
+      image: mirror.gcr.io/library/docker:29
     timeout-minutes: 20
     permissions:
       contents: read

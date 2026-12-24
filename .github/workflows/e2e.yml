@@ -30,7 +30,7 @@ jobs:
       (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'e2e'))))
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     container:
-      image: public.ecr.aws/docker/library/golang:1.27
+      image: mirror.gcr.io/library/golang:1.27
     timeout-minutes: 90
     defaults:
       run:
