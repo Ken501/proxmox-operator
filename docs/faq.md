@@ -1,0 +1,52 @@
+# Frequently asked questions
+
+**Can it damage VMs I made myself?**
+Not with the [recommended setup](getting-started/proxmox-setup.md): its token can only
+change VMs in its own Proxmox pool, and it only deletes VMs whose description names your
+cluster and one of its VMNodePools.
+
+**What happens to my VMs if the operator stops, or I uninstall it?**
+They keep running. Only deleting a VMNodePool, or scaling it down, deletes VMs.
+
+**Can the operator run in the cluster whose nodes it creates?**
+Yes, that's the normal setup. The chart keeps its pod off the nodes of its own
+VMNodePools, so you need at least one other node.
+
+**Do I need Kubernetes nodes at all? I only want VMs.**
+You need a cluster to run the operator in, but the VMs can be for anything. Use a
+VMNodePool without a HostConfig.
+
+**Can a HostConfig configure machines that aren't Proxmox VMs?**
+Yes: any machine with SSH, Python 3 and passwordless sudo. The operator itself still needs
+a Proxmox configuration to start.
+
+**Why Ansible, and why in Jobs?**
+Ansible already has modules for almost everything you'd do on a server, and many people
+know it. A Job per run keeps SSH keys and long-running work out of the operator's own
+process, and gives each run its own log.
+
+**Does it work with k3s, RKE2 or Talos?**
+VMNodePools and playbooks do. `kubeadmJoin` doesn't: those have their own ways to join. For
+k3s and RKE2 you can write a playbook that runs their installer.
+
+**Can it create control-plane nodes?**
+No, only workers.
+
+**Can VMs have static addresses?**
+Not through the operator: VMs use DHCP. Reservations in your DHCP server need the VM's MAC
+address, which is new for every VM.
+
+**Can VMs in one VMNodePool have different sizes?**
+No. Create one VMNodePool per size; they can share a CloudInitConfig.
+
+**I changed the CloudInitConfig. Why didn't my VMs change?**
+Cloud-init runs on first boot only. See
+[Upgrades](operations.md#upgrades) for replacing VMs, or use a HostConfig for settings that
+should follow changes.
+
+**Does it scale automatically?**
+Not yet. See the [roadmap](../ROADMAP.md).
+
+**Is it a CNCF project?**
+No. It follows practices the [CNCF](https://www.cncf.io) recommends, but it isn't part of or
+endorsed by it.

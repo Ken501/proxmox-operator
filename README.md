@@ -74,6 +74,9 @@ Scaling for pending pods is next. The
    VMNodePool.
 4. [Join machines to the cluster](docs/guides/join-hosts.md) with a HostConfig.
 
+New to operators or Proxmox? Start with the [Introduction](docs/introduction.md) and the
+[Tutorial](docs/getting-started/tutorial.md).
+
 The [documentation](docs/README.md) covers the concepts, every field of the resources,
 configuration and [security](docs/security.md): the operator's pod meets the
 **restricted** Pod Security Standard, runs as any non-root UID/GID, and its Proxmox
@@ -81,7 +84,9 @@ token is scoped to one resource pool.
 
 ## Contributing
 
-Issues and pull requests are welcome. [docs/development.md](docs/development.md) explains
+Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[roadmap](ROADMAP.md). Report vulnerabilities [privately](SECURITY.md).
+[docs/development.md](docs/development.md) explains
 how to build, test and change the API.
 
 ## Versioning
