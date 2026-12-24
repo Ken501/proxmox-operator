@@ -6,14 +6,30 @@ describe *how* VMs are built once, describe pools of VMs, and the operator keeps
 pools at the right size, including adding nodes to your cluster when pods can't be
 scheduled.
 
+## Where to start
+
+| You want to | Read |
+|---|---|
+| understand what this is, from zero | [Introduction](introduction.md) |
+| know what you manage and what the operator manages | [Plan your cluster](getting-started/plan-your-cluster.md) |
+| try it, step by step | [Tutorial](getting-started/tutorial.md) |
+| install it, knowing Kubernetes and Proxmox | [Install the operator](getting-started/installation.md) |
+| look up a word | [Glossary](glossary.md) |
+| fix something | [Troubleshooting](troubleshooting.md) |
+
 ## Contents
 
 **Getting started**
+
+- [Plan your cluster](getting-started/plan-your-cluster.md): who manages what, where the
+  operator runs, addresses, and replacing workers you already have.
 
 1. [Prepare Proxmox](getting-started/proxmox-setup.md): a least-privilege user, its API
    token and the storage the operator needs.
 2. [Install the operator](getting-started/installation.md) with Helm.
 3. [Quickstart](getting-started/quickstart.md): your first CloudInitConfig and VMNodePool.
+4. [Tutorial](getting-started/tutorial.md): all of it in one go, up to working Kubernetes
+   nodes.
 
 **Concepts**
 
@@ -39,12 +55,17 @@ scheduled.
 
 **Operating**
 
+- [Operations](operations.md): health, metrics, backup, upgrades, rotating credentials.
+- [Troubleshooting](troubleshooting.md): symptoms and fixes.
+- [FAQ](faq.md)
 - [Security](security.md): the pod's security defaults, running as another UID/GID,
   Pod Security enforcement, and how the Proxmox token is protected.
 
 **Contributing**
 
+- [Contributing](../CONTRIBUTING.md): how to report, suggest and change things.
 - [Development](development.md): building, testing, generating code and docs, releases.
+- [Roadmap](../ROADMAP.md) and [governance](../GOVERNANCE.md)
 
 ## Project status
 

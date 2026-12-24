@@ -183,7 +183,8 @@ is dropped, a `CreateFailed` event says why, and the node pool waits before tryi
 
 To remove a VM it powers it off (it is about to be destroyed), destroys it with its
 disks, and deletes its ISO. When scaling down it removes failed VMs first, then VMs
-not ready yet, then the newest.
+not ready yet, then the newest. It doesn't drain Kubernetes nodes yet: drain the newest
+ones yourself first.
 
 A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replaced.
 
