@@ -26,6 +26,7 @@ const (
 	ReasonNodeNotFound            = "NodeNotFound"
 	ReasonProvisioning            = "Provisioning"
 	ReasonLimitReached            = "LimitReached"
+	ReasonProxmoxNodeOffline      = "ProxmoxNodeOffline"
 	ReasonVMFailed                = "VMFailed"
 	ReasonDeleting                = "Deleting"
 	ReasonVMNodePoolNotFound      = "VMNodePoolNotFound"

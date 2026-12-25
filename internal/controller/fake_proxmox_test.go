@@ -213,6 +213,9 @@ func (f *fakeProxmox) VMConfig(_ context.Context, node string, vmid int) (proxmo
 	if err := f.call("VMConfig %d", vmid); err != nil {
 		return nil, err
 	}
+	if !online(f.nodes, node) {
+		return nil, &proxmox.APIError{Method: "GET", Path: "/nodes/" + node, StatusCode: 595, Message: "No route to host"}
+	}
 	v, err := f.vm(node, vmid)
 	if err != nil {
 		return nil, err
