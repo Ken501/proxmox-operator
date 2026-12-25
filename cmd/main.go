@@ -59,7 +59,10 @@ func main() {
 	flag.StringVar(&scheduling, "job-scheduling", "{}", "Where HostConfig Jobs may run: a JSON object with the nodeSelector and tolerations of their pods.")
 	// The errors name what failed; a stack trace of the framework adds nothing. The flag
 	// --zap-stacktrace-level brings it back.
-	opts := zap.Options{StacktraceLevel: zapcore.PanicLevel}
+	opts := zap.Options{
+		StacktraceLevel:      zapcore.PanicLevel,
+		EncoderConfigOptions: []zap.EncoderConfigOption{func(c *zapcore.EncoderConfig) { c.EncodeLevel = encodeLevel }},
+	}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 
@@ -94,6 +97,7 @@ func main() {
 		os.Exit(1)
 	}
 	restCfg := ctrl.GetConfigOrDie()
+	restCfg.WarningHandlerWithContext = debugWarnings{}
 	mgr, err := ctrl.NewManager(restCfg, ctrl.Options{
 		// The operator may only see Jobs in its own namespace.
 		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
@@ -123,7 +127,7 @@ func main() {
 		log.Error(err, "unable to read the cluster's identity")
 		os.Exit(1)
 	}
-	log.Info("managing VMs", "pool", pool, "vmidRange", vmidRange, "clusterID", clusterID)
+	log.Info("managing VMs", "pool", pool, "vmidRange", vmidRange, "maxNewVMs", maxNewVMs, "vmReadyTimeout", readyTimeout.String(), "resyncPeriod", resyncPeriod.String(), "clusterID", clusterID)
 	if err := (&controller.VMNodePoolReconciler{
 		Client:         mgr.GetClient(),
 		Proxmox:        pve,
@@ -216,4 +220,24 @@ func checkProxmox(ctx context.Context, pve *proxmox.Client) {
 		return
 	}
 	log.Info("connected to Proxmox VE", "version", v.Version)
+}
+
+// encodeLevel names the levels below debug "trace": zap would write "Level(-2)", which
+// Loki and other log tools don't recognise.
+func encodeLevel(l zapcore.Level, enc zapcore.PrimitiveArrayEncoder) {
+	if l < zapcore.DebugLevel {
+		enc.AppendString("trace")
+		return
+	}
+	zapcore.LowercaseLevelEncoder(l, enc)
+}
+
+// debugWarnings logs the Kubernetes API's warnings, for example of admission policies, at
+// debug: they come with every request they apply to.
+type debugWarnings struct{}
+
+func (debugWarnings) HandleWarningHeaderWithContext(ctx context.Context, code int, _, message string) {
+	if code == 299 && message != "" {
+		ctrl.LoggerFrom(ctx).V(1).Info("Kubernetes API warning: " + message)
+	}
 }

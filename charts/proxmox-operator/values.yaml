@@ -52,8 +52,10 @@ vmReadyTimeout: 30m
 # storage: use 1 when it's slow or shared with busy VMs.
 maxNewVMs: 3
 
-# -- Log level: debug, info or error.
+# -- Log level: error, info, debug, or trace to log every Proxmox request.
 logLevel: info
+# -- Log format: json, or console for people reading it directly.
+logFormat: json
 
 serviceAccount:
   create: true

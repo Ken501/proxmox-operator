@@ -107,6 +107,7 @@ func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, nil // its Jobs and Secrets are garbage collected
 	}
 
+	before := slices.Clone(hc.Status.Conditions)
 	after, cond, err := r.reconcile(ctx, &hc)
 	if apierrors.IsConflict(err) {
 		// The cache is behind: start over with the current object.
@@ -136,6 +137,7 @@ func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	} else if uerr != nil || err != nil {
 		return ctrl.Result{}, errors.Join(err, uerr)
 	}
+	logConditions(ctx, before, hc.Status.Conditions)
 	return ctrl.Result{RequeueAfter: after}, nil
 }
 
@@ -362,7 +364,7 @@ func (r *HostConfigReconciler) createRun(ctx context.Context, hc *v1alpha1.HostC
 	if err := r.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("creating Job %s: %w", job.Name, err)
 	}
-	r.event(hc, normal, "RunStarted", "Job %s configures %s", job.Name, strings.Join(run.Hosts, ", "))
+	r.event(ctx, hc, normal, "RunStarted", "Job %s configures %s", job.Name, strings.Join(run.Hosts, ", "))
 	return nil
 }
 
@@ -516,11 +518,12 @@ func (r *HostConfigReconciler) follow(ctx context.Context, hc *v1alpha1.HostConf
 		}
 		h.Message += fmt.Sprintf("; see: kubectl -n %s logs job/%s", r.Namespace, run.JobName)
 		failed = append(failed, h.Name)
+		ctrl.LoggerFrom(ctx).Info("host failed: "+h.Message, "host", h.Name, "address", h.Address, "job", run.JobName)
 	}
 	if len(failed) > 0 {
-		r.event(hc, warning, "RunFailed", "Job %s failed on %s", run.JobName, strings.Join(failed, ", "))
+		r.event(ctx, hc, warning, "RunFailed", "Job %s failed on %s", run.JobName, strings.Join(failed, ", "))
 	} else {
-		r.event(hc, normal, "RunSucceeded", "Job %s configured %s", run.JobName, strings.Join(run.Hosts, ", "))
+		r.event(ctx, hc, normal, "RunSucceeded", "Job %s configured %s", run.JobName, strings.Join(run.Hosts, ", "))
 	}
 	return true, r.endRun(ctx, hc)
 }
@@ -664,7 +667,13 @@ func (r *HostConfigReconciler) now() time.Time {
 	return time.Now()
 }
 
-func (r *HostConfigReconciler) event(hc *v1alpha1.HostConfig, eventType, reason, format string, args ...any) {
+// event records an event of a run on the HostConfig, and logs it.
+func (r *HostConfigReconciler) event(ctx context.Context, hc *v1alpha1.HostConfig, eventType, reason, format string, args ...any) {
+	log := ctrl.LoggerFrom(ctx)
+	if run := hc.Status.CurrentRun; run != nil {
+		log = log.WithValues("job", run.JobName)
+	}
+	log.Info(fmt.Sprintf(format, args...), "reason", reason)
 	if r.Recorder != nil {
 		r.Recorder.Eventf(hc, nil, eventType, reason, reason, format, args...)
 	}

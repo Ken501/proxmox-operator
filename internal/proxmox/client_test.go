@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/go-logr/logr"
+	"github.com/go-logr/logr/funcr"
 )
 
 func TestNewClientValidatesConfig(t *testing.T) {
@@ -102,5 +106,45 @@ func TestIntUnmarshal(t *testing.T) {
 	var i Int
 	if err := json.Unmarshal([]byte(`"abc"`), &i); err == nil {
 		t.Error("Unmarshal(\"abc\") succeeded, want an error")
+	}
+}
+
+// The log names each request, but never its parameters or the token.
+func TestRequestLog(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	})
+	for verbosity, want := range map[int][]string{
+		0: nil,
+		1: {`"method"="POST" "path"="/nodes/pve1/qemu/100/config" "status"=403`},
+		2: {`"method"="POST"`, `"method"="GET" "path"="/cluster/resources" "status"=200`},
+	} {
+		var lines []string
+		log := funcr.New(func(_, args string) { lines = append(lines, args) }, funcr.Options{Verbosity: verbosity})
+		ctx := logr.NewContext(context.Background(), log)
+		if _, err := c.Resources(ctx, ResourceVM); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.UpdateVMConfig(ctx, "pve1", 100, url.Values{"cipassword": {"hunter2"}}); err == nil {
+			t.Fatal("no error for a 403")
+		}
+		got := strings.Join(lines, "\n")
+		if len(lines) != len(want) {
+			t.Errorf("verbosity %d: %d lines, want %d:\n%s", verbosity, len(lines), len(want), got)
+		}
+		for _, w := range want {
+			if !strings.Contains(got, w) {
+				t.Errorf("verbosity %d: no %s in:\n%s", verbosity, w, got)
+			}
+		}
+		for _, secret := range []string{"s3cret", "hunter2", "cipassword"} {
+			if strings.Contains(got, secret) {
+				t.Errorf("the log has %q:\n%s", secret, got)
+			}
+		}
 	}
 }
