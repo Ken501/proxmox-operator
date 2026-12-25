@@ -38,6 +38,7 @@ func main() {
 		leaderElect  bool
 		resyncPeriod time.Duration
 		readyTimeout time.Duration
+		maxNewVMs    int
 		pool         string
 		vmidRange    string
 		namespace    string
@@ -49,6 +50,7 @@ func main() {
 	flag.BoolVar(&leaderElect, "leader-elect", false, "Elect a leader, so that only one replica reconciles at a time.")
 	flag.DurationVar(&resyncPeriod, "proxmox-resync-period", 5*time.Minute, "How often objects are checked against Proxmox again when nothing changed in Kubernetes.")
 	flag.DurationVar(&readyTimeout, "vm-ready-timeout", controller.DefaultVMReadyTimeout, "How long a new VM may take to report an address before it counts as failed.")
+	flag.IntVar(&maxNewVMs, "max-new-vms", controller.DefaultMaxNewVMs, "How many VMs of a VMNodePool are created and booted at the same time.")
 	flag.StringVar(&pool, "proxmox-pool", "proxmox-operator", "Proxmox resource pool the operator creates its VMs in.")
 	flag.StringVar(&vmidRange, "vmid-range", "", "VMIDs for new VMs, as MIN-MAX. Empty uses the next free VMID.")
 	flag.StringVar(&namespace, "namespace", os.Getenv("POD_NAMESPACE"), "The operator's namespace, where HostConfigs run and find their Secrets and ConfigMaps. Defaults to $POD_NAMESPACE.")
@@ -128,6 +130,7 @@ func main() {
 		VMIDs:          vmids,
 		ClusterID:      clusterID,
 		VMReadyTimeout: readyTimeout,
+		MaxNewVMs:      maxNewVMs,
 	}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "unable to set up the controller", "controller", "VMNodePool")
 		os.Exit(1)

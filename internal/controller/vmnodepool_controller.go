@@ -36,8 +36,8 @@ const (
 	// cloneGrace is how long a VMID recorded for a clone may stay free before the
 	// clone counts as never started.
 	cloneGrace = 30 * time.Second
-	// maxCreating is how many VMs of one node pool are created at the same time.
-	maxCreating = 3
+	// DefaultMaxNewVMs is the default of MaxNewVMs.
+	DefaultMaxNewVMs = 3
 	// busyRequeue is how soon a node pool with VMs in flight is checked again.
 	busyRequeue = 5 * time.Second
 	// shortTask bounds waits for a cloud-init ISO's upload or deletion.
@@ -75,6 +75,9 @@ type VMNodePoolReconciler struct {
 	// through its QEMU guest agent before it counts as failed. Zero means
 	// DefaultVMReadyTimeout.
 	VMReadyTimeout time.Duration
+	// MaxNewVMs is how many VMs of a node pool are created and booted at the same time,
+	// since both load the storage. Zero means DefaultMaxNewVMs.
+	MaxNewVMs int
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
 

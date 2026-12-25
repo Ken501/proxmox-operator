@@ -249,10 +249,14 @@ func (p *pass) scale(ctx context.Context) {
 		p.limit = fmt.Sprintf("waiting until %s to create VMs after a failure", b.until.Format(time.RFC3339))
 		return
 	}
-	creating := 0
+	maxNew := p.MaxNewVMs
+	if maxNew == 0 {
+		maxNew = DefaultMaxNewVMs
+	}
+	starting := 0
 	for _, e := range vms {
-		if e.Phase == v1alpha1.VMPhaseCreating {
-			creating++
+		if e.Phase == v1alpha1.VMPhaseCreating || e.Phase == v1alpha1.VMPhaseStarting {
+			starting++
 		}
 	}
 	taken := map[int]bool{}
@@ -262,7 +266,7 @@ func (p *pass) scale(ctx context.Context) {
 	for _, e := range vms {
 		taken[int(e.VMID)] = true
 	}
-	for ; missing > 0 && creating < maxCreating; missing-- {
+	for ; missing > 0 && starting < maxNew; missing-- {
 		if msg := p.exceedsLimits(); msg != "" {
 			p.limit = msg
 			return
@@ -293,8 +297,11 @@ func (p *pass) scale(ctx context.Context) {
 			Message:   fmt.Sprintf("cloning template %d from %s", tpl.VMID, tpl.Node),
 		})
 		p.newVMs[name] = tpl
-		creating++
+		starting++
 		p.busy = true
+	}
+	if missing > 0 {
+		p.busy = true // the rest follow as soon as these are up
 	}
 }
 

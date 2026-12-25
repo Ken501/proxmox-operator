@@ -682,3 +682,33 @@ func TestVMNodePoolRequestTimeout(t *testing.T) {
 	}
 	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
 }
+
+// With MaxNewVMs 1, a VM is only created once the one before it is up.
+func TestVMNodePoolMaxNewVMs(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone, pve.agentDown = true, true
+	r := newNodePoolReconciler(pve)
+	r.MaxNewVMs = 1
+	cic := readyConfig(t, pve, "one-config", nil)
+	nodePool := validVMNodePool("one", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(2))
+	create(t, nodePool)
+	for range 4 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	if n := pve.clones(); n != 1 {
+		t.Fatalf("clones = %d while the first VM boots, want 1", n)
+	}
+	pve.agentDown = false
+	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: nodePool.Name}})
+	if err != nil || res.RequeueAfter != busyRequeue {
+		t.Errorf("requeue after %s, %v once the first VM is up; want %s for the second", res.RequeueAfter, err, busyRequeue)
+	}
+	for range 5 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	if n := pve.clones(); n != 2 {
+		t.Errorf("clones = %d after the first VM is up, want 2", n)
+	}
+	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
+}

@@ -48,6 +48,10 @@ resyncPeriod: 5m
 # as Failed. The operator keeps checking it either way. Raise it on slow storage.
 vmReadyTimeout: 30m
 
+# -- How many VMs of a VMNodePool are created and booted at the same time. Both load the
+# storage: use 1 when it's slow or shared with busy VMs.
+maxNewVMs: 3
+
 # -- Log level: debug, info or error.
 logLevel: info
 

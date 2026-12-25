@@ -66,7 +66,7 @@ func load(t *testing.T) (settings, proxmox.Config) {
 		bridge:     envOr("E2E_BRIDGE", "vmbr0"),
 		pool:       envOr("E2E_POOL", "proxmox-operator"),
 		// Cloning, booting and installing the guest agent.
-		timeout: 20 * time.Minute,
+		timeout: 40 * time.Minute,
 	}
 	if v := os.Getenv("E2E_VLAN"); v != "" {
 		n, err := strconv.Atoi(v)
