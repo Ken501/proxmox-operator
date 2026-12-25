@@ -343,7 +343,7 @@ func (p *pass) exceedsLimits() string {
 		return fmt.Sprintf("limits.cores %d reached (%d in use, a VM has %d)", *l.Cores, res.Cores, vm.Cores)
 	}
 	if l.Memory != nil {
-		total := res.Memory
+		total := res.Memory.DeepCopy()
 		total.Add(vm.Memory)
 		if total.Cmp(*l.Memory) > 0 {
 			return fmt.Sprintf("limits.memory %s reached (%s in use, a VM has %s)", l.Memory.String(), res.Memory.String(), vm.Memory.String())
