@@ -214,7 +214,8 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 						address = h.Address
 					}
 				}
-				in.hosts = append(in.hosts, ansible.Host{Name: vm.Name, Address: address, Port: 22})
+				labels := vmLabels(&pool, vm, pool.Spec.VM.Cores, mib(pool.Spec.VM.Memory))
+				in.hosts = append(in.hosts, ansible.Host{Name: vm.Name, Address: address, Port: 22, Labels: formatLabels(labels)})
 			}
 		}
 	}

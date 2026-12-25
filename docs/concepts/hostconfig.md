@@ -213,9 +213,10 @@ With `kubeadmJoin`, for each run the operator:
 5. waits for the Kubernetes node with the host's name to be Ready.
 
 The nodes get `labels`. With `vmNodePoolRef` they also get the pool's
-`kubernetes.labels` and `kubernetes.taints`, and the label
-`pvekit.dev/vmnodepool=<pool>`. Labels and taints are only applied when a host joins:
-later changes don't reach nodes that already joined.
+`kubernetes.labels` and `kubernetes.taints`, and the
+[labels of the operator](vmnodepool.md#kubernetes), such as `pvekit.dev/vmnodepool=<pool>`.
+Your labels and taints are only applied when a host joins: later changes don't reach nodes
+that already joined.
 
 The control plane must be managed by kubeadm, and a network plugin (CNI) must run on new
 nodes, or they never become Ready. Kubernetes doesn't let a kubelet set labels under

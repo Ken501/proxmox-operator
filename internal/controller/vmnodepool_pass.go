@@ -411,19 +411,26 @@ func (p *pass) resources() v1alpha1.PoolResources {
 	var memMiB int64
 	for _, i := range activeVMs(p.nodePool.Status.VMs) {
 		e := p.nodePool.Status.VMs[i]
-		c, m := p.nodePool.Spec.VM.Cores, mib(p.nodePool.Spec.VM.Memory)
-		if obs, ok := p.vms[int(e.VMID)]; ok && managed(obs.cfg) {
-			if v, err := strconv.Atoi(obs.cfg["cores"]); err == nil {
-				c = int32(v) //nolint:gosec // small
-			}
-			if v, err := strconv.ParseInt(obs.cfg["memory"], 10, 64); err == nil {
-				m = v
-			}
-		}
+		c, m := p.size(p.vms[int(e.VMID)])
 		cores += c
 		memMiB += m
 	}
 	return v1alpha1.PoolResources{Cores: cores, Memory: *resource.NewQuantity(memMiB<<20, resource.BinarySI)}
+}
+
+// size returns the cores and the memory in MiB of a VM: from Proxmox when it's configured,
+// otherwise from the spec.
+func (p *pass) size(obs *observedVM) (int32, int64) {
+	cores, memory := p.nodePool.Spec.VM.Cores, mib(p.nodePool.Spec.VM.Memory)
+	if obs != nil && managed(obs.cfg) {
+		if v, err := strconv.Atoi(obs.cfg["cores"]); err == nil {
+			cores = int32(v) //nolint:gosec // small
+		}
+		if v, err := strconv.ParseInt(obs.cfg["memory"], 10, 64); err == nil {
+			memory = v
+		}
+	}
+	return cores, memory
 }
 
 // progress moves each recorded VM forward: configure and start new ones, delete the
@@ -800,6 +807,7 @@ func (p *pass) cleanUp(ctx context.Context, e *v1alpha1.VMStatus) {
 	vol := p.isos[vmid]
 	delete(p.isos, vmid)
 	delete(p.tasks, vmid)
+	delete(p.labelled, vmid)
 	p.mu.Unlock()
 	if vol == "" && p.cic != nil {
 		vol = isoVolume(p.cic.Spec.ISOStorage, e.Name)

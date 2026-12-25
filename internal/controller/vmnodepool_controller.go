@@ -84,12 +84,15 @@ type VMNodePoolReconciler struct {
 	// DrainTimeout is how long the pods of a VM's Kubernetes node may take to leave before
 	// the VM is powered off. Zero neither drains nor deletes nodes.
 	DrainTimeout time.Duration
+	// LabelNodes keeps the labels of the VMs' Kubernetes nodes up to date.
+	LabelNodes bool
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
 
 	mu       sync.Mutex
 	tasks    map[int]vmTask     // VMID → its last task, until it is known to be done
 	isos     map[int]string     // VMID → cloud-init ISO volume, read before deletion
+	labelled map[int]labelled   // VMID → the last check of its node's labels
 	backoffs map[string]backoff // node pool → when creating VMs may be retried
 }
 
@@ -121,7 +124,7 @@ func (r *VMNodePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	r.mu.Lock()
 	if r.tasks == nil {
-		r.tasks, r.isos, r.backoffs = map[int]vmTask{}, map[int]string{}, map[string]backoff{}
+		r.tasks, r.isos, r.labelled, r.backoffs = map[int]vmTask{}, map[int]string{}, map[int]labelled{}, map[string]backoff{}
 	}
 	r.mu.Unlock()
 
@@ -163,6 +166,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		base = nodePool.DeepCopy()
 	}
 	p.progress(ctx)
+	p.labelNodes(ctx)
 	p.setConditions(configCond, p.readyCondition())
 
 	if err := r.patchStatus(ctx, &nodePool, base); err != nil {

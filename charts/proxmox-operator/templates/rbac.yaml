@@ -28,11 +28,17 @@ rules:
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["get"]
+  {{- if or .Values.drainNodes .Values.labelNodes }}
+  # Labels of the VMs' nodes, and cordoning them
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["patch"]
+  {{- end }}
   {{- if .Values.drainNodes }}
   # Draining and deleting the nodes of VMs being deleted
   - apiGroups: [""]
     resources: ["nodes"]
-    verbs: ["patch", "delete"]
+    verbs: ["delete"]
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["list"]

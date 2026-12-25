@@ -49,6 +49,7 @@ func main() {
 		namespace    string
 		ansibleImage string
 		scheduling   string
+		labelNodes   bool
 		notifyType   string
 		notifyEvents string
 		notifyFormat string
@@ -57,6 +58,7 @@ func main() {
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Address the health and readiness probes bind to.")
 	flag.BoolVar(&leaderElect, "leader-elect", false, "Elect a leader, so that only one replica reconciles at a time.")
 	flag.DurationVar(&resyncPeriod, "proxmox-resync-period", 5*time.Minute, "How often objects are checked against Proxmox again when nothing changed in Kubernetes.")
+	flag.BoolVar(&labelNodes, "label-nodes", true, "Keep the labels of the VMs' Kubernetes nodes up to date.")
 	flag.DurationVar(&drainTimeout, "drain-timeout", controller.DefaultDrainTimeout, "How long the pods of a VM's Kubernetes node may take to leave before the VM is deleted. 0 neither drains nor deletes nodes.")
 	flag.DurationVar(&readyTimeout, "vm-ready-timeout", controller.DefaultVMReadyTimeout, "How long a new VM may take to report an address before it counts as failed.")
 	flag.IntVar(&maxNewVMs, "max-new-vms", controller.DefaultMaxNewVMs, "How many VMs of a VMNodePool are created and booted at the same time.")
@@ -181,6 +183,7 @@ func main() {
 		VMReadyTimeout: readyTimeout,
 		MaxNewVMs:      maxNewVMs,
 		DrainTimeout:   drainTimeout,
+		LabelNodes:     labelNodes,
 	}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "unable to set up the controller", "controller", "VMNodePool")
 		os.Exit(1)

@@ -142,12 +142,50 @@ nodes (see [CloudInitConfig → template](cloudinitconfig.md#template-required))
 ### `kubernetes`
 
 Labels and taints of the nodes the VMs register as, applied when a
-[HostConfig](hostconfig.md#joining-the-cluster) joins them. The operator also adds:
+[HostConfig](hostconfig.md#joining-the-cluster) joins them. Every node also gets these labels
+of the operator:
 
-| Label | Value |
-|---|---|
-| `pvekit.dev/vmnodepool` | the VMNodePool's name |
-| `pvekit.dev/proxmox-node` | the Proxmox node the VM runs on (planned) |
+| Label | Value | Example |
+|---|---|---|
+| `pvekit.dev/vmnodepool` | the VMNodePool's name | `workers` |
+| `pvekit.dev/proxmox-node` | the Proxmox node the VM runs on | `pve1` |
+| `pvekit.dev/vmid` | the VM's ID in Proxmox | `112` |
+| `pvekit.dev/cloudinitconfig` | the VMNodePool's CloudInitConfig | `ubuntu` |
+| `pvekit.dev/cpu` | the VM's cores | `4` |
+| `pvekit.dev/memory` | the VM's memory in MiB | `8192` |
+
+They are there from the start, so the first pod is already placed by them. The operator also
+corrects them later, for example when a VM moves to another Proxmox node. It does so within the
+[`resyncPeriod`](../reference/configuration.md#helm-values), and not at all with
+`labelNodes: false`. Don't set these labels yourself: the operator's values win.
+
+To spread an application over the Proxmox nodes, so that it survives the loss of one:
+
+```yaml
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: pvekit.dev/proxmox-node
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app: web
+```
+
+To run a pod only on VMs with at least 4 cores:
+
+```yaml
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: pvekit.dev/cpu
+              operator: Gt
+              values: ["3"]
+```
+
+The operator doesn't set `topology.kubernetes.io/zone`, because some storage drivers tie
+volumes to a zone.
 
 ### `disruption`
 

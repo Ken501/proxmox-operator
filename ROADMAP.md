@@ -12,7 +12,6 @@ planned, roughly in order. It isn't a promise, and there are no dates.
 
 - Notifications in other services than Discord, such as Slack, and a generic JSON webhook.
 - Joining Kubernetes through cloud-init, without SSH.
-- The label `pvekit.dev/proxmox-node` on nodes.
 - Signed images with an SBOM and provenance.
 - A stable API (`v1beta1`, then `v1`).
 

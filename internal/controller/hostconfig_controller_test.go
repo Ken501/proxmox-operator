@@ -406,12 +406,16 @@ clusters:
 	}
 	for _, want := range []string{
 		`"apiServerEndpoint":"k8s.example.com:6443"`, hashes[0], `"pvekit_kubernetes_minor":"v1.36"`,
-		"pvekit.dev/vmnodepool=workers,tier=batch", `"effect":"NoSchedule"`,
+		`"pvekit_node_labels":"tier=batch"`, `"effect":"NoSchedule"`,
 		string(token.Data["token-id"]) + "." + string(token.Data["token-secret"]),
 	} {
 		if !bytes.Contains(files.Data["join.json"], []byte(want)) {
 			t.Errorf("join.json lacks %s: %s", want, files.Data["join.json"])
 		}
+	}
+
+	if want := "pvekit.dev/proxmox-node=pve1,pvekit.dev/vmid=100,pvekit.dev/vmnodepool=workers"; !bytes.Contains(files.Data["inventory.json"], []byte(want)) {
+		t.Errorf("inventory.json lacks %s: %s", want, files.Data["inventory.json"])
 	}
 
 	// Joined, but the node isn't Ready until the kubelet says so.
