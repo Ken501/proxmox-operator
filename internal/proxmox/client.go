@@ -33,6 +33,8 @@ type Config struct {
 	InsecureSkipVerify bool
 	// Timeout of each request. Zero means 30 seconds.
 	Timeout time.Duration
+	// Observe, when set, is told about each request; status is 0 without an answer.
+	Observe func(method string, status int, d time.Duration)
 }
 
 // Client calls the Proxmox VE API.
@@ -40,6 +42,8 @@ type Client struct {
 	base *url.URL
 	auth string
 	http *http.Client
+
+	observe func(method string, status int, d time.Duration)
 }
 
 // NewClient checks cfg and returns a client.
@@ -88,6 +92,8 @@ func NewClient(cfg Config) (*Client, error) {
 		base: base,
 		auth: "PVEAPIToken=" + cfg.TokenID + "=" + cfg.TokenSecret,
 		http: &http.Client{Transport: transport, Timeout: timeout},
+
+		observe: cfg.Observe,
 	}, nil
 }
 
@@ -151,7 +157,11 @@ func (c *Client) url(path string) string {
 func (c *Client) send(req *http.Request, path string, out any) error {
 	start := time.Now()
 	status, err := c.roundTrip(req, path, out)
-	log := logr.FromContextOrDiscard(req.Context()).WithValues("method", req.Method, "path", path, "status", status, "duration", time.Since(start).Round(time.Millisecond).String())
+	duration := time.Since(start)
+	if c.observe != nil {
+		c.observe(req.Method, status, duration)
+	}
+	log := logr.FromContextOrDiscard(req.Context()).WithValues("method", req.Method, "path", path, "status", status, "duration", duration.Round(time.Millisecond).String())
 	switch {
 	case err != nil:
 		log.V(1).Info("Proxmox request failed", "error", err.Error())

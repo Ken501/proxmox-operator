@@ -130,3 +130,15 @@ metrics:
     enabled: false
     interval: 30s
     labels: {}
+  dashboard:
+    # -- Create a ConfigMap with a Grafana dashboard, for Grafana's dashboard sidecar.
+    enabled: false
+    # -- Labels the sidecar looks for. These are kube-prometheus-stack's.
+    labels:
+      grafana_dashboard: "1"
+    # -- For example grafana_folder, when the sidecar is set up for folders.
+    annotations: {}
+  prometheusRule:
+    # -- Create a PrometheusRule with alerts (needs the Prometheus Operator CRDs).
+    enabled: false
+    labels: {}

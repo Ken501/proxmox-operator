@@ -34,4 +34,65 @@ spec:
     - port: metrics
       interval: {{ .Values.metrics.serviceMonitor.interval }}
 {{- end }}
+{{- if .Values.metrics.dashboard.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}-dashboard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+    {{- with .Values.metrics.dashboard.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.metrics.dashboard.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  proxmox-operator.json: |-
+    {{- .Files.Get "dashboards/proxmox-operator.json" | trim | nindent 4 }}
+{{- end }}
+{{- if .Values.metrics.prometheusRule.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+    {{- with .Values.metrics.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: proxmox-operator
+      rules:
+        - alert: ProxmoxOperatorResourceNotReady
+          expr: max by (kind, name) (proxmox_operator_resource_ready) == 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ "{{ $labels.kind }} {{ $labels.name }}" }} hasn't been Ready for an hour"
+            description: "Its Ready condition says why: kubectl describe {{ "{{ $labels.kind }} {{ $labels.name }}" }}"
+        - alert: ProxmoxOperatorCannotUseProxmox
+          expr: sum(rate(proxmox_operator_proxmox_request_duration_seconds_count{code=~"none|401|403|5.."}[10m])) / sum(rate(proxmox_operator_proxmox_request_duration_seconds_count[10m])) > 0.9
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: The Proxmox API doesn't answer proxmox-operator, or refuses its token
+            description: Look at the operator's log with logLevel debug, and at the dashboard's requests by status.
+        - alert: ProxmoxOperatorErrors
+          expr: sum by (controller) (rate(controller_runtime_reconcile_errors_total{controller=~"cloudinitconfig|vmnodepool|hostconfig"}[10m])) > 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "proxmox-operator's {{ "{{ $labels.controller }}" }} controller keeps failing"
+            description: The operator's log has the error.
+{{- end }}
 {{- end }}

@@ -1,5 +1,8 @@
 # Troubleshooting
 
+With the [Grafana dashboard](operations.md#prometheus-and-grafana), start there: *Needs
+attention* lists what isn't Ready and why. Otherwise:
+
 Start with the resource's own explanation. Every resource has a `Ready` condition with a
 reason and a message:
 

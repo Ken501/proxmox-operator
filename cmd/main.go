@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/yaml"
 
@@ -168,6 +169,10 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := controller.RegisterMetrics(metrics.Registry, mgr.GetClient(), mgr.Elected(), version); err != nil {
+		log.Error(err, "unable to register the metrics")
+		os.Exit(1)
+	}
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		log.Error(err, "unable to set up the health check")
 		os.Exit(1)
@@ -194,6 +199,7 @@ func proxmoxConfigFromEnv() proxmox.Config {
 		TokenSecret:        os.Getenv("PROXMOX_TOKEN_SECRET"),
 		CAFile:             os.Getenv("PROXMOX_CA_FILE"),
 		InsecureSkipVerify: insecure,
+		Observe:            controller.ObserveProxmoxRequest,
 	}
 }
 
