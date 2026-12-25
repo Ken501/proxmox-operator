@@ -38,8 +38,9 @@ type pass struct {
 	nodes []proxmox.Resource
 	// vms are the node pool's VMs found in Proxmox, by VMID.
 	vms map[int]*observedVM
-	// all VMIDs the token sees, so new VMs don't reuse them.
-	seen map[int]bool
+	// all VMIDs and VM names the token sees, so new VMs don't reuse them.
+	seen      map[int]bool
+	seenNames map[string]bool
 	// newVMs are entries added in this pass, by name, with the template to clone;
 	// they are cloned once the status that records them is stored.
 	newVMs map[string]v1alpha1.TemplateRef
@@ -55,8 +56,8 @@ type observedVM struct {
 	cfg proxmox.VMConfig
 }
 
-// observe finds the node pool's VMs in Proxmox: in the operator's pool, named after the
-// node pool, with a description that names this cluster and node pool.
+// observe finds the node pool's VMs in Proxmox: in the operator's pool, with a
+// description that names this cluster and node pool.
 func (p *pass) observe(ctx context.Context) error {
 	resources, err := p.Proxmox.Resources(ctx, proxmox.ResourceVM)
 	if err != nil {
@@ -65,10 +66,11 @@ func (p *pass) observe(ctx context.Context) error {
 	if p.nodes, err = p.Proxmox.Resources(ctx, proxmox.ResourceNode); err != nil {
 		return fmt.Errorf("listing nodes: %w", err)
 	}
-	p.seen = map[int]bool{}
+	p.seen, p.seenNames = map[int]bool{}, map[string]bool{}
 	for _, res := range resources {
 		p.seen[int(res.VMID)] = true
-		if res.Type != "qemu" || res.IsTemplate() || res.Pool != p.Pool || !strings.HasPrefix(res.Name, p.nodePool.Name+"-") {
+		p.seenNames[res.Name] = true
+		if res.Type != "qemu" || res.IsTemplate() || res.Pool != p.Pool {
 			continue
 		}
 		cfg, err := p.Proxmox.VMConfig(ctx, res.Node, int(res.VMID))
@@ -318,10 +320,23 @@ func deletionRank(e v1alpha1.VMStatus) int {
 	}
 }
 
+// uniqueName returns a name for a new VM that no other VM has: the first free one of
+// spec.vmNames, otherwise a generated one.
 func (p *pass) uniqueName() string {
+	taken := func(name string) bool {
+		return p.seenNames[name] || slices.ContainsFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name })
+	}
+	for _, name := range p.nodePool.Spec.VMNames {
+		if !taken(name) {
+			return name
+		}
+	}
+	prefix := p.nodePool.Spec.VMNamePrefix
+	if prefix == "" {
+		prefix = p.nodePool.Name
+	}
 	for {
-		name := vmName(p.nodePool.Name)
-		if !slices.ContainsFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name }) {
+		if name := vmName(prefix); !taken(name) {
 			return name
 		}
 	}
@@ -615,16 +630,9 @@ func (p *pass) hardware(cfg proxmox.VMConfig) url.Values {
 }
 
 // uploadISO builds the VM's cloud-init ISO and uploads it to the config's ISO storage
-// on the VM's node, unless it's already there.
+// on the VM's node. It replaces an ISO of the same name, which an earlier VM may have left.
 func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string) error {
 	storage := p.cic.Spec.ISOStorage
-	vols, err := p.Proxmox.StorageContent(ctx, node, storage, "iso")
-	if err != nil {
-		return err
-	}
-	if slices.ContainsFunc(vols, func(v proxmox.Volume) bool { return v.VolID == isoVolume(storage, e.Name) }) {
-		return nil
-	}
 	in := cloudinit.Input{
 		Hostname:          e.Name,
 		User:              p.cic.Spec.User,

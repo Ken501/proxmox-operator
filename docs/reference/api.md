@@ -537,6 +537,8 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `cloudInitConfigRef` _[CloudInitConfigReference](#cloudinitconfigreference)_ | CloudInitConfigRef names the CloudInitConfig the VMs are built from. |  |  |
 | `replicas` _integer_ | Replicas is the number of VMs the operator always keeps. When the<br />CloudInitConfig joins VMs to Kubernetes, the operator adds VMs above this<br />number for pods that can't be scheduled, up to Limits, and removes them again<br />once they are empty. Otherwise the pool has exactly this many VMs. | 0 | Minimum: 0 <br />Optional: \{\} <br /> |
+| `vmNames` _string array_ | VMNames are names for the pool's VMs, for example `worker-4`. A new VM takes the<br />first name in the list that no VM has; when all are taken, it gets a generated<br />name. A VM keeps its name for life: changing the list only affects new VMs. |  | MaxItems: 200 <br />items:MaxLength: 63 <br />items:Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br />Optional: \{\} <br /> |
+| `vmNamePrefix` _string_ | VMNamePrefix starts the generated names, which are the prefix, `-` and five<br />random characters: `worker` gives `worker-7xk2p`. Defaults to the VMNodePool's<br />name. Changing it only affects new VMs. |  | MaxLength: 57 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br />Optional: \{\} <br /> |
 | `limits` _[Limits](#limits)_ | Limits cap the pool's total size. The operator never creates a VM that would<br />take the pool over any of them. |  | Optional: \{\} <br /> |
 | `vm` _[VMSpec](#vmspec)_ | VM is the size of every VM in the pool. |  |  |
 | `placement` _[Placement](#placement)_ | Placement chooses the Proxmox nodes the VMs run on. |  | Optional: \{\} <br /> |

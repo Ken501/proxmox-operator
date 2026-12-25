@@ -219,6 +219,26 @@ spec:
                 required:
                 - memory
                 type: object
+              vmNamePrefix:
+                description: |-
+                  VMNamePrefix starts the generated names, which are the prefix, `-` and five
+                  random characters: `worker` gives `worker-7xk2p`. Defaults to the VMNodePool's
+                  name. Changing it only affects new VMs.
+                maxLength: 57
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+              vmNames:
+                description: |-
+                  VMNames are names for the pool's VMs, for example `worker-4`. A new VM takes the
+                  first name in the list that no VM has; when all are taken, it gets a generated
+                  name. A VM keeps its name for life: changing the list only affects new VMs.
+                items:
+                  maxLength: 63
+                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                  type: string
+                maxItems: 200
+                type: array
+                x-kubernetes-list-type: set
             required:
             - cloudInitConfigRef
             - vm

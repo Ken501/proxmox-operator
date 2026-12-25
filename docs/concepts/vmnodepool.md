@@ -65,7 +65,7 @@ spec:
 ```
 
 The node pool's name must be a DNS label (lower-case letters, digits and `-`) of at most
-57 characters: VM names add a 6-character suffix and are used as hostnames.
+57 characters: generated VM names add a 6-character suffix and are used as hostnames.
 
 ## Fields
 
@@ -85,6 +85,28 @@ How many VMs the pool always has. Default `0`.
   scale from zero.
 
 `kubectl scale` changes it.
+
+### `vmNames` and `vmNamePrefix`
+
+A VM's name is also its hostname and, when it joins Kubernetes, its node name. By default
+it's the node pool's name and five random characters, such as `workers-7xk2p`.
+
+- `vmNamePrefix` replaces the first part: `vmNamePrefix: worker` gives `worker-7xk2p`.
+- `vmNames` lists exact names. A new VM takes the first one that no VM of the operator has.
+  When all are taken, it gets a generated name.
+
+```yaml
+spec:
+  replicas: 3
+  vmNames: [worker-4, worker-5]   # the third VM is worker-xxxxx
+  vmNamePrefix: worker
+```
+
+Both only affect new VMs: a VM keeps its name for life. When a VM with a name from the list
+is deleted, the VM that replaces it takes the name again. Names must be DNS labels, and
+listed ones are at most 63 characters. Don't list the name of a machine the operator doesn't
+manage: two hosts would have the same name, and `kubeadm join` fails while a node with that
+name is Ready.
 
 ### `limits`
 
@@ -284,6 +306,7 @@ The API server rejects a VMNodePool when:
 
 - its name isn't a DNS label of at most 57 characters;
 - `cloudInitConfigRef.name` is empty;
+- a name in `vmNames`, or `vmNamePrefix`, isn't a DNS label, or `vmNames` repeats one;
 - `replicas` is negative or above `limits.maxVMs`;
 - `vm.cores` is outside 1–512;
 - `disruption.consolidateAfter` isn't a duration like `5m` or `Never`.

@@ -31,9 +31,8 @@ const (
 // suffixChars are the characters of VM name suffixes: no vowels, so no words.
 const suffixChars = "bcdfghjklmnpqrstvwxz2456789"
 
-// vmName returns a new VM name for a node pool, the node pool's name and five random
-// characters.
-func vmName(nodePool string) string {
+// vmName returns a new VM name, prefix and five random characters.
+func vmName(prefix string) string {
 	b := make([]byte, 5)
 	for i := range b {
 		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(suffixChars))))
@@ -42,7 +41,7 @@ func vmName(nodePool string) string {
 		}
 		b[i] = suffixChars[n.Int64()]
 	}
-	return nodePool + "-" + string(b)
+	return prefix + "-" + string(b)
 }
 
 // description is the Proxmox description of a VM the operator creates. The last two

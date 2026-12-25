@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -711,4 +712,77 @@ func TestVMNodePoolMaxNewVMs(t *testing.T) {
 		t.Errorf("clones = %d after the first VM is up, want 2", n)
 	}
 	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
+}
+
+func TestVMNodePoolNames(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "names-config", nil)
+	nodePool := validVMNodePool("names", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(3))
+	nodePool.Spec.VMNames = []string{"db-1", "worker-4", "worker-5"}
+	nodePool.Spec.VMNamePrefix = "worker"
+	// Another VM of the operator already has the first name.
+	pve.vms[500] = &fakeVM{vmid: 500, node: "pve1", pool: testPool, cfg: proxmox.VMConfig{"name": "db-1"}}
+	create(t, nodePool)
+	names := func() []string {
+		t.Helper()
+		for range 4 {
+			mustReconcile(t, r, nodePool.Name)
+		}
+		got := getNodePool(t, nodePool.Name)
+		expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
+		var out []string
+		for _, e := range got.Status.VMs {
+			out = append(out, e.Name)
+		}
+		return out
+	}
+
+	got := names()
+	generated := slices.DeleteFunc(slices.Clone(got), func(n string) bool { return n == "worker-4" || n == "worker-5" })
+	if len(got) != 3 || len(generated) != 1 || !strings.HasPrefix(generated[0], "worker-") || len(generated[0]) != len("worker-xxxxx") {
+		t.Fatalf("names = %v, want worker-4, worker-5 and worker-xxxxx", got)
+	}
+	// A VM that disappears is replaced under the same name.
+	for id, v := range pve.vms {
+		if v.cfg["name"] == "worker-4" {
+			delete(pve.vms, id)
+		}
+	}
+	if again := names(); !slices.Equal(again, got) {
+		t.Errorf("names after a replacement = %v, want %v", again, got)
+	}
+	// The status is lost: VMs are found by their description, not their name.
+	np := getNodePool(t, nodePool.Name)
+	np.Status.VMs = nil
+	if err := k8sClient.Status().Update(context.Background(), &np); err != nil {
+		t.Fatal(err)
+	}
+	if again := names(); !slices.Equal(again, got) {
+		t.Errorf("names after losing the status = %v, want %v", again, got)
+	}
+}
+
+// A VM that gets the name of an earlier one doesn't boot with that VM's cloud-init ISO.
+func TestVMNodePoolReplacesOldISO(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "old-iso-config", nil)
+	nodePool := validVMNodePool("old-iso", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	nodePool.Spec.VMNames = []string{"reused"}
+	nodePool.Spec.Placement.Nodes = []string{"pve1"}
+	create(t, nodePool)
+	volume := "pve1/" + isoVolume(cic.Spec.ISOStorage, "reused")
+	pve.isos[volume] = []byte("left behind")
+	for range 4 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
+	if data, ok := pve.isos[volume]; !ok || string(data) == "left behind" {
+		t.Error("the VM booted with the ISO an earlier VM left behind")
+	}
 }

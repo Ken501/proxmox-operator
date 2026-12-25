@@ -721,6 +721,11 @@ func (in *VMNodePoolSpec) DeepCopyInto(out *VMNodePoolSpec) {
 		*out = new(int32)
 		**out = **in
 	}
+	if in.VMNames != nil {
+		in, out := &in.VMNames, &out.VMNames
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.Limits != nil {
 		in, out := &in.Limits, &out.Limits
 		*out = new(Limits)

@@ -116,6 +116,16 @@ func TestVMNodePoolValidation(t *testing.T) {
 			wantErr: "spec.disruption.consolidateAfter",
 		},
 		{
+			name:    "vmNames that aren't DNS labels",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.VMNames = []string{"Worker_4"} },
+			wantErr: "spec.vmNames[0]",
+		},
+		{
+			name:    "vmNamePrefix that ends with a dash",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.VMNamePrefix = "worker-" },
+			wantErr: "spec.vmNamePrefix",
+		},
+		{
 			name:    "no config name",
 			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.CloudInitConfigRef.Name = "" },
 			wantErr: "spec.cloudInitConfigRef.name",

@@ -21,6 +21,24 @@ type VMNodePoolSpec struct {
 	// +optional
 	Replicas *int32 `json:"replicas,omitempty"`
 
+	// VMNames are names for the pool's VMs, for example `worker-4`. A new VM takes the
+	// first name in the list that no VM has; when all are taken, it gets a generated
+	// name. A VM keeps its name for life: changing the list only affects new VMs.
+	// +kubebuilder:validation:MaxItems=200
+	// +kubebuilder:validation:items:MaxLength=63
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +listType=set
+	// +optional
+	VMNames []string `json:"vmNames,omitempty"`
+
+	// VMNamePrefix starts the generated names, which are the prefix, `-` and five
+	// random characters: `worker` gives `worker-7xk2p`. Defaults to the VMNodePool's
+	// name. Changing it only affects new VMs.
+	// +kubebuilder:validation:MaxLength=57
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +optional
+	VMNamePrefix string `json:"vmNamePrefix,omitempty"`
+
 	// Limits cap the pool's total size. The operator never creates a VM that would
 	// take the pool over any of them.
 	// +optional
