@@ -825,3 +825,56 @@ func TestVMNodePoolRestart(t *testing.T) {
 	mustReconcile(t, r, nodePool.Name)
 	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
 }
+
+// VMs on an offline Proxmox node wait for it; the others go on.
+func TestVMNodePoolOfflineNode(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "offline-config", nil)
+	nodePool := validVMNodePool("offline", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(3))
+	create(t, nodePool)
+	for range 4 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
+
+	pve.nodes[0].Status = "offline" // pve1, which also has a template
+	mustReconcile(t, r, nodePool.Name)
+	got := getNodePool(t, nodePool.Name)
+	c := expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonProxmoxNodeOffline)
+	if !strings.Contains(c.Message, "2/3 VMs ready") || !strings.Contains(c.Message, "Proxmox node pve1 is offline") || len(got.Status.VMs) != 3 {
+		t.Errorf("message = %q with %d VMs", c.Message, len(got.Status.VMs))
+	}
+
+	got.Spec.Replicas = ptr(int32(4))
+	if err := k8sClient.Update(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	got = getNodePool(t, nodePool.Name)
+	if c := expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonProxmoxNodeOffline); !strings.Contains(c.Message, "3/4 VMs ready") {
+		t.Errorf("message = %q, want the new VM ready", c.Message)
+	}
+
+	// Deleting waits for the node too, and finishes once it's back.
+	if err := k8sClient.Delete(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	if n := len(ownedVMs(pve)); n != 1 {
+		t.Errorf("%d VMs left while pve1 is offline, want its one", n)
+	}
+	pve.nodes[0].Status = "online"
+	for range 4 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	if n := len(ownedVMs(pve)); n != 0 {
+		t.Errorf("%d VMs left behind", n)
+	}
+}

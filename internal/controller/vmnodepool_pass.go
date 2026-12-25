@@ -38,6 +38,9 @@ type pass struct {
 	nodes []proxmox.Resource
 	// vms are the node pool's VMs found in Proxmox, by VMID.
 	vms map[int]*observedVM
+	// offline are VMs in the operator's pool that can't be read because their Proxmox node,
+	// the value, isn't online.
+	offline map[int]string
 	// all VMIDs and VM names the token sees, so new VMs don't reuse them.
 	seen      map[int]bool
 	seenNames map[string]bool
@@ -73,6 +76,10 @@ func (p *pass) observe(ctx context.Context) error {
 		if res.Type != "qemu" || res.IsTemplate() || res.Pool != p.Pool {
 			continue
 		}
+		if !online(p.nodes, res.Node) {
+			p.offline[int(res.VMID)] = res.Node
+			continue
+		}
 		cfg, err := p.Proxmox.VMConfig(ctx, res.Node, int(res.VMID))
 		if proxmox.IsNotFound(err) {
 			continue // deleted since the listing
@@ -97,6 +104,12 @@ func (p *pass) sync(ctx context.Context) {
 		recorded[int(e.VMID)] = true
 		if obs, ok := p.vms[int(e.VMID)]; ok {
 			e.Node = obs.res.Node
+			kept = append(kept, e)
+			continue
+		}
+		if node, ok := p.offline[int(e.VMID)]; ok {
+			// It keeps its phase: the VM may still run, or come back with its node.
+			e.Message = fmt.Sprintf("Proxmox node %s is offline", node)
 			kept = append(kept, e)
 			continue
 		}
@@ -278,7 +291,7 @@ func (p *pass) scale(ctx context.Context) {
 			p.limit = err.Error()
 			return
 		}
-		tpl, err := pickTemplate(p.cic.Status.Templates, node)
+		tpl, err := pickTemplate(p.cic.Status.Templates, p.nodes, node)
 		if err != nil {
 			p.limit = err.Error()
 			return
@@ -792,8 +805,12 @@ func (p *pass) readyCondition() metav1.Condition {
 	desired := int(ptrValue(p.nodePool.Spec.Replicas))
 	active := activeVMs(vms)
 	ready, deletingCount := 0, len(vms)-len(active)
-	var failed, waiting []string
+	var failed, waiting, offline []string
 	for _, i := range active {
+		if _, ok := p.offline[int(vms[i].VMID)]; ok {
+			offline = append(offline, vms[i].Name+": "+vms[i].Message)
+			continue
+		}
 		switch vms[i].Phase {
 		case v1alpha1.VMPhaseReady:
 			ready++
@@ -810,6 +827,8 @@ func (p *pass) readyCondition() metav1.Condition {
 	switch {
 	case len(failed) > 0:
 		return notReady(v1alpha1.ReasonVMFailed, "%s; %s", summary, strings.Join(failed, "; "))
+	case len(offline) > 0:
+		return notReady(v1alpha1.ReasonProxmoxNodeOffline, "%s; %s", summary, strings.Join(offline, "; "))
 	case p.limit != "" && len(active) < desired:
 		return notReady(v1alpha1.ReasonLimitReached, "%s; %s", summary, p.limit)
 	case ready == desired && len(active) == desired && deletingCount == 0:
@@ -849,6 +868,9 @@ func (p *pass) result() ctrl.Result {
 		return ctrl.Result{RequeueAfter: b.until.Sub(p.now())}
 	}
 	for _, e := range p.nodePool.Status.VMs {
+		if _, ok := p.offline[int(e.VMID)]; ok {
+			return ctrl.Result{RequeueAfter: failedRequeue}
+		}
 		switch e.Phase {
 		case v1alpha1.VMPhaseReady:
 		case v1alpha1.VMPhaseFailed:

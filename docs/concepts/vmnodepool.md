@@ -298,6 +298,7 @@ the pool's totals, which `limits` are checked against.
 | `Ready` | True | `Ready` | every VM is Ready and the pool has at least `replicas` VMs |
 | `Ready` | False | `CloudInitConfigNotFound`, `CloudInitConfigNotReady` | as above |
 | `Ready` | False | `InvalidSpec` | `vm.memory` or `vm.diskSize` isn't a whole number of MiB, or memory is below 16Mi |
+| `Ready` | False | `ProxmoxNodeOffline` | VMs are on a Proxmox node that is offline. They wait for it, keep their phase and aren't replaced; the other VMs go on |
 | `Ready` | False | `NodeNotFound` | a node in `placement.nodes` doesn't exist or the token can't see it |
 | `Ready` | False | `Provisioning` | VMs are being created or deleted; the message counts the ready ones |
 | `Ready` | False | `LimitReached` | a limit, no online node, or the backoff after a failure keeps the pool below `replicas` |

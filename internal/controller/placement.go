@@ -42,7 +42,7 @@ func pickNode(nodes []proxmox.Resource, allowed []string, vms []v1alpha1.VMStatu
 	}
 	var candidates []proxmox.Resource
 	for _, n := range nodes {
-		if n.Status == "online" && (len(allowed) == 0 || slices.Contains(allowed, n.Node)) {
+		if online(nodes, n.Node) && (len(allowed) == 0 || slices.Contains(allowed, n.Node)) {
 			candidates = append(candidates, n)
 		}
 	}
@@ -64,10 +64,14 @@ func pickNode(nodes []proxmox.Resource, allowed []string, vms []v1alpha1.VMStatu
 	return candidates[0].Node, nil
 }
 
+func online(nodes []proxmox.Resource, node string) bool {
+	return slices.ContainsFunc(nodes, func(n proxmox.Resource) bool { return n.Node == node && n.Status == "online" })
+}
+
 // pickTemplate chooses the template to clone for a VM on node: the one on that node,
-// otherwise the first one, which Proxmox clones across nodes when its disks are on
-// shared storage.
-func pickTemplate(templates []v1alpha1.TemplateRef, node string) (v1alpha1.TemplateRef, error) {
+// otherwise the first one on an online node, which Proxmox clones across nodes when its
+// disks are on shared storage.
+func pickTemplate(templates []v1alpha1.TemplateRef, nodes []proxmox.Resource, node string) (v1alpha1.TemplateRef, error) {
 	if len(templates) == 0 {
 		return v1alpha1.TemplateRef{}, errors.New("the CloudInitConfig has no templates")
 	}
@@ -76,7 +80,12 @@ func pickTemplate(templates []v1alpha1.TemplateRef, node string) (v1alpha1.Templ
 			return t, nil
 		}
 	}
-	return templates[0], nil
+	for _, t := range templates {
+		if online(nodes, t.Node) {
+			return t, nil
+		}
+	}
+	return v1alpha1.TemplateRef{}, errors.New("no Proxmox node with a template is online")
 }
 
 // allocateVMID returns a free VMID that isn't in taken. Without a range it starts at
