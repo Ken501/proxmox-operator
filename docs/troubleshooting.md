@@ -64,8 +64,10 @@ Read the VMNodePool's `Ready` condition and events.
 
 ## VMs stay in Starting
 
-The VM runs, but its QEMU guest agent doesn't answer. After 15 minutes it's `Failed`. Open
-the VM's console in Proxmox and check, in this order:
+The VM runs, but its QEMU guest agent doesn't answer. After 30 minutes it's `Failed`, but
+the operator keeps checking. On slow storage the first boot alone can take ten minutes: raise
+the Helm value `vmReadyTimeout` if your VMs need longer. Otherwise open the VM's console in
+Proxmox and check, in this order:
 
 1. **Did it boot?** If not, the template is broken.
 2. **Does it have an address?** `ip addr`. If not, there is no DHCP on that bridge or VLAN.
