@@ -258,6 +258,10 @@ func TestIsTransient(t *testing.T) {
 		"request timeout": {fmt.Errorf("proxmox: PUT /x: %w", &url.Error{Op: "Put", URL: "https://pve.example.com", Err: ctx.Err()}), true},
 		"deadline":        {fmt.Errorf("waiting: %w", ctx.Err()), true},
 		"locked":          {TaskStatus{Status: "stopped", ExitStatus: "can't lock file '/var/lock/qemu-server/lock-100.conf' - got timeout"}.Err(), true},
+		"storage timeout": {TaskStatus{Status: "stopped", ExitStatus: "start failed: rbd error: got timeout"}.Err(), true},
+		"config lock":     {&APIError{StatusCode: http.StatusInternalServerError, Message: "cfs-lock 'file-user_cfg' error: got lock request timeout"}, true},
+		"node hangs":      {&APIError{StatusCode: 596, Message: "Connection timed out"}, true},
+		"other 500":       {&APIError{StatusCode: http.StatusInternalServerError, Message: "volume does not exist"}, false},
 		"task failed":     {TaskStatus{Status: "stopped", ExitStatus: "no space left"}.Err(), false},
 		"API error":       {&APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed"}, false},
 	} {

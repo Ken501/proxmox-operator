@@ -205,8 +205,8 @@ again.
 
 Slow storage only makes this take longer. The operator follows each Proxmox task to its
 end before it starts the next step, and `message` in `status.vms` says which step it waits
-for. When Proxmox is too busy to answer, or another task holds the VM's lock, it tries
-again without marking the VM `Failed`.
+for. When Proxmox or its storage is too busy to answer in time, or another task holds a lock,
+it tries again without marking the VM `Failed`.
 
 Creating and booting VMs also slows down everything else on the same storage. When that
 matters, set the Helm value `maxNewVMs` to `1`.
@@ -309,7 +309,7 @@ the pool's totals, which `limits` are checked against.
 | `Ready` | True | `Ready` | every VM is Ready and the pool has at least `replicas` VMs |
 | `Ready` | False | `CloudInitConfigNotFound`, `CloudInitConfigNotReady` | as above |
 | `Ready` | False | `InvalidSpec` | `vm.memory` or `vm.diskSize` isn't a whole number of MiB, or memory is below 16Mi |
-| `Ready` | False | `ProxmoxNodeOffline` | VMs are on a Proxmox node that is offline. They wait for it, keep their phase and aren't replaced; the other VMs go on |
+| `Ready` | False | `ProxmoxNodeOffline` | VMs are on a Proxmox node that is offline or doesn't answer. They wait for it, keep their phase and aren't replaced; the other VMs go on |
 | `Ready` | False | `NodeNotFound` | a node in `placement.nodes` doesn't exist or the token can't see it |
 | `Ready` | False | `Provisioning` | VMs are being created or deleted; the message counts the ready ones |
 | `Ready` | False | `LimitReached` | a limit, no online node, or the backoff after a failure keeps the pool below `replicas` |

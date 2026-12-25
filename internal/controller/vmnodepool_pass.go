@@ -38,8 +38,8 @@ type pass struct {
 	nodes []proxmox.Resource
 	// vms are the node pool's VMs found in Proxmox, by VMID.
 	vms map[int]*observedVM
-	// offline are VMs in the operator's pool that can't be read because their Proxmox node,
-	// the value, isn't online.
+	// offline are VMs in the operator's pool that can't be read because their Proxmox node
+	// is offline or doesn't answer; the value says which.
 	offline map[int]string
 	// all VMIDs and VM names the token sees, so new VMs don't reuse them.
 	seen      map[int]bool
@@ -53,6 +53,9 @@ type pass struct {
 	failures []string // VMs that failed in this pass
 	errs     []error  // errors that should be retried with backoff
 }
+
+// unanswering is the status a pass gives a node that is online but doesn't answer.
+const unanswering = "unanswering"
 
 type observedVM struct {
 	res proxmox.Resource
@@ -69,6 +72,7 @@ func (p *pass) observe(ctx context.Context) error {
 	if p.nodes, err = p.Proxmox.Resources(ctx, proxmox.ResourceNode); err != nil {
 		return fmt.Errorf("listing nodes: %w", err)
 	}
+	p.nodes = slices.Clone(p.nodes)
 	p.seen, p.seenNames = map[int]bool{}, map[string]bool{}
 	for _, res := range resources {
 		p.seen[int(res.VMID)] = true
@@ -77,12 +81,27 @@ func (p *pass) observe(ctx context.Context) error {
 			continue
 		}
 		if !online(p.nodes, res.Node) {
-			p.offline[int(res.VMID)] = res.Node
+			p.offline[int(res.VMID)] = fmt.Sprintf("Proxmox node %s is offline", res.Node)
+			if slices.ContainsFunc(p.nodes, func(n proxmox.Resource) bool { return n.Node == res.Node && n.Status == unanswering }) {
+				p.offline[int(res.VMID)] = fmt.Sprintf("Proxmox node %s doesn't answer", res.Node)
+			}
 			continue
 		}
 		cfg, err := p.Proxmox.VMConfig(ctx, res.Node, int(res.VMID))
 		if proxmox.IsNotFound(err) {
 			continue // deleted since the listing
+		}
+		if proxmox.IsTransient(err) {
+			// One node that hangs doesn't hold up the VMs on the others. It isn't asked
+			// again in this pass, since each request can take until its timeout.
+			ctrl.LoggerFrom(ctx).Info("a Proxmox node doesn't answer; leaving its VMs alone for now", "proxmoxNode", res.Node, "vmid", int(res.VMID), "error", err.Error())
+			for i := range p.nodes {
+				if p.nodes[i].Node == res.Node {
+					p.nodes[i].Status = unanswering
+				}
+			}
+			p.offline[int(res.VMID)] = fmt.Sprintf("Proxmox node %s doesn't answer", res.Node)
+			continue
 		}
 		if err != nil {
 			return fmt.Errorf("reading VM %d: %w", res.VMID, err)
@@ -107,9 +126,9 @@ func (p *pass) sync(ctx context.Context) {
 			kept = append(kept, e)
 			continue
 		}
-		if node, ok := p.offline[int(e.VMID)]; ok {
+		if why, ok := p.offline[int(e.VMID)]; ok {
 			// It keeps its phase: the VM may still run, or come back with its node.
-			e.Message = fmt.Sprintf("Proxmox node %s is offline", node)
+			e.Message = why
 			kept = append(kept, e)
 			continue
 		}

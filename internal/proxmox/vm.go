@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -24,11 +25,23 @@ func IsNotFound(err error) bool {
 }
 
 // IsTransient reports whether err only says that Proxmox was too busy or couldn't be
-// reached: a request timed out, the connection failed, or another task held the VM's
-// lock. The operation may still have happened.
+// reached: a request or a storage command timed out, the connection failed, or another
+// task held a lock. The operation may still have happened.
 func IsTransient(err error) bool {
+	if err == nil {
+		return false
+	}
 	var netErr net.Error
-	return errors.As(err, &netErr) || (err != nil && strings.Contains(err.Error(), "can't lock file"))
+	var apiErr *APIError
+	switch {
+	case errors.As(err, &netErr):
+		return true
+	case errors.As(err, &apiErr) && (apiErr.StatusCode >= 502 && apiErr.StatusCode <= 504 || apiErr.StatusCode >= 595 && apiErr.StatusCode <= 599):
+		// 595 to 599 are Proxmox's own: the node it passed the request to didn't answer.
+		return true
+	}
+	return slices.ContainsFunc([]string{"can't lock file", "got timeout", "got lock timeout", "got lock request timeout"},
+		func(s string) bool { return strings.Contains(err.Error(), s) })
 }
 
 // NextID returns the next free VMID, within the datacenter's next-id range.
