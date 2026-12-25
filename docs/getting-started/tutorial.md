@@ -197,13 +197,7 @@ kubectl get events --field-selector involvedObject.name=workers --watch
 shows `VMDisappeared`, then a new VM being created. The HostConfig joins it without any
 action from you.
 
-The deleted VM's node stays in the list as `NotReady`. Removing it is
-[planned](../../ROADMAP.md); for now, delete it yourself:
-
-```bash
-kubectl get nodes
-kubectl delete node <name of the NotReady node>
-```
+The operator also deletes the Kubernetes node of the VM you removed.
 
 ## 10. Clean up
 
@@ -212,14 +206,13 @@ The order matters: stop using the nodes, then delete the VMs.
 ```bash
 kubectl delete deployment hello
 kubectl delete hostconfig workers
-kubectl drain -l pvekit.dev/vmnodepool=workers --ignore-daemonsets
-kubectl delete nodes -l pvekit.dev/vmnodepool=workers
 kubectl delete vmnodepool workers
 kubectl delete cloudinitconfig ubuntu
 kubectl -n proxmox-operator delete secret workers-ssh
 ```
 
-`kubectl delete vmnodepool` waits until the VMs and their disks are gone from Proxmox.
+`kubectl delete vmnodepool` waits until the nodes are drained and the VMs and their disks are
+gone from Proxmox.
 
 ## What you learned
 

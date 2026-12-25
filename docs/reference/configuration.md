@@ -17,6 +17,8 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `resyncPeriod` | `5m` | how often objects are checked against Proxmox again when nothing changed in Kubernetes |
 | `maxNewVMs` | `3` | how many VMs of a VMNodePool are created and booted at the same time; use `1` on slow storage |
 | `vmReadyTimeout` | `30m` | how long a VM may take, from its start, to report an address before it counts as `Failed` |
+| `drainNodes` | `true` | drain a VM's Kubernetes node before the VM is deleted, and delete the Node afterwards; `false` also removes the permissions for it |
+| `drainTimeout` | `10m` | how long the pods may take to leave; then the VM is deleted anyway |
 | `logLevel` | `info` | `error`, `info`, `debug` or `trace`; see [Logs](../operations.md#logs) |
 | `logFormat` | `json` | `json`, or `console` for people reading it directly |
 | `replicaCount` | `1` | operator replicas; one leader acts, the others wait |
@@ -78,6 +80,7 @@ tolerations:
 | `--leader-elect` | `false` (the chart sets it) | elect a leader among replicas |
 | `--proxmox-resync-period` | `5m` | see `resyncPeriod` |
 | `--max-new-vms` | `3` | see `maxNewVMs` |
+| `--drain-timeout` | `10m` | see `drainTimeout`; `0` is `drainNodes: false` |
 | `--vm-ready-timeout` | `30m` | see `vmReadyTimeout` |
 | `--proxmox-pool` | `proxmox-operator` | see `proxmox.pool` |
 | `--vmid-range` | `""` | see `proxmox.vmidRange` |
@@ -109,6 +112,9 @@ The chart's ClusterRole lets the operator:
 | `vmnodepools` | get, list, watch, update, patch | read node pools, add and remove the `pvekit.dev/vms` finalizer |
 | `vmnodepools/finalizers`, `hostconfigs/finalizers` | update | the same, and owning Jobs, where the API server checks it |
 | `nodes` | get | whether a joined host's node is Ready |
+| `nodes` | patch, delete | with `drainNodes`: cordon and delete the nodes of VMs being deleted |
+| `pods` | list | with `drainNodes`: the pods on those nodes |
+| `pods/eviction` | create | with `drainNodes`: evict them |
 | `cloudinitconfigs/status`, `vmnodepools/status`, `hostconfigs/status` | get, patch, update | report status |
 | `events` (core and `events.k8s.io`) | create, patch | the node pool's events |
 | the `kube-system` namespace only | get | its UID identifies the cluster in VM descriptions |

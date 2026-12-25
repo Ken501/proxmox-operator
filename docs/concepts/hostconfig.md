@@ -247,8 +247,9 @@ Deleting a HostConfig stops a run in progress and deletes its Jobs. It undoes no
 the hosts keep their configuration, and nodes stay in the cluster. To remove a node, see
 [Remove a joined host](../guides/join-hosts.md#remove-a-joined-host).
 
-When a VMNodePool deletes a VM that joined, its Kubernetes Node object stays, `NotReady`,
-until you delete it. Draining and deleting it automatically is planned.
+When a VMNodePool deletes a VM that joined, it drains its Kubernetes node first and deletes
+the Node afterwards. See
+[How a VM is created and deleted](vmnodepool.md#how-a-vm-is-created-and-deleted).
 
 ## Security
 

@@ -362,6 +362,11 @@ spec:
                       description: CreatedAt is when the operator created the VM.
                       format: date-time
                       type: string
+                    drainStartedAt:
+                      description: DrainStartedAt is when the operator began to drain
+                        the VM's Kubernetes node.
+                      format: date-time
+                      type: string
                     message:
                       description: Message explains the phase, for example why the
                         VM failed.

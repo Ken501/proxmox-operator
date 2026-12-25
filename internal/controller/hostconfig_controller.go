@@ -654,12 +654,7 @@ func (r *HostConfigReconciler) nodeReady(ctx context.Context, name string) (bool
 	if err := r.Reader.Get(ctx, types.NamespacedName{Name: name}, &node); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	for _, c := range node.Status.Conditions {
-		if c.Type == corev1.NodeReady {
-			return c.Status == corev1.ConditionTrue, nil
-		}
-	}
-	return false, nil
+	return isNodeReady(&node), nil
 }
 
 func (r *HostConfigReconciler) now() time.Time {

@@ -83,7 +83,7 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | HostConfig: configures hosts over SSH with Ansible, in Jobs | Done |
 | HostConfig: joins hosts and a VMNodePool's VMs to the cluster with kubeadm | Done |
 | Joining VMs through cloud-init (`CloudInitConfig.spec.kubernetes`) | Planned |
-| Draining and deleting the Node when its VM is deleted | Planned |
+| Draining and deleting the Node when its VM is deleted | Done |
 | Adding VMs for pending pods, removing empty ones | Planned |
 
 The concept pages describe the full design and say where a behaviour is still planned.

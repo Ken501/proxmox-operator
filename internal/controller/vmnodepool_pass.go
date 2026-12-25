@@ -146,6 +146,10 @@ func (p *pass) sync(ctx context.Context) {
 			}
 		default:
 			p.event(ctx, &e, warning, "VMDisappeared", "VM %s (VMID %d) is no longer in Proxmox", e.Name, e.VMID)
+			// A VM someone moved out of the pool may still run.
+			if free, err := p.Proxmox.VMIDFree(ctx, int(e.VMID)); err == nil && free {
+				p.deleteNode(ctx, &e)
+			}
 		}
 	}
 	for vmid, obs := range p.vms {
@@ -689,7 +693,7 @@ func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string)
 	return p.Proxmox.WaitTask(ctx, upid, shortTask)
 }
 
-// deleteVM powers a VM off and destroys it. Its ISO is deleted once the VM is gone.
+// deleteVM drains a VM's Kubernetes node, powers the VM off and destroys it. Its ISO is deleted once the VM is gone.
 func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observedVM) {
 	node, vmid, cfg := obs.res.Node, int(e.VMID), obs.cfg
 	p.busy = true
@@ -727,6 +731,9 @@ func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observed
 		vmLog(ctx, e).Info("a Proxmox task failed on a VM being deleted", "step", step, "error", err.Error())
 	}
 	if obs.res.Status == "running" {
+		if !p.drain(ctx, e) {
+			return
+		}
 		upid, err := p.Proxmox.StopVM(ctx, node, vmid)
 		if !run("stopping the VM", upid, err) {
 			return
@@ -737,8 +744,10 @@ func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observed
 	run("deleting the VM", upid, err)
 }
 
-// finishDelete cleans up after a VM that is gone: its cloud-init ISO, best effort.
+// finishDelete cleans up after a VM that is gone: its Kubernetes node and its cloud-init
+// ISO, best effort.
 func (p *pass) finishDelete(ctx context.Context, e v1alpha1.VMStatus) {
+	p.deleteNode(ctx, &e)
 	vmid := int(e.VMID)
 	p.mu.Lock()
 	vol := p.isos[vmid]

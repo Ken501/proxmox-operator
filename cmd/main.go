@@ -40,6 +40,7 @@ func main() {
 		leaderElect  bool
 		resyncPeriod time.Duration
 		readyTimeout time.Duration
+		drainTimeout time.Duration
 		maxNewVMs    int
 		pool         string
 		vmidRange    string
@@ -51,6 +52,7 @@ func main() {
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Address the health and readiness probes bind to.")
 	flag.BoolVar(&leaderElect, "leader-elect", false, "Elect a leader, so that only one replica reconciles at a time.")
 	flag.DurationVar(&resyncPeriod, "proxmox-resync-period", 5*time.Minute, "How often objects are checked against Proxmox again when nothing changed in Kubernetes.")
+	flag.DurationVar(&drainTimeout, "drain-timeout", controller.DefaultDrainTimeout, "How long the pods of a VM's Kubernetes node may take to leave before the VM is deleted. 0 neither drains nor deletes nodes.")
 	flag.DurationVar(&readyTimeout, "vm-ready-timeout", controller.DefaultVMReadyTimeout, "How long a new VM may take to report an address before it counts as failed.")
 	flag.IntVar(&maxNewVMs, "max-new-vms", controller.DefaultMaxNewVMs, "How many VMs of a VMNodePool are created and booted at the same time.")
 	flag.StringVar(&pool, "proxmox-pool", "proxmox-operator", "Proxmox resource pool the operator creates its VMs in.")
@@ -128,9 +130,10 @@ func main() {
 		log.Error(err, "unable to read the cluster's identity")
 		os.Exit(1)
 	}
-	log.Info("managing VMs", "pool", pool, "vmidRange", vmidRange, "maxNewVMs", maxNewVMs, "vmReadyTimeout", readyTimeout.String(), "resyncPeriod", resyncPeriod.String(), "clusterID", clusterID)
+	log.Info("managing VMs", "pool", pool, "vmidRange", vmidRange, "maxNewVMs", maxNewVMs, "vmReadyTimeout", readyTimeout.String(), "drainTimeout", drainTimeout.String(), "resyncPeriod", resyncPeriod.String(), "clusterID", clusterID)
 	if err := (&controller.VMNodePoolReconciler{
 		Client:         mgr.GetClient(),
+		Reader:         mgr.GetAPIReader(),
 		Proxmox:        pve,
 		Recorder:       mgr.GetEventRecorder("proxmox-operator"),
 		ResyncPeriod:   resyncPeriod,
@@ -139,6 +142,7 @@ func main() {
 		ClusterID:      clusterID,
 		VMReadyTimeout: readyTimeout,
 		MaxNewVMs:      maxNewVMs,
+		DrainTimeout:   drainTimeout,
 	}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "unable to set up the controller", "controller", "VMNodePool")
 		os.Exit(1)

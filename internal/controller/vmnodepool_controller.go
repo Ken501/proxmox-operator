@@ -61,6 +61,8 @@ var minMemory = resource.MustParse("16Mi")
 // VMNodePoolReconciler keeps the VMs of each VMNodePool in line with its spec.
 type VMNodePoolReconciler struct {
 	client.Client
+	// Reader reads Kubernetes nodes and their pods past the cache.
+	Reader   client.Reader
 	Proxmox  ProxmoxAPI
 	Recorder events.EventRecorder
 	// ResyncPeriod is how often a node pool is checked again when nothing changed in
@@ -79,6 +81,9 @@ type VMNodePoolReconciler struct {
 	// MaxNewVMs is how many VMs of a node pool are created and booted at the same time,
 	// since both load the storage. Zero means DefaultMaxNewVMs.
 	MaxNewVMs int
+	// DrainTimeout is how long the pods of a VM's Kubernetes node may take to leave before
+	// the VM is powered off. Zero neither drains nor deletes nodes.
+	DrainTimeout time.Duration
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
 

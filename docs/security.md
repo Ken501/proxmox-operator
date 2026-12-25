@@ -69,7 +69,11 @@ nothing in the operator needs more.
 
 The ClusterRole is listed in [Configuration → Kubernetes permissions](reference/configuration.md#kubernetes-permissions).
 It grants the operator's own resources, Events, `get` on Nodes, and `get` on the
-`kube-system` namespace only (by name). Everything else is a Role in one namespace:
+`kube-system` namespace only (by name). To drain and delete the nodes of VMs it deletes, it
+may also change and delete Nodes, list pods and evict them, in the whole cluster: RBAC can't
+limit that to its own nodes, but the operator only touches nodes labelled
+`pvekit.dev/vmnodepool`. Set `drainNodes=false` to drop these permissions. Everything else is
+a Role in one namespace:
 
 - in the operator's namespace: leader election, and what HostConfigs need (Jobs, their
   pods, Secrets and ConfigMaps);
