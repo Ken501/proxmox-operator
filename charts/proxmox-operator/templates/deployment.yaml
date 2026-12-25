@@ -149,6 +149,17 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if gt (int .Values.replicaCount) 1 }}
+      # One replica per node when possible, but a single node may run them all.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "proxmox-operator.selectorLabels" . | nindent 14 }}
+          matchLabelKeys: ["pod-template-hash"]
+      {{- end }}
       {{- with .Values.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}

@@ -86,5 +86,6 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | Draining and deleting the Node when its VM is deleted | Done |
 | Adding VMs for pending pods, removing empty ones | Planned |
 | Notifications through a webhook, in Discord | Done |
+| High availability: two replicas by default, one active | Done |
 
 The concept pages describe the full design and say where a behaviour is still planned.

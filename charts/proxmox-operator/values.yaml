@@ -1,8 +1,12 @@
 # Default values for proxmox-operator. docs/reference/configuration.md describes them.
 
-# -- Operator replicas. Only the elected leader reconciles; more replicas only make
-# failover faster.
-replicaCount: 1
+# -- Operator replicas, on different nodes when possible. One leads and the others wait to
+# take over.
+replicaCount: 2
+
+podDisruptionBudget:
+  # -- With more than one replica, let node drains stop only one at a time.
+  enabled: true
 
 image:
   repository: ghcr.io/ken501/proxmox-operator
@@ -134,15 +138,24 @@ resources:
     memory: 256Mi
 
 priorityClassName: ""
-# -- Where the operator and the Jobs of HostConfigs run. To run them on the control
-# plane, see docs/reference/configuration.md.
+# -- Where the operator and the Jobs of HostConfigs must run. Empty allows every node.
 nodeSelector: {}
-tolerations: []
+# -- Taints that the operator and the Jobs of HostConfigs accept.
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
 
-# -- Keeps the operator off the nodes it creates, so it never deletes the VM it
-# runs on.
+# -- Prefers the control plane, and keeps the operator off the nodes it creates, so that it
+# never deletes the VM it runs on.
 affinity:
   nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
     requiredDuringSchedulingIgnoredDuringExecution:
       nodeSelectorTerms:
         - matchExpressions:

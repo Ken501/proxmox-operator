@@ -26,7 +26,8 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `notifications.existingSecret` | `""` | required when enabled: Secret in the release namespace whose key `webhookURL` has the webhook's URL |
 | `notifications.events` | `failures` | `failures`, or `all` to also hear about normal events |
 | `notifications.format` | empty | how the messages look: `username`, `avatarURL`, `content`, `title` and `message`; see [Your own format](../operations.md#your-own-format) |
-| `replicaCount` | `1` | operator replicas; one leader acts, the others wait |
+| `replicaCount` | `2` | operator replicas: one is active, the others wait; see [High availability](../operations.md#high-availability) |
+| `podDisruptionBudget.enabled` | `true` | with more than one replica, let node drains stop only one at a time |
 | `image.repository` | `ghcr.io/ken501/proxmox-operator` | image |
 | `image.tag` | the chart's appVersion | image tag |
 | `image.pullPolicy` | `IfNotPresent` | |
@@ -44,8 +45,9 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `securityContext` | non-root, not privileged, no privilege escalation, read-only root, drop ALL, `RuntimeDefault` seccomp | see [Security](../security.md) |
 | `resources` | requests 50m CPU / 64Mi, limit 256Mi | |
 | `priorityClassName` | `""` | |
-| `nodeSelector`, `tolerations` | none | where the operator **and the Jobs of HostConfigs** run; see [Running on the control plane](#running-on-the-control-plane) |
-| `affinity` | not on nodes labelled `pvekit.dev/vmnodepool` | keep this rule if you change it: the operator must not run on a VM it manages |
+| `nodeSelector` | none | where the operator **and the Jobs of HostConfigs** must run; see [Running on the control plane](#running-on-the-control-plane) |
+| `tolerations` | the control plane's taint | taints that both accept |
+| `affinity` | prefers the control plane; not on nodes labelled `pvekit.dev/vmnodepool` | keep the second rule if you change it: the operator must not run on a VM it manages |
 | `metrics.enabled` | `true` | serve Prometheus metrics and create a Service |
 | `metrics.port` | `8080` | |
 | `metrics.serviceMonitor.enabled` | `false` | create a ServiceMonitor (Prometheus Operator) |
@@ -64,16 +66,13 @@ each setting.
 
 ### Running on the control plane
 
-The operator can't run on the nodes it creates, and the Job that joins your first worker
-needs a node too. If every other node is part of the control plane, let both run there:
+The operator can't run on the nodes it creates, so by default it prefers the control plane,
+and it and the Jobs of HostConfigs accept the control plane's taint. To allow no other nodes,
+which is best when you will replace your other workers:
 
 ```yaml
 nodeSelector:
   node-role.kubernetes.io/control-plane: ""
-tolerations:
-  - key: node-role.kubernetes.io/control-plane
-    operator: Exists
-    effect: NoSchedule
 ```
 
 ## Flags

@@ -39,16 +39,15 @@ HostConfig. It can share a cluster with workers you manage yourself.
 ## Where the operator runs
 
 The operator must run on a node it doesn't manage, because workers come and go. The chart
-keeps it off its own workers. If the control plane has the only other nodes, let the
-operator and its Jobs run there, with these Helm values:
+keeps it off its own workers and runs two replicas, one active and one waiting, on the control
+plane when there is room. With two or more control plane nodes, they are on different ones; see
+[High availability](../operations.md#high-availability). To keep the operator and its Jobs on
+the control plane in any case, which is best when you will retire your other workers, set this
+Helm value:
 
 ```yaml
 nodeSelector:
   node-role.kubernetes.io/control-plane: ""
-tolerations:
-  - key: node-role.kubernetes.io/control-plane
-    operator: Exists
-    effect: NoSchedule
 ```
 
 Give the same thought to other software the cluster can't recover without, such as DNS and
