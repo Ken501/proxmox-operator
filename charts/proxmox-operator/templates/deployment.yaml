@@ -58,7 +58,8 @@ spec:
             {{- end }}
             - --ansible-image={{ .Values.hostConfigs.image }}
             - {{ printf "--job-scheduling=%s" (dict "nodeSelector" .Values.nodeSelector "tolerations" .Values.tolerations | toJson) | quote }}
-            - --zap-log-level={{ .Values.logLevel }}
+            - --zap-log-level={{ if eq .Values.logLevel "trace" }}2{{ else }}{{ .Values.logLevel }}{{ end }}
+            - --zap-encoder={{ .Values.logFormat }}
           env:
             - name: POD_NAMESPACE
               valueFrom:

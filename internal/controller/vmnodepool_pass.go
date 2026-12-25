@@ -122,7 +122,7 @@ func (p *pass) sync(ctx context.Context) {
 				p.busy = true
 				kept = append(kept, e)
 			} else {
-				p.fail(e, msg)
+				p.fail(ctx, e, msg)
 			}
 		case v1alpha1.VMPhaseDeleting:
 			// Gone once its VMID is free. A VMID still taken is a clone or a destroy
@@ -142,16 +142,17 @@ func (p *pass) sync(ctx context.Context) {
 				p.busy = true
 				kept = append(kept, e)
 			default:
-				p.event(p.nodePool, warning, "VMOutsidePool", "VMID %d (%s) is no longer in pool %q; delete it by hand", e.VMID, e.Name, p.Pool)
+				p.event(ctx, &e, warning, "VMOutsidePool", "VMID %d (%s) is no longer in pool %q; delete it by hand", e.VMID, e.Name, p.Pool)
 			}
 		default:
-			p.event(p.nodePool, warning, "VMDisappeared", "VM %s (VMID %d) is no longer in Proxmox", e.Name, e.VMID)
+			p.event(ctx, &e, warning, "VMDisappeared", "VM %s (VMID %d) is no longer in Proxmox", e.Name, e.VMID)
 		}
 	}
 	for vmid, obs := range p.vms {
 		if !recorded[vmid] {
-			kept = append(kept, v1alpha1.VMStatus{Name: obs.res.Name, VMID: int32(vmid), Node: obs.res.Node, Phase: v1alpha1.VMPhaseCreating, CreatedAt: &metav1.Time{Time: now}}) //nolint:gosec // VMIDs fit
-			p.event(p.nodePool, normal, "Adopted", "found VM %s (VMID %d) in Proxmox", obs.res.Name, vmid)
+			e := v1alpha1.VMStatus{Name: obs.res.Name, VMID: int32(vmid), Node: obs.res.Node, Phase: v1alpha1.VMPhaseCreating, CreatedAt: &metav1.Time{Time: now}} //nolint:gosec // VMIDs fit
+			kept = append(kept, e)
+			p.event(ctx, &e, normal, "Adopted", "found VM %s (VMID %d) in Proxmox", obs.res.Name, vmid)
 		}
 	}
 	slices.SortFunc(kept, func(a, b v1alpha1.VMStatus) int { return strings.Compare(a.Name, b.Name) })
@@ -251,7 +252,7 @@ func (p *pass) scale(ctx context.Context) {
 		for _, i := range victims[:extra] {
 			vms[i].Phase = v1alpha1.VMPhaseDeleting
 			vms[i].Message = "scaling down"
-			p.event(p.nodePool, normal, "ScalingDown", "deleting VM %s (VMID %d)", vms[i].Name, vms[i].VMID)
+			p.event(ctx, &vms[i], normal, "ScalingDown", "deleting VM %s (VMID %d)", vms[i].Name, vms[i].VMID)
 		}
 		return
 	}
@@ -448,7 +449,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	fail := func(step string, err error) {
 		if proxmox.IsTransient(err) {
 			// Proxmox is slow or busy. The next pass looks at what happened and goes on.
-			ctrl.LoggerFrom(ctx).Info("Proxmox is busy; trying again", "vm", e.Name, "step", step, "error", err.Error())
+			vmLog(ctx, e).Info("Proxmox is busy; trying again", "step", step, "error", err.Error())
 			e.Message = step + ": Proxmox is busy; trying again"
 			p.busy = true
 			return
@@ -540,21 +541,26 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	if !run("starting the VM", upid, err) {
 		return
 	}
-	p.event(p.nodePool, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)
+	p.event(ctx, e, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)
 	e.Message = "booting"
 	p.busy = true
 }
 
 // checkUp asks a running VM's QEMU guest agent for its addresses. The VM is Ready
 // once the agent reports one; until then it is Starting, and Failed when that takes longer
-// than VMReadyTimeout from its last start. A Ready VM whose agent stops answering keeps its phase and its last
-// addresses.
+// than VMReadyTimeout from its last start. A Ready VM whose agent stops answering keeps its
+// phase and its last addresses.
 func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, vmid int, cfg proxmox.VMConfig) {
 	addrs, err := p.guestAddresses(ctx, node, vmid, cfg)
 	if err == nil && len(addrs) > 0 {
+		restarted := len(e.Addresses) > 0
 		e.Addresses = addrs
 		if e.Phase != v1alpha1.VMPhaseReady {
-			p.event(p.nodePool, normal, "Ready", "VM %s (VMID %d) is up on %s at %s", e.Name, vmid, node, strings.Join(addrs, ", "))
+			since, what := createdAt(*e, p.now()), "creation"
+			if restarted && e.StartedAt != nil {
+				since, what = e.StartedAt.Time, "restart"
+			}
+			p.event(ctx, e, normal, "Ready", "VM %s (VMID %d) is up on %s at %s, %s after its %s", e.Name, vmid, node, strings.Join(addrs, ", "), p.now().Sub(since).Round(time.Second), what)
 			p.resetBackoff()
 		}
 		e.Phase = v1alpha1.VMPhaseReady
@@ -715,7 +721,7 @@ func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observed
 	}
 	if err != nil {
 		// The step below is tried again.
-		ctrl.LoggerFrom(ctx).Info("a Proxmox task failed on a VM being deleted", "vm", e.Name, "step", step, "error", err.Error())
+		vmLog(ctx, e).Info("a Proxmox task failed on a VM being deleted", "step", step, "error", err.Error())
 	}
 	if obs.res.Status == "running" {
 		upid, err := p.Proxmox.StopVM(ctx, node, vmid)
@@ -746,17 +752,17 @@ func (p *pass) finishDelete(ctx context.Context, e v1alpha1.VMStatus) {
 			err = p.Proxmox.WaitTask(ctx, upid, shortTask)
 		}
 		if err != nil && !proxmox.IsNotFound(err) {
-			ctrl.LoggerFrom(ctx).Info("couldn't delete a cloud-init ISO; delete it by hand", "volume", vol, "node", e.Node, "error", err.Error())
+			vmLog(ctx, &e).Info("couldn't delete a cloud-init ISO; delete it by hand", "volume", vol, "error", err.Error())
 		}
 	}
-	p.event(p.nodePool, normal, "Deleted", "deleted VM %s (VMID %d)", e.Name, vmid)
+	p.event(ctx, &e, normal, "Deleted", "deleted VM %s (VMID %d)", e.Name, vmid)
 }
 
 // fail records a VM that couldn't be created; it is dropped from the status, and
 // creating VMs backs off.
-func (p *pass) fail(e v1alpha1.VMStatus, msg string) {
+func (p *pass) fail(ctx context.Context, e v1alpha1.VMStatus, msg string) {
 	p.failures = append(p.failures, msg)
-	p.event(p.nodePool, warning, "CreateFailed", "%s", msg)
+	p.event(ctx, &e, warning, "CreateFailed", "%s", msg)
 	p.mu.Lock()
 	delete(p.tasks, int(e.VMID))
 	p.mu.Unlock()
@@ -780,7 +786,7 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 			Target:      e.Node,
 		})
 		if err != nil {
-			p.fail(e, fmt.Sprintf("cloning template %d to VM %s (VMID %d) on %s: %v", tpl.VMID, e.Name, e.VMID, e.Node, err))
+			p.fail(ctx, e, fmt.Sprintf("cloning template %d to VM %s (VMID %d) on %s: %v", tpl.VMID, e.Name, e.VMID, e.Node, err))
 			p.nodePool.Status.VMs = slices.Delete(p.nodePool.Status.VMs, i, i+1)
 			failed = true
 			continue
@@ -788,7 +794,7 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 		p.mu.Lock()
 		p.tasks[int(e.VMID)] = vmTask{upid: upid, step: "cloning the template"}
 		p.mu.Unlock()
-		p.event(p.nodePool, normal, "Creating", "cloning template %d to VM %s (VMID %d) on %s", tpl.VMID, e.Name, e.VMID, e.Node)
+		p.event(ctx, &e, normal, "Creating", "cloning template %d to VM %s (VMID %d) on %s", tpl.VMID, e.Name, e.VMID, e.Node)
 	}
 	return failed
 }

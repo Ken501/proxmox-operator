@@ -17,7 +17,8 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `resyncPeriod` | `5m` | how often objects are checked against Proxmox again when nothing changed in Kubernetes |
 | `maxNewVMs` | `3` | how many VMs of a VMNodePool are created and booted at the same time; use `1` on slow storage |
 | `vmReadyTimeout` | `30m` | how long a VM may take, from its start, to report an address before it counts as `Failed` |
-| `logLevel` | `info` | `debug`, `info` or `error` |
+| `logLevel` | `info` | `error`, `info`, `debug` or `trace`; see [Logs](../operations.md#logs) |
+| `logFormat` | `json` | `json`, or `console` for people reading it directly |
 | `replicaCount` | `1` | operator replicas; one leader acts, the others wait |
 | `image.repository` | `ghcr.io/ken501/proxmox-operator` | image |
 | `image.tag` | the chart's appVersion | image tag |
@@ -78,8 +79,9 @@ tolerations:
 | `--ansible-image` | `docker.io/alpine/ansible:2.22.1` | see `hostConfigs.image` |
 | `--job-scheduling` | `{}` | JSON object with the `nodeSelector` and `tolerations` of HostConfig Jobs; the chart passes its own |
 | `--namespace` | `$POD_NAMESPACE` | the operator's namespace, where HostConfigs run |
-| `--zap-log-level` | `info` | log level |
-| `--zap-devel` | `false` | human-readable development logs |
+| `--zap-log-level` | `info` | `error`, `info`, `debug` or `2` for `trace` |
+| `--zap-encoder` | `json` | see `logFormat` |
+| `--zap-stacktrace-level` | `panic` | level from which log lines have a stack trace |
 
 ## Environment variables
 

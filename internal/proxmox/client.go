@@ -15,6 +15,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/go-logr/logr"
 )
 
 // Config holds what the client needs to reach the Proxmox VE API.
@@ -144,16 +146,34 @@ func (c *Client) url(path string) string {
 	return c.base.String() + path
 }
 
-// send sends req and decodes the response.
+// send sends req, logs it and decodes the response. The log never has parameters, which
+// can be sensitive.
 func (c *Client) send(req *http.Request, path string, out any) error {
+	start := time.Now()
+	status, err := c.roundTrip(req, path, out)
+	log := logr.FromContextOrDiscard(req.Context()).WithValues("method", req.Method, "path", path, "status", status, "duration", time.Since(start).Round(time.Millisecond).String())
+	switch {
+	case err != nil:
+		log.V(1).Info("Proxmox request failed", "error", err.Error())
+	case req.Method == http.MethodGet:
+		log.V(2).Info("Proxmox request")
+	default:
+		log.V(1).Info("Proxmox request")
+	}
+	return err
+}
+
+// roundTrip sends req and decodes the response. It returns the HTTP status, or 0 when
+// there was no response.
+func (c *Client) roundTrip(req *http.Request, path string, out any) (int, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("proxmox: %s %s: %w", req.Method, path, err)
+		return 0, fmt.Errorf("proxmox: %s %s: %w", req.Method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
-		return fmt.Errorf("proxmox: %s %s: read response: %w", req.Method, path, err)
+		return resp.StatusCode, fmt.Errorf("proxmox: %s %s: read response: %w", req.Method, path, err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -169,19 +189,19 @@ func (c *Client) send(req *http.Request, path string, out any) error {
 		if json.Unmarshal(raw, &envelope) == nil {
 			apiErr.Errors = envelope.Errors
 		}
-		return apiErr
+		return resp.StatusCode, apiErr
 	}
 	if out == nil {
-		return nil
+		return resp.StatusCode, nil
 	}
 	var envelope struct {
 		Data json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return fmt.Errorf("proxmox: %s %s: decode response: %w", req.Method, path, err)
+		return resp.StatusCode, fmt.Errorf("proxmox: %s %s: decode response: %w", req.Method, path, err)
 	}
 	if err := json.Unmarshal(envelope.Data, out); err != nil {
-		return fmt.Errorf("proxmox: %s %s: decode data: %w", req.Method, path, err)
+		return resp.StatusCode, fmt.Errorf("proxmox: %s %s: decode data: %w", req.Method, path, err)
 	}
-	return nil
+	return resp.StatusCode, nil
 }

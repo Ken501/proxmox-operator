@@ -177,7 +177,12 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 // VMID is only cloned once its reservation is stored.
 func (r *VMNodePoolReconciler) patchStatus(ctx context.Context, nodePool, base *v1alpha1.VMNodePool) error {
 	nodePool.Status.ObservedGeneration = nodePool.Generation
-	return r.Status().Patch(ctx, nodePool, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+	if err := r.Status().Patch(ctx, nodePool, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		return err
+	}
+	logConditions(ctx, base.Status.Conditions, nodePool.Status.Conditions)
+	logVMs(ctx, base.Status.VMs, nodePool.Status.VMs)
+	return nil
 }
 
 // check returns the node pool's CloudInitConfigReady condition and, when VMs can't be
@@ -258,9 +263,11 @@ func (r *VMNodePoolReconciler) now() time.Time {
 	return time.Now()
 }
 
-func (r *VMNodePoolReconciler) event(nodePool *v1alpha1.VMNodePool, eventType, reason, format string, args ...any) {
-	if r.Recorder != nil {
-		r.Recorder.Eventf(nodePool, nil, eventType, reason, reason, format, args...)
+// event records an event of a VM on the node pool, and logs it.
+func (p *pass) event(ctx context.Context, e *v1alpha1.VMStatus, eventType, reason, format string, args ...any) {
+	vmLog(ctx, e).Info(fmt.Sprintf(format, args...), "reason", reason)
+	if p.Recorder != nil {
+		p.Recorder.Eventf(p.nodePool, nil, eventType, reason, reason, format, args...)
 	}
 }
 

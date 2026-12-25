@@ -50,6 +50,7 @@ func (r *CloudInitConfigReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if err := r.Status().Patch(ctx, &cic, client.MergeFrom(base)); err != nil {
 		return ctrl.Result{}, err
 	}
+	logConditions(ctx, base.Status.Conditions, cic.Status.Conditions)
 	if checkErr != nil {
 		return ctrl.Result{}, checkErr
 	}

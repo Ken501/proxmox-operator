@@ -20,6 +20,46 @@ kubectl get cloudinitconfigs,vmnodepools,hostconfigs
 kubectl -n proxmox-operator logs deploy/proxmox-operator --since=10m
 ```
 
+## Logs
+
+The log is JSON, one object per line, on the pod's standard error.
+
+| `logLevel` | Logs |
+|---|---|
+| `error` | only what failed and is retried |
+| `info` | also what changed: each VM created, started, Ready, failed or deleted, each run of a HostConfig and its failed hosts, and each change of a `Ready` condition. Nothing is logged while nothing happens |
+| `debug` | also each step of a VM, each Proxmox request that changes something or fails, and warnings of the Kubernetes API |
+| `trace` | also every other Proxmox request. Many lines: use it for a short time |
+
+Change it with `--set logLevel=debug` on `helm upgrade`. No level logs the parameters of a
+request, tokens or keys.
+
+These fields are the same on every line that has them:
+
+| Field | Meaning |
+|---|---|
+| `controller`, `name` | `vmnodepool`, `cloudinitconfig` or `hostconfig`, and the resource's name |
+| `reconcileID` | one pass over one resource; the lines of a pass share it |
+| `vm`, `vmid`, `node` | the VM, and the Proxmox node it's on |
+| `job`, `host` | a HostConfig's Job, and one of its hosts |
+| `reason` | what happened; the same as in the resource's events and conditions |
+| `step` | what the operator was doing with the VM |
+| `method`, `path`, `status`, `duration` | a Proxmox request; `status` is 0 when there was no answer |
+| `error` | what went wrong |
+
+The life of one VM:
+
+```bash
+kubectl -n proxmox-operator logs deploy/proxmox-operator | jq -c 'select(.vm == "workers-x7k2p") | [.ts, .msg]'
+```
+
+In Grafana with Loki, where Alloy or another agent collects the pods' logs:
+
+```logql
+{namespace="proxmox-operator"} | json | vm="workers-x7k2p"
+{namespace="proxmox-operator"} | json | level="error"
+```
+
 ## Metrics
 
 The operator serves the standard metrics of

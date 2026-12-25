@@ -13,7 +13,9 @@ If that isn't enough, read the operator's log:
 kubectl -n proxmox-operator logs deploy/proxmox-operator
 ```
 
-`--set logLevel=debug` on `helm upgrade` makes it say more.
+It names the VM, the Proxmox node and the step. `--set logLevel=debug` on `helm upgrade` adds
+each step and each Proxmox request that changes something. [Logs](operations.md#logs) has the
+levels, the fields and queries for one VM.
 
 ## The operator doesn't start
 
