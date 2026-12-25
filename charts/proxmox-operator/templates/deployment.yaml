@@ -59,6 +59,17 @@ spec:
             {{- end }}
             - --ansible-image={{ .Values.hostConfigs.image }}
             - {{ printf "--job-scheduling=%s" (dict "nodeSelector" .Values.nodeSelector "tolerations" .Values.tolerations | toJson) | quote }}
+            {{- if .Values.notifications.enabled }}
+            {{- if not (has .Values.notifications.events (list "failures" "all")) }}
+            {{- fail "notifications.events must be failures or all" }}
+            {{- end }}
+            {{- if ne .Values.notifications.type "discord" }}
+            {{- fail "notifications.type must be discord" }}
+            {{- end }}
+            - --notifications-type={{ .Values.notifications.type }}
+            - --notifications-events={{ .Values.notifications.events }}
+            - {{ printf "--notifications-format=%s" (.Values.notifications.format | toJson) | quote }}
+            {{- end }}
             - --zap-log-level={{ if eq .Values.logLevel "trace" }}2{{ else }}{{ .Values.logLevel }}{{ end }}
             - --zap-encoder={{ .Values.logFormat }}
           env:
@@ -80,6 +91,13 @@ spec:
                   key: tokenSecret
             - name: PROXMOX_INSECURE_SKIP_VERIFY
               value: {{ .Values.proxmox.insecureSkipVerify | quote }}
+            {{- if .Values.notifications.enabled }}
+            - name: NOTIFICATIONS_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "notifications.existingSecret is required: create a Secret with the key webhookURL" .Values.notifications.existingSecret }}
+                  key: webhookURL
+            {{- end }}
             {{- if .Values.proxmox.caConfigMap }}
             - name: PROXMOX_CA_FILE
               value: /etc/proxmox-operator/ca/ca.crt

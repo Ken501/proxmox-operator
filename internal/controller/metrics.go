@@ -29,6 +29,10 @@ var (
 		Name: "proxmox_operator_host_runs_total",
 		Help: "Hosts configured by runs of a HostConfig, by result: ok, failed, unreachable or none.",
 	}, []string{"hostconfig", "result"})
+	notifications = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "proxmox_operator_notifications_total",
+		Help: "Notifications to the webhook, by result: sent, failed or dropped.",
+	}, []string{"result"})
 	proxmoxRequests = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "proxmox_operator_proxmox_request_duration_seconds",
 		Help:    "Duration of Proxmox VE API requests, by method and HTTP status code; the code is \"none\" without an answer.",
@@ -45,6 +49,11 @@ func ObserveProxmoxRequest(method string, status int, d time.Duration) {
 	proxmoxRequests.WithLabelValues(method, code).Observe(d.Seconds())
 }
 
+// ObserveNotifications counts notifications in the metrics.
+func ObserveNotifications(result string, n int) {
+	notifications.WithLabelValues(result).Add(float64(n))
+}
+
 // RegisterMetrics registers the operator's own metrics. elected is closed once this
 // replica leads; the others don't report the resources, which would count them twice.
 func RegisterMetrics(reg prometheus.Registerer, c client.Reader, elected <-chan struct{}, version string) error {
@@ -54,7 +63,7 @@ func RegisterMetrics(reg prometheus.Registerer, c client.Reader, elected <-chan 
 		ConstLabels: prometheus.Labels{"version": version},
 	})
 	info.Set(1)
-	for _, m := range []prometheus.Collector{vmReadySeconds, vmCreateFailures, hostRuns, proxmoxRequests, info, &resourceCollector{c, elected}} {
+	for _, m := range []prometheus.Collector{vmReadySeconds, vmCreateFailures, hostRuns, notifications, proxmoxRequests, info, &resourceCollector{c, elected}} {
 		if err := reg.Register(m); err != nil {
 			return err
 		}

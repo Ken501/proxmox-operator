@@ -130,6 +130,12 @@ A [HostConfig](concepts/hostconfig.md) runs commands as root on other machines.
 `userData` is stored in the CloudInitConfig and in each VM's ISO on Proxmox, both
 readable by their administrators: don't put secrets in it.
 
+## Notifications
+
+With `notifications.enabled`, the operator sends the names and addresses of
+VMs and Proxmox's error messages to the chat service of your webhook, over HTTPS. That is off by default. The webhook's
+URL comes from a Secret and is never logged.
+
 ## Reporting a vulnerability
 
 Please report vulnerabilities privately through

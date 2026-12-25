@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,6 +94,21 @@ func TestPodMeetsRestrictedPodSecurity(t *testing.T) {
 			check: func(t *testing.T, spec corev1.PodSpec) {
 				if sc := spec.SecurityContext; sc.RunAsUser != nil || sc.RunAsGroup != nil || sc.FSGroup != nil || !*sc.RunAsNonRoot {
 					t.Errorf("pod security context = %+v, want no IDs and runAsNonRoot", sc)
+				}
+			},
+		},
+		{
+			name: "notifications",
+			set:  []string{"notifications.enabled=true", "notifications.existingSecret=webhook"},
+			check: func(t *testing.T, spec corev1.PodSpec) {
+				c := spec.Containers[0]
+				if !slices.Contains(c.Args, "--notifications-events=failures") {
+					t.Errorf("args = %v", c.Args)
+				}
+				if !slices.ContainsFunc(c.Env, func(e corev1.EnvVar) bool {
+					return e.Name == "NOTIFICATIONS_WEBHOOK_URL" && e.ValueFrom.SecretKeyRef.Name == "webhook" && e.ValueFrom.SecretKeyRef.Key == "webhookURL"
+				}) {
+					t.Errorf("env = %+v", c.Env)
 				}
 			},
 		},

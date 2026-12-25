@@ -187,7 +187,30 @@ func (r *VMNodePoolReconciler) patchStatus(ctx context.Context, nodePool, base *
 	}
 	logConditions(ctx, base.Status.Conditions, nodePool.Status.Conditions)
 	logVMs(ctx, base.Status.VMs, nodePool.Status.VMs)
+	r.eventsForFailures(nodePool, base)
 	return nil
+}
+
+// eventsForFailures records events for problems that only show in the status: a VM that
+// failed, and Proxmox or one of its nodes that can't be reached.
+func (r *VMNodePoolReconciler) eventsForFailures(nodePool, base *v1alpha1.VMNodePool) {
+	if r.Recorder == nil {
+		return
+	}
+	failed := map[string]bool{}
+	for _, e := range base.Status.VMs {
+		failed[e.Name] = e.Phase == v1alpha1.VMPhaseFailed
+	}
+	for _, e := range nodePool.Status.VMs {
+		if e.Phase == v1alpha1.VMPhaseFailed && !failed[e.Name] {
+			r.Recorder.Eventf(nodePool, nil, warning, "VMFailed", "VMFailed", "VM %s (VMID %d) failed: %s", e.Name, e.VMID, e.Message)
+		}
+	}
+	c := meta.FindStatusCondition(nodePool.Status.Conditions, v1alpha1.ConditionReady)
+	old := meta.FindStatusCondition(base.Status.Conditions, v1alpha1.ConditionReady)
+	if c != nil && (c.Reason == v1alpha1.ReasonProxmoxError || c.Reason == v1alpha1.ReasonProxmoxNodeOffline) && (old == nil || old.Reason != c.Reason) {
+		r.Recorder.Eventf(nodePool, nil, warning, c.Reason, c.Reason, "%s", c.Message)
+	}
 }
 
 // check returns the node pool's CloudInitConfigReady condition and, when VMs can't be

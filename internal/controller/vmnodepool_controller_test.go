@@ -821,6 +821,10 @@ func TestVMNodePoolRestart(t *testing.T) {
 	if e := getNodePool(t, nodePool.Name).Status.VMs[0]; e.Phase != v1alpha1.VMPhaseFailed {
 		t.Errorf("VM = %s (%s) after the timeout, want Failed", e.Phase, e.Message)
 	}
+	mustReconcile(t, r, nodePool.Name)
+	if got := strings.Count(drainEvents(r), "VMFailed"); got != 1 {
+		t.Errorf("%d VMFailed events, want 1", got)
+	}
 	pve.agentDown = false
 	mustReconcile(t, r, nodePool.Name)
 	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
@@ -846,6 +850,9 @@ func TestVMNodePoolOfflineNode(t *testing.T) {
 	c := expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonProxmoxNodeOffline)
 	if !strings.Contains(c.Message, "2/3 VMs ready") || !strings.Contains(c.Message, "Proxmox node pve1 is offline") || len(got.Status.VMs) != 3 {
 		t.Errorf("message = %q with %d VMs", c.Message, len(got.Status.VMs))
+	}
+	if e := drainEvents(r); !strings.Contains(e, "Warning ProxmoxNodeOffline") {
+		t.Errorf("no event about the offline node: %s", e)
 	}
 
 	got.Spec.Replicas = ptr(int32(4))

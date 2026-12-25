@@ -21,6 +21,11 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `drainTimeout` | `10m` | how long the pods may take to leave; then the VM is deleted anyway |
 | `logLevel` | `info` | `error`, `info`, `debug` or `trace`; see [Logs](../operations.md#logs) |
 | `logFormat` | `json` | `json`, or `console` for people reading it directly |
+| `notifications.enabled` | `false` | send notifications to a webhook of a chat service; see [Notifications](../operations.md#notifications) |
+| `notifications.type` | `discord` | the service; for now only `discord` |
+| `notifications.existingSecret` | `""` | required when enabled: Secret in the release namespace whose key `webhookURL` has the webhook's URL |
+| `notifications.events` | `failures` | `failures`, or `all` to also hear about normal events |
+| `notifications.format` | empty | how the messages look: `username`, `avatarURL`, `content`, `title` and `message`; see [Your own format](../operations.md#your-own-format) |
 | `replicaCount` | `1` | operator replicas; one leader acts, the others wait |
 | `image.repository` | `ghcr.io/ken501/proxmox-operator` | image |
 | `image.tag` | the chart's appVersion | image tag |
@@ -86,6 +91,9 @@ tolerations:
 | `--vmid-range` | `""` | see `proxmox.vmidRange` |
 | `--ansible-image` | `docker.io/alpine/ansible:2.22.1` | see `hostConfigs.image` |
 | `--job-scheduling` | `{}` | JSON object with the `nodeSelector` and `tolerations` of HostConfig Jobs; the chart passes its own |
+| `--notifications-type` | `discord` | see `notifications.type` |
+| `--notifications-events` | `failures` | see `notifications.events` |
+| `--notifications-format` | `{}` | see `notifications.format`, as a JSON object |
 | `--namespace` | `$POD_NAMESPACE` | the operator's namespace, where HostConfigs run |
 | `--zap-log-level` | `info` | `error`, `info`, `debug` or `2` for `trace` |
 | `--zap-encoder` | `json` | see `logFormat` |
@@ -96,6 +104,7 @@ tolerations:
 | Variable | Meaning |
 |---|---|
 | `POD_NAMESPACE` | the operator's namespace; the chart sets it |
+| `NOTIFICATIONS_WEBHOOK_URL` | the webhook, a secret; empty sends no notifications |
 | `PROXMOX_URL` | API URL |
 | `PROXMOX_TOKEN_ID` | token ID, `user@realm!token` |
 | `PROXMOX_TOKEN_SECRET` | token secret |

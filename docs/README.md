@@ -85,6 +85,6 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | Joining VMs through cloud-init (`CloudInitConfig.spec.kubernetes`) | Planned |
 | Draining and deleting the Node when its VM is deleted | Done |
 | Adding VMs for pending pods, removing empty ones | Planned |
-| Notifications through webhooks, starting with Discord | Planned |
+| Notifications through a webhook, in Discord | Done |
 
 The concept pages describe the full design and say where a behaviour is still planned.
