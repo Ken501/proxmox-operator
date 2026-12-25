@@ -68,6 +68,9 @@ func TestPodMeetsRestrictedPodSecurity(t *testing.T) {
 				if spec.HostNetwork || spec.HostPID || spec.HostIPC || *spec.EnableServiceLinks || !*spec.AutomountServiceAccountToken {
 					t.Errorf("host access or token: %+v", spec)
 				}
+				if len(spec.TopologySpreadConstraints) != 1 || len(spec.Tolerations) != 1 {
+					t.Errorf("spread constraints = %+v, tolerations = %+v", spec.TopologySpreadConstraints, spec.Tolerations)
+				}
 				for _, v := range spec.Volumes {
 					if v.HostPath != nil {
 						t.Errorf("volume %s is a hostPath", v.Name)
@@ -94,6 +97,15 @@ func TestPodMeetsRestrictedPodSecurity(t *testing.T) {
 			check: func(t *testing.T, spec corev1.PodSpec) {
 				if sc := spec.SecurityContext; sc.RunAsUser != nil || sc.RunAsGroup != nil || sc.FSGroup != nil || !*sc.RunAsNonRoot {
 					t.Errorf("pod security context = %+v, want no IDs and runAsNonRoot", sc)
+				}
+			},
+		},
+		{
+			name: "one replica",
+			set:  []string{"replicaCount=1"},
+			check: func(t *testing.T, spec corev1.PodSpec) {
+				if len(spec.TopologySpreadConstraints) != 0 {
+					t.Errorf("spread constraints = %+v", spec.TopologySpreadConstraints)
 				}
 			},
 		},

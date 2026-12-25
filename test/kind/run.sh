@@ -77,7 +77,6 @@ helm template proxmox-operator charts/proxmox-operator --namespace $NS --include
   --set proxmox.url=https://pve.example.com:8006 --set proxmox.existingSecret=proxmox \
   --set image.repository=proxmox-operator --set image.tag=e2e --set hostConfigs.image="$ANSIBLE_IMAGE" \
   --set 'nodeSelector.node-role\.kubernetes\.io/control-plane=' \
-  --set 'tolerations[0].key=node-role.kubernetes.io/control-plane,tolerations[0].operator=Exists,tolerations[0].effect=NoSchedule' \
   | k apply --server-side -f -
 k -n $NS rollout status deploy/proxmox-operator --timeout=120s
 
@@ -101,6 +100,19 @@ load $HOST "$work/images.tar"
 step "Wait for the HostConfig to be Ready"
 k wait hostconfig/e2e --for=condition=Ready --timeout=900s
 k get hostconfigs,nodes -o wide
+
+step "Kill the active replica, and wait for the other one to take over"
+holder() { k -n $NS get lease proxmox-operator.pvekit.dev -o jsonpath='{.spec.holderIdentity}'; }
+was=$(holder)
+k -n $NS delete pod "${was%%_*}" --force --grace-period=0
+for _ in $(seq 60); do
+  now=$(holder)
+  [ -n "$now" ] && [ "$now" != "$was" ] && break
+  sleep 1
+done
+[ -n "$now" ] && [ "$now" != "$was" ]
+echo "$now took over from $was"
+k -n $NS rollout status deploy/proxmox-operator --timeout=120s
 
 step "Check the results"
 [ "$(k get node $HOST -o jsonpath='{.metadata.labels.e2e}')" = joined ]

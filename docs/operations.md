@@ -209,9 +209,39 @@ kubectl wait vmnodepool/workers --for=condition=Ready --timeout=30m
 
 ## High availability
 
-`replicaCount: 2` runs a standby. One replica holds a Lease and acts; if it stops, another
-takes over. While no replica runs, your VMs and nodes keep working: only changes and
-repairs wait.
+The operator runs as two replicas: one is active, the other waits. The active one holds the
+Lease `proxmox-operator.pvekit.dev`.
+
+| What happens | The other replica takes over |
+|---|---|
+| The active pod is stopped: an update, a drained node, `kubectl delete pod` | within a few seconds, as it gives up the Lease |
+| Its node or process dies | after about 15 seconds, when the Lease has expired |
+
+The new one goes on where the other stopped, also in the middle of creating a VM: each VM is
+recorded in the VMNodePool's status before it's cloned, so none is created twice. While no
+replica runs, your VMs and nodes keep working: only changes and repairs wait.
+
+The chart spreads the replicas over different nodes and prefers the control plane. With two
+control plane nodes, each gets one. With a single one, both may run there, which helps
+against a crash, but not when the node is down. A PodDisruptionBudget keeps one running
+while nodes are drained. To see where they run, and which one is active:
+
+```bash
+kubectl -n proxmox-operator get pods -o wide -l app.kubernetes.io/name=proxmox-operator
+kubectl -n proxmox-operator get lease proxmox-operator.pvekit.dev -o jsonpath='{.spec.holderIdentity}'
+```
+
+For production:
+
+- Give Kubernetes and Proxmox at least two nodes each, and put the control plane VMs on
+  different Proxmox nodes. Otherwise both replicas go down together.
+- Point `proxmox.url` at an address that works while a Proxmox node is down, such as a load
+  balancer in front of the nodes.
+- Make sure the operator always runs on the control plane, with
+  [`nodeSelector`](reference/configuration.md#running-on-the-control-plane).
+- Turn on the [alerts](#prometheus-and-grafana).
+
+A HostConfig's Job runs on its own: it goes on when the active replica changes.
 
 ## Backup and restore
 
