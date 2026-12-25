@@ -254,6 +254,7 @@ func TestVMNodePoolLifecycle(t *testing.T) {
 	if err := k8sClient.Delete(context.Background(), &got); err != nil {
 		t.Fatal(err)
 	}
+	stale := getNodePool(t, nodePool.Name)
 	for range 3 {
 		mustReconcile(t, r, nodePool.Name)
 	}
@@ -263,6 +264,24 @@ func TestVMNodePoolLifecycle(t *testing.T) {
 	if len(ownedVMs(pve)) != 0 || len(pve.isos) != 0 {
 		t.Errorf("left behind: VMs %v, ISOs %d", ownedVMs(pve), len(pve.isos))
 	}
+
+	// A cache that still has the node pool isn't an error.
+	r.Client = staleClient{r.Client, &stale}
+	mustReconcile(t, r, nodePool.Name)
+}
+
+// staleClient answers with an old copy of a node pool, as a cache that is behind does.
+type staleClient struct {
+	client.Client
+	nodePool *v1alpha1.VMNodePool
+}
+
+func (c staleClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if np, ok := obj.(*v1alpha1.VMNodePool); ok && key.Name == c.nodePool.Name {
+		c.nodePool.DeepCopyInto(np)
+		return nil
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
 }
 
 func TestVMNodePoolCloneFailureBacksOff(t *testing.T) {
