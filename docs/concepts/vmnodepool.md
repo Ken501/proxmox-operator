@@ -172,10 +172,16 @@ To add a VM the operator:
    an address for `net0`. The addresses go to `status.vms[].addresses` and are
    refreshed on every check.
 
-A VM whose agent hasn't answered 15 minutes after its creation is `Failed`, with a
+A VM whose agent hasn't answered 30 minutes after its creation (Helm value
+`vmReadyTimeout`) is `Failed`, with a
 hint in its message (is `qemu-guest-agent` installed? does the token have the agent
 privilege?); it becomes `Ready` as soon as the agent answers. A `Ready` VM whose agent
 stops answering, during a reboot for example, stays `Ready` with its last addresses.
+
+Slow storage only makes this take longer. The operator follows each Proxmox task to its
+end before it starts the next step, and `message` in `status.vms` says which step it waits
+for. When Proxmox is too busy to answer, or another task holds the VM's lock, it tries
+again without marking the VM `Failed`.
 
 At most three VMs of a node pool are created at the same time. If a clone fails, the VM
 is dropped, a `CreateFailed` event says why, and the node pool waits before trying again:
@@ -215,7 +221,7 @@ Each VM in `status.vms` has a phase:
 | `Joining` | running, joining Kubernetes (only when the config joins Kubernetes) |
 | `Ready` | running, its guest agent reports an address, and its node is Ready when it joins Kubernetes |
 | `Deleting` | being drained and deleted |
-| `Failed` | a step failed, or the guest agent didn't answer within 15 minutes; `message` says why, and the operator keeps trying |
+| `Failed` | a step failed, or the guest agent didn't answer within `vmReadyTimeout`; `message` says why, and the operator keeps trying |
 
 ## Status
 

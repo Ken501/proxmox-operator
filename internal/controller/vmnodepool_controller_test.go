@@ -535,10 +535,10 @@ func TestVMNodePoolGuestAgent(t *testing.T) {
 		t.Error("installGuestAgent: false still installs the agent")
 	}
 
-	// No answer for agentTimeout: Failed, with a hint, and checked less often.
+	// No answer for VMReadyTimeout: Failed, with a hint, and checked less often.
 	pve.agentErr = nil
 	pve.agentDown = true
-	now = now.Add(agentTimeout + time.Minute)
+	now = now.Add(DefaultVMReadyTimeout + time.Minute)
 	res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: nodePool.Name}})
 	if err != nil {
 		t.Fatal(err)
@@ -576,4 +576,109 @@ func TestMacOf(t *testing.T) {
 			t.Errorf("macOf(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// On slow storage each task outlives the pass that started it. The operator follows it
+// instead of starting the next step or the same one again.
+func TestVMNodePoolSlowStorage(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone, pve.slow = true, true
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "slow-config", nil)
+	nodePool := validVMNodePool("slow", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	nodePool.Spec.VM.DiskSize = ptr(resource.MustParse("10Gi"))
+	create(t, nodePool)
+	mustReconcile(t, r, nodePool.Name)
+
+	// passes runs three passes and checks that the VM waits for one call, made once.
+	passes := func(step, call string, calls int) {
+		t.Helper()
+		for range 3 {
+			mustReconcile(t, r, nodePool.Name)
+		}
+		got := getNodePool(t, nodePool.Name)
+		e := got.Status.VMs[0]
+		if e.Phase == v1alpha1.VMPhaseFailed || e.Message != step {
+			t.Errorf("VM = %s (%s), want waiting for %q", e.Phase, e.Message, step)
+		}
+		if n := pve.count(call); n != calls {
+			t.Errorf("%s: %d calls of %s, want %d", step, n, call, calls)
+		}
+		if c := expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonProvisioning); got.DeletionTimestamp == nil && !strings.Contains(c.Message, step) {
+			t.Errorf("Ready message = %q, want the step %q", c.Message, step)
+		}
+	}
+	passes("configuring the VM", "UpdateVMConfig", 1)
+	if n := pve.count("ResizeDisk"); n != 0 {
+		t.Errorf("%d resizes while the configuration still changes, want 0", n)
+	}
+	pve.completeTasks("OK")
+	passes("growing the boot disk", "ResizeDisk", 1)
+	pve.completeTasks("OK")
+	passes("attaching the cloud-init ISO", "UpdateVMConfig", 2)
+	pve.completeTasks("OK")
+	passes("starting the VM", "Power", 1)
+
+	// The start failed after all: the VM is Failed and says why.
+	for _, v := range pve.vms {
+		if !v.template {
+			v.running = false
+		}
+	}
+	pve.completeTasks("not enough memory")
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: nodePool.Name}}); err == nil {
+		t.Error("a failed start isn't retried with backoff")
+	}
+	if e := getNodePool(t, nodePool.Name).Status.VMs[0]; e.Phase != v1alpha1.VMPhaseFailed || !strings.Contains(e.Message, "starting the VM: proxmox task failed: not enough memory") {
+		t.Errorf("VM = %s (%s), want Failed with the task's error", e.Phase, e.Message)
+	}
+	mustReconcile(t, r, nodePool.Name)
+	pve.completeTasks("OK")
+	mustReconcile(t, r, nodePool.Name)
+	got := getNodePool(t, nodePool.Name)
+	expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
+
+	// Deleting follows the stop before it destroys the VM.
+	if err := k8sClient.Delete(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	if n := pve.count("DeleteVM"); n != 0 {
+		t.Errorf("%d deletions while the VM still stops, want 0", n)
+	}
+	pve.completeTasks("OK")
+	for range 3 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	if len(ownedVMs(pve)) != 0 || len(pve.isos) != 0 || pve.count("DeleteVM") != 1 {
+		t.Errorf("left behind: VMs %v, ISOs %d; %d deletions, want 1", ownedVMs(pve), len(pve.isos), pve.count("DeleteVM"))
+	}
+}
+
+// A request that times out may still have worked: the VM isn't Failed, and the next
+// pass goes on from what Proxmox shows.
+func TestVMNodePoolRequestTimeout(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	pve.updateErr = fmt.Errorf("proxmox: %w", context.DeadlineExceeded)
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "timeout-config", nil)
+	nodePool := validVMNodePool("timeout", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+	for range 2 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	got := getNodePool(t, nodePool.Name)
+	if e := got.Status.VMs[0]; e.Phase != v1alpha1.VMPhaseCreating || !strings.Contains(e.Message, "Proxmox is busy") {
+		t.Errorf("VM = %s (%s), want Creating while Proxmox is busy", e.Phase, e.Message)
+	}
+	pve.updateErr = nil
+	for range 2 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
 }

@@ -40,12 +40,13 @@ const (
 	maxCreating = 3
 	// busyRequeue is how soon a node pool with VMs in flight is checked again.
 	busyRequeue = 5 * time.Second
-	// shortTask bounds waits for quick tasks: uploads, resizes, stops.
+	// shortTask bounds waits for a cloud-init ISO's upload or deletion.
 	shortTask = 2 * time.Minute
-	// agentTimeout is how long after its creation a VM may take to report an address
-	// through its QEMU guest agent before it counts as failed. Installing the agent
-	// on first boot takes a few minutes.
-	agentTimeout = 15 * time.Minute
+	// taskWait is how long a pass waits for a VM's task before it moves on and lets a
+	// later pass follow the task.
+	taskWait = 10 * time.Second
+	// DefaultVMReadyTimeout is the default of VMReadyTimeout.
+	DefaultVMReadyTimeout = 30 * time.Minute
 	// failedRequeue is how often a node pool with failed VMs is checked again.
 	failedRequeue = 30 * time.Second
 	// minBackoff and maxBackoff bound the wait after a VM couldn't be created.
@@ -70,13 +71,24 @@ type VMNodePoolReconciler struct {
 	VMIDs *VMIDRange
 	// ClusterID identifies this Kubernetes cluster in the VMs' descriptions.
 	ClusterID string
+	// VMReadyTimeout is how long after its creation a VM may take to report an address
+	// through its QEMU guest agent before it counts as failed. Zero means
+	// DefaultVMReadyTimeout.
+	VMReadyTimeout time.Duration
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
 
 	mu       sync.Mutex
-	tasks    map[int]string     // VMID → clone task, to explain failed clones
+	tasks    map[int]vmTask     // VMID → its last task, until it is known to be done
 	isos     map[int]string     // VMID → cloud-init ISO volume, read before deletion
 	backoffs map[string]backoff // node pool → when creating VMs may be retried
+}
+
+// vmTask is a Proxmox task that works on a VM.
+type vmTask struct {
+	upid string
+	// step says what the task does, for messages: "growing the boot disk".
+	step string
 }
 
 type backoff struct {
@@ -88,7 +100,7 @@ type backoff struct {
 func (r *VMNodePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	r.mu.Lock()
 	if r.tasks == nil {
-		r.tasks, r.isos, r.backoffs = map[int]string{}, map[int]string{}, map[string]backoff{}
+		r.tasks, r.isos, r.backoffs = map[int]vmTask{}, map[int]string{}, map[string]backoff{}
 	}
 	r.mu.Unlock()
 

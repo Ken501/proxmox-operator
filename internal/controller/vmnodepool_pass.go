@@ -113,13 +113,17 @@ func (p *pass) sync(ctx context.Context) {
 			// Gone once its VMID is free. A VMID still taken is a clone or a destroy
 			// in flight, or a VM someone moved out of the pool.
 			free, err := p.Proxmox.VMIDFree(ctx, int(e.VMID))
+			working := false
+			if err == nil && !free {
+				_, working, _ = p.pending(ctx, int(e.VMID))
+			}
 			switch {
 			case err != nil:
 				p.errs = append(p.errs, err)
 				kept = append(kept, e)
 			case free:
 				p.finishDelete(ctx, e)
-			case age < createTimeout:
+			case working || age < createTimeout:
 				p.busy = true
 				kept = append(kept, e)
 			default:
@@ -144,7 +148,7 @@ func (p *pass) sync(ctx context.Context) {
 func (p *pass) cloneInFlight(ctx context.Context, e v1alpha1.VMStatus, age time.Duration) (bool, string) {
 	vmid := int(e.VMID)
 	p.mu.Lock()
-	upid := p.tasks[vmid]
+	upid := p.tasks[vmid].upid
 	p.mu.Unlock()
 	if upid != "" {
 		ts, err := p.Proxmox.TaskStatus(ctx, upid)
@@ -169,6 +173,43 @@ func (p *pass) cloneInFlight(ctx context.Context, e v1alpha1.VMStatus, age time.
 		return age < createTimeout, fmt.Sprintf("cloning VM %s took longer than %s", e.Name, createTimeout)
 	}
 	return age < cloneGrace, fmt.Sprintf("cloning VM %s didn't start or failed", e.Name)
+}
+
+// pending follows the last task of a VM. working is true while the task runs, or while
+// Proxmox can't say; err is the task's error once it failed. step says what the task
+// does. A finished task is forgotten, so its error is returned once.
+func (p *pass) pending(ctx context.Context, vmid int) (step string, working bool, err error) {
+	p.mu.Lock()
+	t, ok := p.tasks[vmid]
+	p.mu.Unlock()
+	if !ok {
+		return "", false, nil
+	}
+	ts, err := p.Proxmox.TaskStatus(ctx, t.upid)
+	if proxmox.IsTransient(err) || (err == nil && !ts.Done()) {
+		return t.step, true, nil
+	}
+	p.mu.Lock()
+	delete(p.tasks, vmid)
+	p.mu.Unlock()
+	if err != nil {
+		return t.step, false, nil // Proxmox forgot the task; the VM shows what it did
+	}
+	return t.step, false, ts.Err()
+}
+
+// follow gives a VM's new task a moment to finish. When working is true it still runs,
+// and a later pass picks it up with pending.
+func (p *pass) follow(ctx context.Context, vmid int, step, upid string) (working bool, err error) {
+	if upid == "" {
+		return false, nil
+	}
+	p.mu.Lock()
+	p.tasks[vmid] = vmTask{upid: upid, step: step}
+	p.mu.Unlock()
+	_ = p.Proxmox.WaitTask(ctx, upid, taskWait) // pending tells a failure from a timeout
+	_, working, err = p.pending(ctx, vmid)
+	return working, err
 }
 
 // scale marks VMs for deletion when the pool is too big and adds entries for new VMs
@@ -355,6 +396,12 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		p.busy = true
 		return
 	}
+	step, working, taskErr := p.pending(ctx, vmid)
+	if working {
+		e.Message = step
+		p.busy = true
+		return
+	}
 	if p.cic == nil {
 		// Without a Ready config nothing new is configured; running VMs are still
 		// followed.
@@ -364,9 +411,37 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		return
 	}
 	fail := func(step string, err error) {
+		if proxmox.IsTransient(err) {
+			// Proxmox is slow or busy. The next pass looks at what happened and goes on.
+			ctrl.LoggerFrom(ctx).Info("Proxmox is busy; trying again", "vm", e.Name, "step", step, "error", err.Error())
+			e.Message = step + ": Proxmox is busy; trying again"
+			p.busy = true
+			return
+		}
 		e.Phase = v1alpha1.VMPhaseFailed
 		e.Message = fmt.Sprintf("%s: %v", step, err)
 		p.errs = append(p.errs, fmt.Errorf("VM %s: %s", e.Name, e.Message))
+	}
+
+	if taskErr != nil {
+		fail(step, taskErr)
+		return
+	}
+	// run follows the task of a step and reports whether the step is done.
+	run := func(step, upid string, err error) bool {
+		working := false
+		if err == nil {
+			working, err = p.follow(ctx, vmid, step, upid)
+		}
+		if err != nil {
+			fail(step, err)
+			return false
+		}
+		if working {
+			e.Message = step
+			p.busy = true
+		}
+		return !working
 	}
 
 	running := obs.res.Status == "running"
@@ -378,11 +453,10 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 
 	if !managed(cfg) {
 		e.Phase = v1alpha1.VMPhaseCreating
-		if err := p.Proxmox.UpdateVMConfig(ctx, node, vmid, p.hardware(cfg)); err != nil {
-			fail("configuring the VM", err)
+		upid, err := p.Proxmox.UpdateVMConfig(ctx, node, vmid, p.hardware(cfg))
+		if !run("configuring the VM", upid, err) {
 			return
 		}
-		var err error
 		if cfg, err = p.Proxmox.VMConfig(ctx, node, vmid); err != nil {
 			fail("reading the VM's configuration", err)
 			return
@@ -397,11 +471,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		}
 		if size < want.Value() {
 			upid, err := p.Proxmox.ResizeDisk(ctx, node, vmid, disk, fmt.Sprintf("%dM", mib(*want)))
-			if err == nil {
-				err = p.Proxmox.WaitTask(ctx, upid, shortTask)
-			}
-			if err != nil {
-				fail("growing the boot disk", err)
+			if !run("growing the boot disk", upid, err) {
 				return
 			}
 		}
@@ -414,8 +484,8 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 			fail("uploading the cloud-init ISO", err)
 			return
 		}
-		if err := p.Proxmox.UpdateVMConfig(ctx, node, vmid, url.Values{"ide2": {iso + ",media=cdrom"}}); err != nil {
-			fail("attaching the cloud-init ISO", err)
+		upid, err := p.Proxmox.UpdateVMConfig(ctx, node, vmid, url.Values{"ide2": {iso + ",media=cdrom"}})
+		if !run("attaching the cloud-init ISO", upid, err) {
 			return
 		}
 	}
@@ -426,21 +496,22 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		e.Message = "configured while running; restart the VM to apply"
 		return
 	}
-	if _, err := p.Proxmox.StartVM(ctx, node, vmid); err != nil {
-		fail("starting the VM", err)
+	e.Message = ""
+	upid, err := p.Proxmox.StartVM(ctx, node, vmid)
+	if !run("starting the VM", upid, err) {
 		return
 	}
 	if e.Phase != v1alpha1.VMPhaseStarting {
 		p.event(p.nodePool, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)
 	}
 	e.Phase = v1alpha1.VMPhaseStarting
-	e.Message = ""
+	e.Message = "booting"
 	p.busy = true
 }
 
 // checkUp asks a running VM's QEMU guest agent for its addresses. The VM is Ready
 // once the agent reports one; until then it is Starting, and Failed after
-// agentTimeout. A Ready VM whose agent stops answering keeps its phase and its last
+// VMReadyTimeout. A Ready VM whose agent stops answering keeps its phase and its last
 // addresses.
 func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, vmid int, cfg proxmox.VMConfig) {
 	addrs, err := p.guestAddresses(ctx, node, vmid, cfg)
@@ -462,14 +533,20 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 	switch {
 	case errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden:
 		e.Message = fmt.Sprintf("the API token can't read the QEMU guest agent (%v): grant VM.Monitor (Proxmox VE 8) or VM.GuestAgent.Audit (9) on the operator's pool", err)
+	case errors.As(err, &apiErr) && strings.Contains(apiErr.Message, "guest agent is not running"):
+		e.Message = "waiting for the QEMU guest agent to start"
 	case err != nil:
 		e.Message = fmt.Sprintf("waiting for the QEMU guest agent: %v", err)
 	default:
 		e.Message = "waiting for the QEMU guest agent to report an address"
 	}
-	if p.now().Sub(createdAt(*e, p.now())) > agentTimeout {
+	timeout := p.VMReadyTimeout
+	if timeout == 0 {
+		timeout = DefaultVMReadyTimeout
+	}
+	if p.now().Sub(createdAt(*e, p.now())) > timeout {
 		e.Phase = v1alpha1.VMPhaseFailed
-		e.Message += fmt.Sprintf(" (nothing %s after creation: is qemu-guest-agent installed and running in the guest?)", agentTimeout)
+		e.Message += fmt.Sprintf(" (nothing %s after creation: is qemu-guest-agent installed and running in the guest?)", timeout)
 		return
 	}
 	e.Phase = v1alpha1.VMPhaseStarting
@@ -583,26 +660,39 @@ func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observed
 		e.Message = fmt.Sprintf("waiting for Proxmox lock %q", lock)
 		return
 	}
+	// run follows the task of a step and reports whether the step is done.
+	run := func(step, upid string, err error) bool {
+		working := false
+		if err == nil {
+			working, err = p.follow(ctx, vmid, step, upid)
+		}
+		e.Message = step
+		if err != nil {
+			e.Message = fmt.Sprintf("%s: %v", step, err)
+			if !proxmox.IsTransient(err) {
+				p.errs = append(p.errs, fmt.Errorf("VM %s: %s", e.Name, e.Message))
+			}
+		}
+		return err == nil && !working
+	}
+	step, working, err := p.pending(ctx, vmid)
+	if working {
+		e.Message = step
+		return
+	}
+	if err != nil {
+		// The step below is tried again.
+		ctrl.LoggerFrom(ctx).Info("a Proxmox task failed on a VM being deleted", "vm", e.Name, "step", step, "error", err.Error())
+	}
 	if obs.res.Status == "running" {
 		upid, err := p.Proxmox.StopVM(ctx, node, vmid)
-		if err == nil {
-			err = p.Proxmox.WaitTask(ctx, upid, shortTask)
-		}
-		if err != nil {
-			e.Message = fmt.Sprintf("stopping the VM: %v", err)
-			p.errs = append(p.errs, fmt.Errorf("VM %s: %s", e.Name, e.Message))
+		if !run("stopping the VM", upid, err) {
 			return
 		}
 	}
+	// Once it's destroyed, the next pass sees the VM gone.
 	upid, err := p.Proxmox.DeleteVM(ctx, node, vmid)
-	if err != nil {
-		e.Message = fmt.Sprintf("deleting the VM: %v", err)
-		p.errs = append(p.errs, fmt.Errorf("VM %s: %s", e.Name, e.Message))
-		return
-	}
-	// Destroying takes a moment; the next pass sees the VM gone.
-	_ = p.Proxmox.WaitTask(ctx, upid, 10*time.Second)
-	e.Message = "deleting"
+	run("deleting the VM", upid, err)
 }
 
 // finishDelete cleans up after a VM that is gone: its cloud-init ISO, best effort.
@@ -663,7 +753,7 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 			continue
 		}
 		p.mu.Lock()
-		p.tasks[int(e.VMID)] = upid
+		p.tasks[int(e.VMID)] = vmTask{upid: upid, step: "cloning the template"}
 		p.mu.Unlock()
 		p.event(p.nodePool, normal, "Creating", "cloning template %d to VM %s (VMID %d) on %s", tpl.VMID, e.Name, e.VMID, e.Node)
 	}
@@ -682,13 +772,17 @@ func (p *pass) readyCondition() metav1.Condition {
 	desired := int(ptrValue(p.nodePool.Spec.Replicas))
 	active := activeVMs(vms)
 	ready, deletingCount := 0, len(vms)-len(active)
-	var failed []string
+	var failed, waiting []string
 	for _, i := range active {
 		switch vms[i].Phase {
 		case v1alpha1.VMPhaseReady:
 			ready++
 		case v1alpha1.VMPhaseFailed:
 			failed = append(failed, vms[i].Name+": "+vms[i].Message)
+		default:
+			if vms[i].Message != "" {
+				waiting = append(waiting, vms[i].Name+": "+vms[i].Message)
+			}
 		}
 	}
 	failed = append(failed, p.failures...)
@@ -703,7 +797,7 @@ func (p *pass) readyCondition() metav1.Condition {
 	case deletingCount > 0:
 		return notReady(v1alpha1.ReasonProvisioning, "%s; deleting %d VM(s)", summary, deletingCount)
 	default:
-		return notReady(v1alpha1.ReasonProvisioning, "%s", summary)
+		return notReady(v1alpha1.ReasonProvisioning, "%s", strings.Join(append([]string{summary}, waiting...), "; "))
 	}
 }
 

@@ -31,6 +31,12 @@ type fakeProxmox struct {
 	err, cloneErr, agentErr error
 	// agentDown makes guest agents not answer, as before they are installed.
 	agentDown bool
+	// slow leaves the tasks of configuration changes, resizes, power changes and
+	// deletions running until completeTasks. Their effects show at once.
+	slow bool
+	// updateErr fails configuration changes after making them, like a request that
+	// timed out.
+	updateErr error
 	// instantClone finishes clones immediately.
 	instantClone bool
 	calls        []string
@@ -98,7 +104,34 @@ func (f *fakeProxmox) task(kind string, node string) string {
 	f.nextTask++
 	upid := fmt.Sprintf("UPID:%s:%08X:00000000:00000000:%s:0:test@pve!t:", node, f.nextTask, kind)
 	f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: "OK"}
+	if f.slow && kind != "imgcopy" {
+		f.tasks[upid] = proxmox.TaskStatus{Status: "running"}
+	}
 	return upid
+}
+
+// completeTasks finishes every running task with exit status exit.
+func (f *fakeProxmox) completeTasks(exit string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for upid, ts := range f.tasks {
+		if !ts.Done() {
+			f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: exit}
+		}
+	}
+}
+
+// count returns how many calls start with prefix.
+func (f *fakeProxmox) count(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
 }
 
 func notFound(what string) error {
@@ -187,15 +220,15 @@ func (f *fakeProxmox) VMConfig(_ context.Context, node string, vmid int) (proxmo
 	return maps.Clone(v.cfg), nil
 }
 
-func (f *fakeProxmox) UpdateVMConfig(_ context.Context, node string, vmid int, params url.Values) error {
+func (f *fakeProxmox) UpdateVMConfig(_ context.Context, node string, vmid int, params url.Values) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.call("UpdateVMConfig %d %s", vmid, params.Encode()); err != nil {
-		return err
+		return "", err
 	}
 	v, err := f.vm(node, vmid)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for k := range params {
 		if k == "delete" {
@@ -212,7 +245,10 @@ func (f *fakeProxmox) UpdateVMConfig(_ context.Context, node string, vmid int, p
 	for _, k := range strings.Split(params.Get("delete"), ",") {
 		delete(v.cfg, k)
 	}
-	return nil
+	if f.updateErr != nil {
+		return "", f.updateErr
+	}
+	return f.task("qmconfig", node), nil
 }
 
 func (f *fakeProxmox) CloneVM(_ context.Context, node string, vmid int, opts proxmox.CloneOptions) (string, error) {
@@ -409,18 +445,11 @@ func (f *fakeProxmox) WaitTask(ctx context.Context, upid string, _ time.Duration
 	if err != nil {
 		return err
 	}
+	if !ts.Done() {
+		return fmt.Errorf("waiting for task %s: %w", upid, context.DeadlineExceeded)
+	}
 	return ts.Err()
 }
 
 // clones counts the clones started.
-func (f *fakeProxmox) clones() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	n := 0
-	for _, c := range f.calls {
-		if strings.HasPrefix(c, "CloneVM") {
-			n++
-		}
-	}
-	return n
-}
+func (f *fakeProxmox) clones() int { return f.count("CloneVM") }

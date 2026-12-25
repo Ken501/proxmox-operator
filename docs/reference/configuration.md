@@ -15,6 +15,7 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `hostConfigs.image` | `docker.io/alpine/ansible:2.22.1` | Ansible image of the Jobs that run [HostConfigs](../concepts/hostconfig.md); it needs `ansible-playbook`, an OpenSSH client and a POSIX shell |
 | `hostConfigs.kubeadmJoin` | `true` | allow `kubeadmJoin`: grants creating and deleting Secrets in `kube-system` and reading `kube-public/cluster-info` |
 | `resyncPeriod` | `5m` | how often objects are checked against Proxmox again when nothing changed in Kubernetes |
+| `vmReadyTimeout` | `30m` | how long a new VM may take, from its creation, to report an address before it counts as `Failed` |
 | `logLevel` | `info` | `debug`, `info` or `error` |
 | `replicaCount` | `1` | operator replicas; one leader acts, the others wait |
 | `image.repository` | `ghcr.io/ken501/proxmox-operator` | image |
@@ -69,6 +70,7 @@ tolerations:
 | `--health-probe-bind-address` | `:8081` | `/healthz` and `/readyz` |
 | `--leader-elect` | `false` (the chart sets it) | elect a leader among replicas |
 | `--proxmox-resync-period` | `5m` | see `resyncPeriod` |
+| `--vm-ready-timeout` | `30m` | see `vmReadyTimeout` |
 | `--proxmox-pool` | `proxmox-operator` | see `proxmox.pool` |
 | `--vmid-range` | `""` | see `proxmox.vmidRange` |
 | `--ansible-image` | `docker.io/alpine/ansible:2.22.1` | see `hostConfigs.image` |
