@@ -62,30 +62,69 @@ In Grafana with Loki, where Alloy or another agent collects the pods' logs:
 
 ## Metrics
 
-The operator serves the standard metrics of
-[controller-runtime](https://book.kubebuilder.io/reference/metrics-reference), and none of
-its own yet. The useful ones:
+The operator serves Prometheus metrics on the port `metrics` of its Service. Its own:
 
 | Metric | Meaning |
 |---|---|
-| `controller_runtime_reconcile_total{controller,result}` | reconciliations by result |
-| `controller_runtime_reconcile_errors_total{controller}` | failed reconciliations |
-| `controller_runtime_reconcile_time_seconds` | how long they take |
-| `workqueue_depth` | objects waiting |
-| `rest_client_requests_total{code}` | calls to the Kubernetes API |
+| `proxmox_operator_resource_ready{kind,name,reason}` | 1 when the resource's `Ready` condition is True, else 0; `reason` is the condition's |
+| `proxmox_operator_vms{vmnodepool,phase}` | VMs by phase |
+| `proxmox_operator_vms_desired{vmnodepool}` | `spec.replicas` |
+| `proxmox_operator_vms_cpu_cores{vmnodepool}`, `proxmox_operator_vms_memory_bytes{vmnodepool}` | what the VMs have in total |
+| `proxmox_operator_vm_created_timestamp_seconds{vmnodepool,vm,vmid,proxmox_node,phase}` | one series per VM: when it was created |
+| `proxmox_operator_vm_ready_seconds{vmnodepool}` | histogram: time from a VM's creation until it's Ready |
+| `proxmox_operator_vm_create_failures_total{vmnodepool}` | VMs that couldn't be cloned |
+| `proxmox_operator_hosts{hostconfig,state}` | a HostConfig's hosts by state |
+| `proxmox_operator_host_runs_total{hostconfig,result}` | hosts configured, by result: `ok`, `failed`, `unreachable`, or `none` when the run left no result |
+| `proxmox_operator_proxmox_request_duration_seconds{method,code}` | histogram: Proxmox requests; `code` is `none` without an answer |
+| `proxmox_operator_build_info{version}` | always 1 |
 
-`controller` is `cloudinitconfig`, `vmnodepool` or `hostconfig`. With the Prometheus
-Operator, set `metrics.serviceMonitor.enabled=true`. An alert to start from:
+With more than one replica, only the leader reports the resources. The operator also serves
+the metrics of the Go process and of
+[controller-runtime](https://book.kubebuilder.io/reference/metrics-reference), such as
+`controller_runtime_reconcile_errors_total{controller}`, where `controller` is
+`cloudinitconfig`, `vmnodepool` or `hostconfig`.
+
+### Prometheus and Grafana
+
+With kube-prometheus-stack, these Helm values are all it takes:
 
 ```yaml
-- alert: ProxmoxOperatorErrors
-  expr: sum by (controller) (rate(controller_runtime_reconcile_errors_total{controller=~"cloudinitconfig|vmnodepool|hostconfig"}[10m])) > 0
-  for: 30m
-  labels:
-    severity: warning
-  annotations:
-    summary: proxmox-operator's {{ $labels.controller }} controller keeps failing
+metrics:
+  serviceMonitor:
+    enabled: true
+  dashboard:
+    enabled: true
+  prometheusRule:
+    enabled: true
 ```
+
+- **`serviceMonitor`** makes Prometheus scrape the operator. If your Prometheus selects
+  ServiceMonitors by label, add it under `serviceMonitor.labels`; the same goes for
+  `prometheusRule.labels`.
+- **`dashboard`** creates a ConfigMap that Grafana's dashboard sidecar picks up. Without the
+  sidecar, import
+  [the JSON file](../charts/proxmox-operator/dashboards/proxmox-operator.json) by hand. It has
+  what isn't Ready and why, the VMs, HostConfigs, Proxmox requests and, with a Loki data
+  source, the log. The log panels expect the labels `namespace` and `container`.
+- **`prometheusRule`** adds three alerts: a resource that isn't Ready for an hour, Proxmox
+  that doesn't answer or refuses the token, and a controller that keeps failing.
+
+### Grafana Alloy
+
+Alloy reads the same ServiceMonitor:
+
+```alloy
+prometheus.operator.servicemonitors "proxmox_operator" {
+  namespaces = ["proxmox-operator"]
+  forward_to = [prometheus.remote_write.default.receiver]
+}
+```
+
+`prometheus.remote_write.default` stands for the component that sends metrics to your
+Prometheus or Mimir. Don't let both Prometheus and Alloy scrape the operator, or everything
+counts twice. For the logs, any Alloy setup that collects pod logs works; see [Logs](#logs).
+
+### Conditions
 
 A resource can be not Ready without an error, for example with a wrong template name, so
 also look at the conditions. `kubectl wait` works on them:

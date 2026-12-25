@@ -14,7 +14,6 @@ planned, roughly in order. It isn't a promise, and there are no dates.
 
 - Joining Kubernetes through cloud-init, without SSH.
 - The label `pvekit.dev/proxmox-node` on nodes.
-- Metrics of the operator's own: VMs by phase, time until a VM is Ready, runs by result.
 - Signed images with an SBOM and provenance.
 - A stable API (`v1beta1`, then `v1`).
 

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -500,6 +501,7 @@ func (r *HostConfigReconciler) follow(ctx context.Context, hc *v1alpha1.HostConf
 		}
 		h.LastRunTime, h.ConfigHash, h.Message = &now, run.ConfigHash, ""
 		res := results[h.Name]
+		hostRuns.WithLabelValues(hc.Name, cmp.Or(res.Result, "none")).Inc()
 		if res.Result == ansible.ResultOK {
 			h.State = v1alpha1.HostConfigured
 			continue

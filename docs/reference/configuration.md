@@ -44,6 +44,11 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `metrics.serviceMonitor.enabled` | `false` | create a ServiceMonitor (Prometheus Operator) |
 | `metrics.serviceMonitor.interval` | `30s` | |
 | `metrics.serviceMonitor.labels` | `{}` | labels your Prometheus selects ServiceMonitors by |
+| `metrics.dashboard.enabled` | `false` | create a ConfigMap with a [Grafana dashboard](../operations.md#prometheus-and-grafana) |
+| `metrics.dashboard.labels` | `grafana_dashboard: "1"` | labels Grafana's dashboard sidecar looks for |
+| `metrics.dashboard.annotations` | `{}` | for example the sidecar's folder annotation |
+| `metrics.prometheusRule.enabled` | `false` | create a PrometheusRule with alerts (Prometheus Operator) |
+| `metrics.prometheusRule.labels` | `{}` | labels your Prometheus selects rules by |
 
 The pod meets the Kubernetes **restricted** Pod Security Standard, with no host
 network, PID, IPC or hostPath, and a read-only root file system; a small `emptyDir` at

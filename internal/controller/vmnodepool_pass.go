@@ -562,6 +562,9 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 			}
 			p.event(ctx, e, normal, "Ready", "VM %s (VMID %d) is up on %s at %s, %s after its %s", e.Name, vmid, node, strings.Join(addrs, ", "), p.now().Sub(since).Round(time.Second), what)
 			p.resetBackoff()
+			if !restarted && e.CreatedAt != nil {
+				vmReadySeconds.WithLabelValues(p.nodePool.Name).Observe(p.now().Sub(e.CreatedAt.Time).Seconds())
+			}
 		}
 		e.Phase = v1alpha1.VMPhaseReady
 		e.Message = ""
@@ -762,6 +765,7 @@ func (p *pass) finishDelete(ctx context.Context, e v1alpha1.VMStatus) {
 // creating VMs backs off.
 func (p *pass) fail(ctx context.Context, e v1alpha1.VMStatus, msg string) {
 	p.failures = append(p.failures, msg)
+	vmCreateFailures.WithLabelValues(p.nodePool.Name).Inc()
 	p.event(ctx, &e, warning, "CreateFailed", "%s", msg)
 	p.mu.Lock()
 	delete(p.tasks, int(e.VMID))

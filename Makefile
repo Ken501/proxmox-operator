@@ -78,6 +78,7 @@ docker-build: ## Build the image.
 helm-lint: ## Lint and render the Helm chart.
 	helm lint $(CHART) --strict
 	helm template proxmox-operator $(CHART) --namespace proxmox-operator --set proxmox.url=https://pve.example.com:8006 --set proxmox.existingSecret=proxmox-credentials > /dev/null
+	helm template proxmox-operator $(CHART) --namespace proxmox-operator --set proxmox.url=https://pve.example.com:8006 --set proxmox.existingSecret=proxmox-credentials --set metrics.serviceMonitor.enabled=true --set metrics.dashboard.enabled=true --set metrics.prometheusRule.enabled=true > /dev/null
 
 ##@ Tools
 
