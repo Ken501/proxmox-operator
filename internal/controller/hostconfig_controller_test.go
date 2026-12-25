@@ -232,6 +232,55 @@ func TestHostConfigRecreatesMissingJob(t *testing.T) {
 	}
 }
 
+// A HostConfig that is deleted and created again runs its own Job: the finished one of the
+// earlier HostConfig, which has the same name, says nothing about it.
+func TestHostConfigRecreated(t *testing.T) {
+	ctx := context.Background()
+	r := hostConfigReconciler()
+	hc := newHostConfig("recreated", nil)
+	createSSHSecret(t, hc)
+	create(t, hc)
+	hc = runHostConfig(t, r, hc.Name)
+	job := hc.Status.CurrentRun.JobName
+	finishJob(t, job, "a ok\nb ok\n", true)
+	if hc = runHostConfig(t, r, hc.Name); hostStates(hc) != "a=Configured b=Configured" {
+		t.Fatalf("hosts = %s", hostStates(hc))
+	}
+	if err := k8sClient.Delete(ctx, hc); err != nil {
+		t.Fatal(err)
+	}
+
+	hc = newHostConfig("recreated", nil)
+	create(t, hc)
+	for range 3 {
+		hc = runHostConfig(t, r, hc.Name)
+		if s := hostStates(hc); s != "a=Running b=Running" {
+			t.Fatalf("hosts = %s before their Job ran", s)
+		}
+	}
+	// Nothing collects garbage in this test, so finish what the operator started.
+	var old batchv1.Job
+	key := types.NamespacedName{Namespace: testNamespace, Name: job}
+	if err := k8sClient.Get(ctx, key, &old); err != nil {
+		t.Fatal(err)
+	}
+	if old.DeletionTimestamp.IsZero() {
+		t.Fatal("the Job of the earlier HostConfig isn't being deleted")
+	}
+	old.Finalizers = nil
+	if err := k8sClient.Update(ctx, &old); err != nil {
+		t.Fatal(err)
+	}
+	hc = runHostConfig(t, r, hc.Name)
+	var current batchv1.Job
+	if err := k8sClient.Get(ctx, key, &current); err != nil {
+		t.Fatal(err)
+	}
+	if !metav1.IsControlledBy(&current, hc) {
+		t.Error("the Job doesn't belong to the new HostConfig")
+	}
+}
+
 func TestHostConfigJobIsRestricted(t *testing.T) {
 	ctx := context.Background()
 	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "restricted-jobs", Labels: map[string]string{"pod-security.kubernetes.io/enforce": "restricted"}}}

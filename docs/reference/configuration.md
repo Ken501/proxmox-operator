@@ -132,7 +132,7 @@ Roles add, in one namespace each:
 | Namespace | Resource | Verbs | Why |
 |---|---|---|---|
 | the operator's | `leases` | get, list, watch, create, update, patch, delete | leader election |
-| the operator's | `jobs` | get, list, watch, create | HostConfig runs |
+| the operator's | `jobs` | get, list, watch, create, delete | HostConfig runs |
 | the operator's | `pods` | list | each run's result |
 | the operator's | `secrets` | get, create, delete | SSH keys and variables; each run's files |
 | the operator's | `configmaps` | get | playbooks |
