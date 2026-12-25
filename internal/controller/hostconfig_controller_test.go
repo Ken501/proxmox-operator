@@ -20,6 +20,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 )
@@ -278,6 +279,39 @@ func TestHostConfigRecreated(t *testing.T) {
 	}
 	if !metav1.IsControlledBy(&current, hc) {
 		t.Error("the Job doesn't belong to the new HostConfig")
+	}
+}
+
+// goneClient still finds a HostConfig that was deleted, as a cache that is behind does.
+type goneClient struct {
+	client.Client
+	hc *v1alpha1.HostConfig
+}
+
+func (c goneClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if hc, ok := obj.(*v1alpha1.HostConfig); ok {
+		c.hc.DeepCopyInto(hc)
+		return nil
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
+}
+
+// Deleting a HostConfig during a pass isn't an error, whether or not a run starts.
+func TestHostConfigDeletedMeanwhile(t *testing.T) {
+	r := hostConfigReconciler()
+	hc := newHostConfig("gone", nil)
+	createSSHSecret(t, hc)
+	create(t, hc)
+	fresh := getHostConfig(t, hc.Name)
+	running := runHostConfig(t, r, hc.Name)
+	if err := k8sClient.Delete(context.Background(), running); err != nil {
+		t.Fatal(err)
+	}
+	for _, stale := range []*v1alpha1.HostConfig{fresh, running} {
+		r.Client = goneClient{k8sClient, stale}
+		if err := reconcileOnce(t, r, hc.Name); err != nil {
+			t.Errorf("with %d runs: %v", stale.Status.Runs, err)
+		}
 	}
 }
 

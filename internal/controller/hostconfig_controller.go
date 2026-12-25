@@ -136,7 +136,11 @@ func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	hc.Status.Summary = fmt.Sprintf("%d/%d", configured, len(hc.Status.Hosts))
 	// An update, not a patch: a pass on a stale copy conflicts and is retried.
-	if uerr := r.Status().Update(ctx, &hc); apierrors.IsConflict(uerr) && err == nil {
+	uerr := r.Status().Update(ctx, &hc)
+	if apierrors.IsNotFound(uerr) {
+		return ctrl.Result{}, nil // deleted meanwhile
+	}
+	if apierrors.IsConflict(uerr) && err == nil {
 		return ctrl.Result{RequeueAfter: conflictRequeue}, nil
 	} else if uerr != nil || err != nil {
 		return ctrl.Result{}, errors.Join(err, uerr)
