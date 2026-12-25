@@ -62,8 +62,9 @@ func TestFilesKnownHostsAndJoin(t *testing.T) {
 }
 
 func TestParseResults(t *testing.T) {
-	got := ParseResults("a ok\nb failed\n\nc unreachable\n")
-	if len(got) != 3 || got["a"] != ResultOK || got["b"] != ResultFailed || got["c"] != ResultUnreachable {
-		t.Errorf("results = %v", got)
+	got := ParseResults("a ok\nb failed Install a package\n\nc unreachable\n")
+	want := map[string]HostResult{"a": {Result: ResultOK}, "b": {Result: ResultFailed, Task: "Install a package"}, "c": {Result: ResultUnreachable}}
+	if !maps.Equal(got, want) {
+		t.Errorf("results = %v, want %v", got, want)
 	}
 }
