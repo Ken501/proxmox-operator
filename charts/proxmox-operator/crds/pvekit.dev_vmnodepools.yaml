@@ -40,8 +40,7 @@ spec:
         description: |-
           VMNodePool is a pool of identical Proxmox VMs built from a CloudInitConfig. The
           operator keeps Replicas VMs and, when the VMs join Kubernetes, adds and removes VMs
-          for pending pods within Limits. It is the operator's counterpart to Karpenter's
-          NodePool.
+          for pending pods within Limits.
         properties:
           apiVersion:
             description: |-

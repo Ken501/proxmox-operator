@@ -21,8 +21,7 @@ CloudInitConfig and HostConfig.
 
 
 CloudInitConfig describes how VMs are built: the template they are cloned from,
-their storage and network, and their cloud-init. It is to a VMNodePool what a NodeClass
-is to a NodePool in Karpenter.
+their storage and network, and their cloud-init.
 
 
 
@@ -490,8 +489,7 @@ _Appears in:_
 
 VMNodePool is a pool of identical Proxmox VMs built from a CloudInitConfig. The
 operator keeps Replicas VMs and, when the VMs join Kubernetes, adds and removes VMs
-for pending pods within Limits. It is the operator's counterpart to Karpenter's
-NodePool.
+for pending pods within Limits.
 
 
 

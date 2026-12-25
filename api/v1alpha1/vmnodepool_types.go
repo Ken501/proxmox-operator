@@ -255,8 +255,7 @@ type VMNodePoolStatus struct {
 
 // VMNodePool is a pool of identical Proxmox VMs built from a CloudInitConfig. The
 // operator keeps Replicas VMs and, when the VMs join Kubernetes, adds and removes VMs
-// for pending pods within Limits. It is the operator's counterpart to Karpenter's
-// NodePool.
+// for pending pods within Limits.
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:subresource:scale:specpath=.spec.replicas,statuspath=.status.replicas

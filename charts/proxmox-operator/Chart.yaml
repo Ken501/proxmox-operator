@@ -1,6 +1,6 @@
 apiVersion: v2
 name: proxmox-operator
-description: Kubernetes operator that creates Proxmox VE VMs, Karpenter style
+description: Kubernetes operator that creates and manages Proxmox VE VMs and joins them to the cluster
 type: application
 # The Publish workflow sets both versions from the release tag. From a checkout, the
 # chart installs the image built from main.

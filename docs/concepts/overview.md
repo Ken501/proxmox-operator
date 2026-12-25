@@ -5,11 +5,11 @@ are yours: see [Plan your cluster](../getting-started/plan-your-cluster.md).
 
 ## The three resources
 
-| Resource | Answers | Karpenter counterpart |
-|---|---|---|
-| [CloudInitConfig](cloudinitconfig.md) | *How* is a VM built? Template, disk storage, network, cloud-init, joining Kubernetes. | `EC2NodeClass` (a NodeClass) |
-| [VMNodePool](vmnodepool.md) | *How many* VMs, *how big*, *where*? Replicas, limits, size, placement, node labels and taints. | `NodePool` |
-| [HostConfig](hostconfig.md) | *What runs on* a machine after it boots? Ansible playbooks over SSH, and joining the cluster with kubeadm. | none |
+| Resource | Answers |
+|---|---|
+| [CloudInitConfig](cloudinitconfig.md) | *How* is a VM built? Template, disk storage, network, cloud-init, joining Kubernetes. |
+| [VMNodePool](vmnodepool.md) | *How many* VMs, *how big*, *where*? Replicas, limits, size, placement, node labels and taints. |
+| [HostConfig](hostconfig.md) | *What runs on* a machine after it boots? Ansible playbooks over SSH, and joining the cluster with kubeadm. |
 
 All are cluster-scoped. Many VMNodePools can share one CloudInitConfig, for example a
 `small` and a `large` pool built the same way.
@@ -23,19 +23,6 @@ flowchart LR
   VMC2 --> VM3[VM workers-2hs8c<br/>Kubernetes node]
   HC[HostConfig workers<br/>playbooks, kubeadm join] -->|SSH| VM3
 ```
-
-The rest of Karpenter's vocabulary maps like this:
-
-| Karpenter | proxmox-operator |
-|---|---|
-| NodeClaim (one instance) | one entry in a VMNodePool's `status.vms`, and the VM in Proxmox |
-| AMI | `CloudInitConfig.spec.template`, a Proxmox VM template |
-| Subnets, security groups | `CloudInitConfig.spec.network`: bridge and VLAN |
-| User data | `CloudInitConfig.spec.userData`, delivered as a cloud-init ISO |
-| Instance types | none: each VMNodePool has one VM size; create several VMNodePools for several sizes |
-| Zones | Proxmox nodes, `VMNodePool.spec.placement.nodes` |
-| `limits` | `VMNodePool.spec.limits` |
-| `disruption.consolidateAfter` | `VMNodePool.spec.disruption.consolidateAfter` |
 
 ## The controllers
 

@@ -99,7 +99,6 @@ test cluster first.
 |---|---|
 | Terraform or OpenTofu | They act when you run them. The operator runs all the time and repairs what changed. |
 | Ansible alone | You run it and keep the list of machines. A HostConfig runs Ansible for you, on new machines too. |
-| [Karpenter](https://karpenter.sh) | The inspiration. It adds nodes for waiting pods, mostly on public clouds. |
 | [Cluster API](https://cluster-api.sigs.k8s.io) | Manages whole clusters from a management cluster. This operator adds VMs and workers to the cluster it runs in. |
 
 ## Where to go next

@@ -151,8 +151,7 @@ type TemplateRef struct {
 }
 
 // CloudInitConfig describes how VMs are built: the template they are cloned from,
-// their storage and network, and their cloud-init. It is to a VMNodePool what a NodeClass
-// is to a NodePool in Karpenter.
+// their storage and network, and their cloud-init.
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Cluster,shortName=cic,categories=pvekit
