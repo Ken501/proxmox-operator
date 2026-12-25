@@ -155,6 +155,10 @@ func TestHostConfigLifecycle(t *testing.T) {
 		t.Fatalf("runs = %d", got.Status.Runs)
 	}
 
+	if c := condition(t, got.Status.Conditions, "Ready"); !strings.Contains(c.Message, "hasn't started yet: it has no pod yet") {
+		t.Errorf("message without a pod = %q", c.Message)
+	}
+
 	// b fails: a is done, b waits before it's retried.
 	finishJob(t, "hostconfig-life-1", "a ok\nb unreachable\n", false)
 	got = runHostConfig(t, r, "life")
@@ -192,8 +196,11 @@ func TestHostConfigLifecycle(t *testing.T) {
 	if run := got.Status.CurrentRun; run == nil || strings.Join(run.Hosts, ",") != "b" {
 		t.Fatalf("run = %+v", run)
 	}
-	finishJob(t, "hostconfig-life-3", "b ok\n", true)
+	finishJob(t, "hostconfig-life-3", "b failed Install a package\n", false)
 	got = runHostConfig(t, r, "life")
+	if m := got.Status.Hosts[1].Message; !strings.Contains(m, `the task "Install a package" failed; see: kubectl`) {
+		t.Errorf("message = %q, want the task that failed", m)
+	}
 
 	// Another playbook configures every host again.
 	got.Spec.Playbooks[0].Inline = "- hosts: all\n  tasks: [{debug: {}}]\n"
@@ -416,4 +423,35 @@ func testCA(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+// While the Job's pod can't start, the condition says why.
+func TestHostConfigWaitingPod(t *testing.T) {
+	ctx := context.Background()
+	r := hostConfigReconciler()
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "waiting-pod", Labels: map[string]string{batchv1.JobNameLabel: "waiting-job"}},
+		Spec:       corev1.PodSpec{NodeName: "node-1", Containers: []corev1.Container{{Name: "ansible", Image: "x"}}},
+	}
+	create(t, pod)
+	for want, status := range map[string]corev1.PodStatus{
+		"pod waiting-pod can't be scheduled: 0/3 nodes are available": {Phase: corev1.PodPending, Conditions: []corev1.PodCondition{
+			{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable", Message: "0/3 nodes are available"},
+		}},
+		"pod waiting-pod on node node-1 is waiting: ImagePullBackOff: no such image": {Phase: corev1.PodPending, ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "ansible", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "no such image"}}},
+		}},
+		"pod waiting-pod on node node-1 is waiting: ContainerCreating": {Phase: corev1.PodPending, ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "ansible", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}}},
+		}},
+		"": {Phase: corev1.PodRunning},
+	} {
+		pod.Status = status
+		if err := k8sClient.Status().Update(ctx, pod); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := r.waiting(ctx, "waiting-job"); err != nil || got != want {
+			t.Errorf("waiting = %q, %v; want %q", got, err, want)
+		}
+	}
 }

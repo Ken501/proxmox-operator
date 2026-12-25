@@ -18,7 +18,7 @@ type ProxmoxAPI interface {
 	NextID(ctx context.Context) (int, error)
 	VMIDFree(ctx context.Context, vmid int) (bool, error)
 	VMConfig(ctx context.Context, node string, vmid int) (proxmox.VMConfig, error)
-	UpdateVMConfig(ctx context.Context, node string, vmid int, params url.Values) error
+	UpdateVMConfig(ctx context.Context, node string, vmid int, params url.Values) (string, error)
 	CloneVM(ctx context.Context, node string, vmid int, opts proxmox.CloneOptions) (string, error)
 	ResizeDisk(ctx context.Context, node string, vmid int, disk, size string) (string, error)
 	StartVM(ctx context.Context, node string, vmid int) (string, error)

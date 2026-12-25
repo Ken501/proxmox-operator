@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,6 +21,14 @@ func IsNotFound(err error) bool {
 	}
 	return apiErr.StatusCode == http.StatusNotFound ||
 		(apiErr.StatusCode == http.StatusInternalServerError && strings.Contains(apiErr.Message, "does not exist"))
+}
+
+// IsTransient reports whether err only says that Proxmox was too busy or couldn't be
+// reached: a request timed out, the connection failed, or another task held the VM's
+// lock. The operation may still have happened.
+func IsTransient(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) || (err != nil && strings.Contains(err.Error(), "can't lock file"))
 }
 
 // NextID returns the next free VMID, within the datacenter's next-id range.
@@ -70,10 +79,16 @@ func (c *Client) VMConfig(ctx context.Context, node string, vmid int) (VMConfig,
 	return cfg, err
 }
 
-// UpdateVMConfig changes a VM's configuration and waits for the change. Keys listed
-// in params["delete"] are removed.
-func (c *Client) UpdateVMConfig(ctx context.Context, node string, vmid int, params url.Values) error {
-	return c.do(ctx, http.MethodPut, vmPath(node, vmid, "/config"), params, nil)
+// UpdateVMConfig changes a VM's configuration and returns the task, or "" when Proxmox
+// made the change at once. Keys listed in params["delete"] are removed, along with the
+// volumes of disks, which can take minutes on slow storage.
+func (c *Client) UpdateVMConfig(ctx context.Context, node string, vmid int, params url.Values) (string, error) {
+	var upid *string
+	err := c.do(ctx, http.MethodPost, vmPath(node, vmid, "/config"), params, &upid)
+	if upid == nil {
+		return "", err
+	}
+	return *upid, err
 }
 
 // VMStatus is a VM's runtime status.

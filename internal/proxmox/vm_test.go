@@ -2,6 +2,7 @@ package proxmox
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -100,8 +101,8 @@ func TestVMCalls(t *testing.T) {
 	if err != nil || cfg["cores"] != "2" || cfg["description"] != "line1\nline2" {
 		t.Errorf("VMConfig = %v, %v", cfg, err)
 	}
-	if err := c.UpdateVMConfig(ctx, "pve1", 8001, url.Values{"cores": {"4"}, "delete": {"ide2"}}); err != nil {
-		t.Fatal(err)
+	if task, err := c.UpdateVMConfig(ctx, "pve1", 8001, url.Values{"cores": {"4"}, "delete": {"ide2"}}); err != nil || task != upid {
+		t.Fatalf("UpdateVMConfig = %q, %v; want %q", task, err, upid)
 	}
 	if task, err := c.ResizeDisk(ctx, "pve1", 8001, "scsi0", "32768M"); err != nil || task != "" {
 		t.Errorf("ResizeDisk = %q, %v; want a synchronous resize", task, err)
@@ -114,7 +115,7 @@ func TestVMCalls(t *testing.T) {
 
 	want := []string{
 		"GET /api2/json/nodes/pve1/qemu/8001/config",
-		"PUT /api2/json/nodes/pve1/qemu/8001/config cores=4&delete=ide2",
+		"POST /api2/json/nodes/pve1/qemu/8001/config cores=4&delete=ide2",
 		"PUT /api2/json/nodes/pve1/qemu/8001/resize disk=scsi0&size=32768M",
 		"POST /api2/json/nodes/pve1/qemu/8001/status/start",
 		"POST /api2/json/nodes/pve1/qemu/8001/status/stop",
@@ -242,5 +243,26 @@ func TestGuestAgent(t *testing.T) {
 	}
 	if p := (*reqs)[0].path; p != "/api2/json/nodes/pve1/qemu/8001/agent/network-get-interfaces" {
 		t.Errorf("path = %s", p)
+	}
+}
+
+func TestIsTransient(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancel()
+	<-ctx.Done()
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"none":            {nil, false},
+		"request timeout": {fmt.Errorf("proxmox: PUT /x: %w", &url.Error{Op: "Put", URL: "https://pve.example.com", Err: ctx.Err()}), true},
+		"deadline":        {fmt.Errorf("waiting: %w", ctx.Err()), true},
+		"locked":          {TaskStatus{Status: "stopped", ExitStatus: "can't lock file '/var/lock/qemu-server/lock-100.conf' - got timeout"}.Err(), true},
+		"task failed":     {TaskStatus{Status: "stopped", ExitStatus: "no space left"}.Err(), false},
+		"API error":       {&APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed"}, false},
+	} {
+		if got := IsTransient(tc.err); got != tc.want {
+			t.Errorf("%s: IsTransient(%v) = %v, want %v", name, tc.err, got, tc.want)
+		}
 	}
 }

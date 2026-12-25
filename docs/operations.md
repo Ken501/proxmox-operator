@@ -51,7 +51,7 @@ A resource can be not Ready without an error, for example with a wrong template 
 also look at the conditions. `kubectl wait` works on them:
 
 ```bash
-kubectl wait vmnodepool/workers --for=condition=Ready --timeout=15m
+kubectl wait vmnodepool/workers --for=condition=Ready --timeout=30m
 ```
 
 ## High availability

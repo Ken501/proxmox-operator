@@ -37,6 +37,10 @@ const (
 	hostRetry = 10 * time.Minute
 	// nodeRequeue is how often nodes that aren't Ready yet are checked.
 	nodeRequeue = 15 * time.Second
+	// podRequeue is how soon a run whose pod hasn't started is checked again.
+	podRequeue = 15 * time.Second
+	// conflictRequeue is how soon a pass on an outdated copy of an object is repeated.
+	conflictRequeue = time.Second
 	// defaultRunTimeout matches spec.timeout's default.
 	defaultRunTimeout = 30 * time.Minute
 )
@@ -101,6 +105,10 @@ func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	after, cond, err := r.reconcile(ctx, &hc)
+	if apierrors.IsConflict(err) {
+		// The cache is behind: start over with the current object.
+		return ctrl.Result{RequeueAfter: conflictRequeue}, nil
+	}
 	var p *problem
 	if errors.As(err, &p) {
 		cond, after, err = notReady(p.reason, "%s", p.message), min(time.Minute, r.ResyncPeriod), nil
@@ -120,10 +128,12 @@ func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	hc.Status.Summary = fmt.Sprintf("%d/%d", configured, len(hc.Status.Hosts))
 	// An update, not a patch: a pass on a stale copy conflicts and is retried.
-	if uerr := r.Status().Update(ctx, &hc); uerr != nil {
+	if uerr := r.Status().Update(ctx, &hc); apierrors.IsConflict(uerr) && err == nil {
+		return ctrl.Result{RequeueAfter: conflictRequeue}, nil
+	} else if uerr != nil || err != nil {
 		return ctrl.Result{}, errors.Join(err, uerr)
 	}
-	return ctrl.Result{RequeueAfter: after}, err
+	return ctrl.Result{RequeueAfter: after}, nil
 }
 
 func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostConfig) (time.Duration, metav1.Condition, error) {
@@ -475,16 +485,20 @@ func (r *HostConfigReconciler) follow(ctx context.Context, hc *v1alpha1.HostConf
 			continue
 		}
 		h.LastRunTime, h.ConfigHash, h.Message = &now, run.ConfigHash, ""
-		if results[h.Name] == ansible.ResultOK {
+		res := results[h.Name]
+		if res.Result == ansible.ResultOK {
 			h.State = v1alpha1.HostConfigured
 			continue
 		}
 		h.State = v1alpha1.HostFailed
-		switch results[h.Name] {
+		switch res.Result {
 		case ansible.ResultUnreachable:
 			h.Message = "couldn't connect over SSH"
 		case ansible.ResultFailed:
 			h.Message = "a task failed"
+			if res.Task != "" {
+				h.Message = fmt.Sprintf("the task %q failed", res.Task)
+			}
 		default:
 			h.Message = fmt.Sprintf("the run ended without a result (%s)", reason)
 		}
@@ -526,7 +540,7 @@ func jobFinished(job *batchv1.Job) (bool, string) {
 }
 
 // results reads each host's result from the Job's last pod that left one.
-func (r *HostConfigReconciler) results(ctx context.Context, job *batchv1.Job) (map[string]string, error) {
+func (r *HostConfigReconciler) results(ctx context.Context, job *batchv1.Job) (map[string]ansible.HostResult, error) {
 	var pods corev1.PodList
 	if err := r.Reader.List(ctx, &pods, client.InNamespace(r.Namespace), client.MatchingLabels{batchv1.JobNameLabel: job.Name}); err != nil {
 		return nil, fmt.Errorf("listing the pods of Job %s: %w", job.Name, err)
@@ -565,6 +579,13 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 	run := hc.Status.CurrentRun
 	switch {
 	case run != nil:
+		waiting, err := r.waiting(ctx, run.JobName)
+		if err != nil {
+			return 0, metav1.Condition{}, err
+		}
+		if waiting != "" {
+			return podRequeue, notReady(v1alpha1.ReasonRunning, "Job %s hasn't started yet: %s", run.JobName, waiting), nil
+		}
 		// The Job is watched; this only covers a missed event.
 		return time.Minute, notReady(v1alpha1.ReasonRunning, "Job %s is configuring %s", run.JobName, strings.Join(run.Hosts, ", ")), nil
 	case len(failed) > 0:
@@ -578,6 +599,32 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 		Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonReady,
 		Message: fmt.Sprintf("%d host(s) configured", len(hc.Status.Hosts)),
 	}, nil
+}
+
+// waiting says why the newest pod of a Job isn't running yet, or "" when it is.
+func (r *HostConfigReconciler) waiting(ctx context.Context, job string) (string, error) {
+	var pods corev1.PodList
+	if err := r.Reader.List(ctx, &pods, client.InNamespace(r.Namespace), client.MatchingLabels{batchv1.JobNameLabel: job}); err != nil {
+		return "", fmt.Errorf("listing the pods of Job %s: %w", job, err)
+	}
+	if len(pods.Items) == 0 {
+		return "it has no pod yet", nil
+	}
+	pod := slices.MaxFunc(pods.Items, func(a, b corev1.Pod) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
+	if pod.Status.Phase != corev1.PodPending {
+		return "", nil
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse {
+			return fmt.Sprintf("pod %s can't be scheduled: %s", pod.Name, c.Message), nil
+		}
+	}
+	for _, c := range pod.Status.ContainerStatuses {
+		if w := c.State.Waiting; w != nil {
+			return strings.TrimSuffix(fmt.Sprintf("pod %s on node %s is waiting: %s: %s", pod.Name, pod.Spec.NodeName, w.Reason, w.Message), ": "), nil
+		}
+	}
+	return fmt.Sprintf("pod %s is pending", pod.Name), nil
 }
 
 func (r *HostConfigReconciler) nodeReady(ctx context.Context, name string) (bool, error) {
