@@ -16,7 +16,7 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `hostConfigs.kubeadmJoin` | `true` | allow `kubeadmJoin`: grants creating and deleting Secrets in `kube-system` and reading `kube-public/cluster-info` |
 | `resyncPeriod` | `5m` | how often objects are checked against Proxmox again when nothing changed in Kubernetes |
 | `maxNewVMs` | `3` | how many VMs of a VMNodePool are created and booted at the same time; use `1` on slow storage |
-| `vmReadyTimeout` | `30m` | how long a new VM may take, from its creation, to report an address before it counts as `Failed` |
+| `vmReadyTimeout` | `30m` | how long a VM may take, from its start, to report an address before it counts as `Failed` |
 | `logLevel` | `info` | `debug`, `info` or `error` |
 | `replicaCount` | `1` | operator replicas; one leader acts, the others wait |
 | `image.repository` | `ghcr.io/ken501/proxmox-operator` | image |

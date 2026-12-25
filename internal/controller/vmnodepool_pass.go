@@ -520,20 +520,21 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	}
 	e.Message = ""
 	upid, err := p.Proxmox.StartVM(ctx, node, vmid)
+	if err == nil {
+		e.Phase = v1alpha1.VMPhaseStarting
+		e.StartedAt = &metav1.Time{Time: p.now()}
+	}
 	if !run("starting the VM", upid, err) {
 		return
 	}
-	if e.Phase != v1alpha1.VMPhaseStarting {
-		p.event(p.nodePool, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)
-	}
-	e.Phase = v1alpha1.VMPhaseStarting
+	p.event(p.nodePool, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)
 	e.Message = "booting"
 	p.busy = true
 }
 
 // checkUp asks a running VM's QEMU guest agent for its addresses. The VM is Ready
-// once the agent reports one; until then it is Starting, and Failed after
-// VMReadyTimeout. A Ready VM whose agent stops answering keeps its phase and its last
+// once the agent reports one; until then it is Starting, and Failed when that takes longer
+// than VMReadyTimeout from its last start. A Ready VM whose agent stops answering keeps its phase and its last
 // addresses.
 func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, vmid int, cfg proxmox.VMConfig) {
 	addrs, err := p.guestAddresses(ctx, node, vmid, cfg)
@@ -566,9 +567,13 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 	if timeout == 0 {
 		timeout = DefaultVMReadyTimeout
 	}
-	if p.now().Sub(createdAt(*e, p.now())) > timeout {
+	started := createdAt(*e, p.now())
+	if e.StartedAt != nil {
+		started = e.StartedAt.Time
+	}
+	if p.now().Sub(started) > timeout {
 		e.Phase = v1alpha1.VMPhaseFailed
-		e.Message += fmt.Sprintf(" (nothing %s after creation: is qemu-guest-agent installed and running in the guest?)", timeout)
+		e.Message += fmt.Sprintf(" (nothing %s after its start: is qemu-guest-agent installed and running in the guest?)", timeout)
 		return
 	}
 	e.Phase = v1alpha1.VMPhaseStarting

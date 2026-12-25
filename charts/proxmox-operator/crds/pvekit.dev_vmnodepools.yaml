@@ -388,6 +388,11 @@ spec:
                       - Deleting
                       - Failed
                       type: string
+                    startedAt:
+                      description: StartedAt is when the operator last started the
+                        VM.
+                      format: date-time
+                      type: string
                     vmid:
                       description: VMID of the VM in Proxmox.
                       format: int32

@@ -72,7 +72,7 @@ type VMNodePoolReconciler struct {
 	VMIDs *VMIDRange
 	// ClusterID identifies this Kubernetes cluster in the VMs' descriptions.
 	ClusterID string
-	// VMReadyTimeout is how long after its creation a VM may take to report an address
+	// VMReadyTimeout is how long after its last start a VM may take to report an address
 	// through its QEMU guest agent before it counts as failed. Zero means
 	// DefaultVMReadyTimeout.
 	VMReadyTimeout time.Duration

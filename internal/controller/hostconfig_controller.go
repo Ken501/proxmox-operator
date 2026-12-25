@@ -88,7 +88,10 @@ func problemf(reason, format string, args ...any) error {
 
 // inputs is a HostConfig with everything it refers to.
 type inputs struct {
-	hosts     []ansible.Host
+	hosts []ansible.Host
+	// down are hosts whose VM isn't Ready, for example because it restarts. They keep
+	// their status, but aren't configured until the VM is back.
+	down      map[string]bool
 	pool      *v1alpha1.VMNodePool
 	playbooks []string
 	hash      string
@@ -171,7 +174,7 @@ func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostC
 
 // resolve reads what hc refers to: its hosts, playbooks and Secrets.
 func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostConfig) (*inputs, error) {
-	in := &inputs{}
+	in := &inputs{down: map[string]bool{}}
 	for _, h := range hc.Spec.Hosts {
 		in.hosts = append(in.hosts, ansible.Host{Name: h.Name, Address: h.Address, Port: h.Port})
 	}
@@ -188,7 +191,12 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 			hc.Status.Hosts = slices.DeleteFunc(hc.Status.Hosts, func(h v1alpha1.HostStatus) bool {
 				return h.Name == vm.Name && h.LastRunTime != nil && vm.CreatedAt != nil && h.LastRunTime.Before(vm.CreatedAt)
 			})
-			if vm.Phase == v1alpha1.VMPhaseReady && len(vm.Addresses) > 0 {
+			known := slices.ContainsFunc(hc.Status.Hosts, func(h v1alpha1.HostStatus) bool { return h.Name == vm.Name })
+			if vm.Phase == v1alpha1.VMPhaseDeleting || len(vm.Addresses) == 0 {
+				continue
+			}
+			if ready := vm.Phase == v1alpha1.VMPhaseReady; ready || known {
+				in.down[vm.Name] = !ready
 				address := vm.Addresses[0]
 				// Keep the known address while the VM still has it: others may come and go
 				for _, h := range hc.Status.Hosts {
@@ -297,7 +305,7 @@ func (r *HostConfigReconciler) startRun(ctx context.Context, hc *v1alpha1.HostCo
 	run := &v1alpha1.HostConfigRun{ConfigHash: in.hash}
 	for i := range hc.Status.Hosts {
 		h := &hc.Status.Hosts[i]
-		if h.State == v1alpha1.HostPending && len(run.Hosts) < maxRunHosts {
+		if h.State == v1alpha1.HostPending && !in.down[h.Name] && len(run.Hosts) < maxRunHosts {
 			h.State = v1alpha1.HostRunning
 			run.Hosts = append(run.Hosts, h.Name)
 		}
@@ -562,7 +570,7 @@ func (r *HostConfigReconciler) results(ctx context.Context, job *batchv1.Job) (m
 
 // summarize returns the Ready condition and when to look again.
 func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostConfig) (time.Duration, metav1.Condition, error) {
-	var failed, nodes []string
+	var failed, nodes, pending []string
 	for i := range hc.Status.Hosts {
 		h := &hc.Status.Hosts[i]
 		h.NodeReady = nil
@@ -576,8 +584,11 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 				nodes = append(nodes, h.Name)
 			}
 		}
-		if h.State == v1alpha1.HostFailed {
+		switch h.State {
+		case v1alpha1.HostFailed:
 			failed = append(failed, h.Name+": "+h.Message)
+		case v1alpha1.HostPending:
+			pending = append(pending, h.Name)
 		}
 	}
 	run := hc.Status.CurrentRun
@@ -596,6 +607,8 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 		return min(hostRetry, r.ResyncPeriod), notReady(v1alpha1.ReasonHostFailed, "%s", strings.Join(failed, "; ")), nil
 	case len(hc.Status.Hosts) == 0:
 		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "the VMNodePool has no Ready VMs yet"), nil
+	case len(pending) > 0:
+		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "waiting for these VMs to be Ready: %s", strings.Join(pending, ", ")), nil
 	case len(nodes) > 0:
 		return nodeRequeue, notReady(v1alpha1.ReasonNodesNotReady, "joined, but these nodes aren't Ready: %s", strings.Join(nodes, ", ")), nil
 	}

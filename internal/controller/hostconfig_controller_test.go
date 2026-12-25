@@ -362,6 +362,49 @@ clusters:
 		}
 	}
 
+	// Neither is a restart of the VM.
+	for _, phase := range []v1alpha1.VMPhase{v1alpha1.VMPhaseStarting, v1alpha1.VMPhaseFailed, v1alpha1.VMPhaseReady} {
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: "workers"}, pool); err != nil {
+			t.Fatal(err)
+		}
+		pool.Status.VMs[0].Phase = phase
+		if err := k8sClient.Status().Update(ctx, pool); err != nil {
+			t.Fatal(err)
+		}
+		got = runHostConfig(t, r, "join")
+		if len(got.Status.Hosts) != 1 || got.Status.Runs != 1 || got.Status.Hosts[0].State != v1alpha1.HostConfigured {
+			t.Fatalf("VM %s: runs = %d, hosts = %+v; want it still configured", phase, got.Status.Runs, got.Status.Hosts)
+		}
+	}
+
+	// A new configuration waits until a VM that restarts is back.
+	setPhase := func(phase v1alpha1.VMPhase) {
+		t.Helper()
+		if err := k8sClient.Get(ctx, types.NamespacedName{Name: "workers"}, pool); err != nil {
+			t.Fatal(err)
+		}
+		pool.Status.VMs[0].Phase = phase
+		if err := k8sClient.Status().Update(ctx, pool); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setPhase(v1alpha1.VMPhaseStarting)
+	got.Annotations = map[string]string{v1alpha1.RerunAnnotation: "1"}
+	if err := k8sClient.Update(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	got = runHostConfig(t, r, "join")
+	if c := condition(t, got.Status.Conditions, "Ready"); got.Status.Runs != 1 || c.Reason != v1alpha1.ReasonWaitingForHosts {
+		t.Fatalf("runs = %d, condition = %+v while the VM restarts", got.Status.Runs, c)
+	}
+	setPhase(v1alpha1.VMPhaseReady)
+	got = runHostConfig(t, r, "join")
+	if got.Status.Runs != 2 {
+		t.Fatalf("runs = %d once the VM is back, want 2", got.Status.Runs)
+	}
+	finishJob(t, got.Status.CurrentRun.JobName, "workers-aaaaa ok\n", true)
+	runHostConfig(t, r, "join")
+
 	// The second VM is configured when it's Ready; the first isn't touched again.
 	if err := k8sClient.Get(ctx, types.NamespacedName{Name: "workers"}, pool); err != nil {
 		t.Fatal(err)
