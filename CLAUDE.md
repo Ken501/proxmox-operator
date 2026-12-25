@@ -47,7 +47,11 @@ Rules for working on this repository.
 - Label both as [docs/development.md](docs/development.md#issues-and-labels) says: the type,
   each area it touches and, on the pull request, exactly one `release:*` label.
 - A bug found while working on something else gets its own issue, even if it isn't fixed now.
+- Work so that another agent can go on at any moment, as
+  [Planning and handing over](docs/development.md#planning-and-handing-over) says: start from
+  the milestones, label the issue `in progress`, and comment on it with decisions, results
+  and the next step before you stop.
 - Use the template in `.github/pull_request_template.md`.
 - Never mention private infrastructure (hostnames, addresses, internal repositories) in
-  code, docs, commits or pull requests; examples use `example.com`, `pve1`… and
+  code, docs, commits, issues, comments or pull requests; examples use `example.com`, `pve1`… and
   `vmbr0`.

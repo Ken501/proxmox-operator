@@ -165,7 +165,28 @@ solved and tested. Docs, CI and dependency updates only need a pull request.
 | `area:observability` | both | logs, metrics, events, conditions and dashboards |
 | `release:*` | pull requests | exactly one; see [Releases](#releases) |
 
+| `in progress` | issues | someone works on it |
+| `blocked` | issues | it waits for something |
+
 Use one type and every area that fits.
+
+### Planning and handing over
+
+The issues are the plan, so that anyone, a person or an agent, can go on where someone else
+stopped. Nothing that matters may only be in a chat or in someone's head.
+
+- **What's next:** [milestones](https://github.com/Ken501/proxmox-operator/milestones), in the
+  order of their numbers. Bugs come before features. Issues without a milestone aren't planned
+  yet.
+- **Starting:** add `in progress`, and read the comments first.
+- **While working:** comment when something is decided, found out or tested, and before you
+  stop. Say what is done, what isn't, on which branch, and what the next step is. Push the
+  branch, even when it isn't finished.
+- **Waiting:** replace the label with `blocked`, and say for what or whom.
+- **Something else you notice** gets its own issue right away.
+- **Failed attempts** count too: write down what didn't work, so that nobody tries it again.
+
+This repository is public: leave out addresses, names and secrets of real clusters.
 
 ## Releases
 
