@@ -1,107 +1,152 @@
-# Default values for proxmox-operator. docs/reference/configuration.md describes them.
+# Default values for proxmox-operator.
+#
+# Only proxmox.url and proxmox.existingSecret are required. Every other value has a default
+# that works for most clusters: set the ones you want to change, and leave out the rest.
+# docs/reference/configuration.md lists them all in one table.
 
-# -- Operator replicas, on different nodes when possible. One leads and the others wait to
-# take over.
+# -- How many copies of the operator run, on different nodes when possible. One works and the
+# others wait to take over when it stops, so more than 2 doesn't make it faster. With 1,
+# nothing is created or repaired while its node is down; VMs that exist keep running.
 replicaCount: 2
 
 podDisruptionBudget:
-  # -- With more than one replica, let node drains stop only one at a time.
+  # -- Keep a node drain, during an upgrade for example, from stopping all replicas at once.
+  # Has no effect with replicaCount 1.
   enabled: true
 
+# The operator's own image. The image that configures hosts is hostConfigs.image.
 image:
+  # -- Where the image comes from. Change it to use a copy in your own registry.
   repository: ghcr.io/ken501/proxmox-operator
-  # -- Image tag. Defaults to the chart's appVersion.
+  # -- Version of the operator. Empty uses the one this chart was released with, which is the
+  # one it was tested with.
   tag: ""
+  # -- When nodes download the image: IfNotPresent, Always or Never.
   pullPolicy: IfNotPresent
 
+# -- Secrets with the login of a private registry, for the operator's image only. For example
+# [{name: my-registry}]. They aren't used for hostConfigs.image.
 imagePullSecrets: []
+
+# -- Replaces the chart's name in the names of the objects it creates.
 nameOverride: ""
+# -- Replaces the whole name of the objects it creates. Useful when a tool generates long
+# release names.
 fullnameOverride: ""
 
+# How to reach Proxmox, and what the operator may use there.
 proxmox:
-  # -- URL of the Proxmox VE API, for example https://pve.example.com:8006. Required.
+  # -- Required. URL of the Proxmox VE API, for example https://pve.example.com:8006. Any node
+  # of a Proxmox cluster will do, as each one can manage the others.
   url: ""
-  # -- Name of a Secret in the release namespace with the keys `tokenID`
-  # (user@realm!token) and `tokenSecret`. Required; the chart never creates it.
+  # -- Required. Name of a Secret in the release namespace with the API token, in the keys
+  # `tokenID` (user@realm!token) and `tokenSecret`. The chart never creates it, so that the
+  # token stays out of your values. docs/getting-started/proxmox-setup.md has the permissions
+  # the token needs.
   existingSecret: ""
-  # -- Name of a ConfigMap in the release namespace whose `ca.crt` key holds the CA
-  # that signed the API's certificate. Use it for self-signed certificates.
+  # -- Name of a ConfigMap in the release namespace whose key `ca.crt` has the CA that signed
+  # the API's certificate. Needed with the certificate Proxmox creates when it's installed,
+  # which no one else trusts. Leave it empty with a publicly trusted certificate.
   caConfigMap: ""
-  # -- Turn off TLS verification. Prefer caConfigMap.
+  # -- Accept any certificate. Someone on the network could then pose as Proxmox and take the
+  # API token, so use this for a quick test at most, and caConfigMap otherwise.
   insecureSkipVerify: false
-  # -- Proxmox resource pool the operator creates its VMs in. The API token's VM
-  # rights should be granted on this pool only (docs/getting-started/proxmox-setup.md).
+  # -- Proxmox resource pool for the operator's VMs. It must exist. The operator only looks for
+  # its VMs here, and when the token's rights on VMs are limited to this pool, it can't touch
+  # any other VM (docs/getting-started/proxmox-setup.md).
   pool: proxmox-operator
-  # -- VMIDs for new VMs, as MIN-MAX (for example 8000-8999). Empty uses the next free
-  # VMID.
+  # -- Range of VMIDs for new VMs, as MIN-MAX, for example 8000-8999. It keeps them apart from
+  # the VMs you create yourself. Empty uses Proxmox's next free VMID.
   vmidRange: ""
 
+# HostConfigs configure machines over SSH with Ansible, in Jobs.
 hostConfigs:
-  # -- Ansible image of the Jobs that configure hosts. It needs ansible-playbook, an
-  # OpenSSH client and a POSIX shell.
+  # -- Image of those Jobs, which decides the version of Ansible and its collections. Use your
+  # own when your playbooks need more. It needs ansible-playbook, an OpenSSH client and a POSIX
+  # shell.
   image: docker.io/alpine/ansible:2.22.1
-  # -- Let HostConfigs join hosts to this cluster (kubeadmJoin). It grants creating and
-  # deleting, but not reading, Secrets in kube-system, for the bootstrap tokens.
+  # -- Allow HostConfigs to join machines to this Kubernetes cluster (kubeadmJoin). For that
+  # the operator may create and delete, but not read, Secrets in kube-system, where kubeadm
+  # keeps its bootstrap tokens. Set it to false when you don't join nodes, to take away that
+  # permission.
   kubeadmJoin: true
 
-# -- How often objects are checked against Proxmox again when nothing changed in
-# Kubernetes.
+# -- How often everything is compared with Proxmox when nothing changed in Kubernetes. It's how
+# long it can take until a VM that was powered off or deleted by hand is noticed. Shorter
+# reacts sooner, and sends more requests to Proxmox.
 resyncPeriod: 5m
 
-# -- How long a VM may take, from its start, to report an address before it counts
-# as Failed. The operator keeps checking it either way. Raise it on slow storage.
+# -- How long a VM may take, from its start until its guest agent reports an address, before
+# it's shown as Failed. The VM isn't deleted: it becomes Ready as soon as it answers. Raise it
+# when your storage is slow and VMs are shown as Failed although they are still booting.
 vmReadyTimeout: 30m
 
-# -- How many VMs of a VMNodePool are created and booted at the same time. Both load the
-# storage: use 1 when it's slow or shared with busy VMs.
+# -- How many VMs of each VMNodePool are created and booted at the same time. More is faster,
+# but copying and booting slow down everything else on the same storage. Use 1 when it's slow
+# or shared with busy VMs.
 maxNewVMs: 3
 
-# -- Drain a VM's Kubernetes node before the VM is deleted, and delete the Node afterwards.
-# Allows the operator to evict pods and to change and delete nodes.
+# -- Move the pods off a VM's Kubernetes node before the VM is deleted, and delete the node
+# afterwards. PodDisruptionBudgets are respected. For that the operator may evict pods, and
+# change and delete nodes. With false, VMs are deleted with their pods still running, and you
+# remove the nodes yourself.
 drainNodes: true
-
-# -- Keep the labels of VMs' Kubernetes nodes up to date, such as the Proxmox node a VM runs on.
-labelNodes: true
-# -- How long the pods may take to leave. Then the VM is deleted anyway.
+# -- How long the pods may take to leave. After that the VM is deleted anyway, even when a
+# PodDisruptionBudget still holds a pod. Raise it for applications that take long to stop.
 drainTimeout: 10m
 
-# -- Log level: error, info, debug, or trace to log every Proxmox request.
+# -- Keep the operator's labels on the VMs' Kubernetes nodes up to date, such as the Proxmox
+# node a VM runs on, so that you can place pods by them. For that the operator may change
+# nodes. With false, a node keeps the labels it got when it joined.
+labelNodes: true
+
+# -- How much is logged: error (problems only), info (also what the operator does), debug (also
+# each step of a VM and each change in Proxmox), or trace (also every other request to Proxmox,
+# which is a lot). Use debug or trace for a while to look into a problem.
 logLevel: info
-# -- Log format: json, or console for people reading it directly.
+# -- json for log systems such as Loki, or console, which is easier to read in a terminal.
 logFormat: json
 
+# Messages to a chat service, for example when a VM can't be created.
 notifications:
-  # -- Send notifications to a webhook of a chat service.
+  # -- Send them. It needs existingSecret.
   enabled: false
-  # -- The service. For now only discord.
+  # -- Which service the webhook belongs to. For now only discord.
   type: discord
-  # -- Name of a Secret in the release namespace whose key `webhookURL` has the webhook's URL.
-  # Required when enabled; the chart never creates it.
+  # -- Required when enabled. Name of a Secret in the release namespace whose key `webhookURL`
+  # has the webhook's URL. The chart never creates it: whoever has the URL can post messages.
   existingSecret: ""
-  # -- failures sends warnings only; all also sends normal events, such as a VM that is Ready.
+  # -- failures sends only what went wrong. all also sends what went well, such as a VM that is
+  # Ready, which is a lot more messages.
   events: failures
   # How the messages look. Empty values keep the default.
   format:
-    # -- Name and picture to post with, instead of the webhook's own.
+    # -- Name to post with, instead of the webhook's own.
     username: ""
+    # -- URL of a picture to post with, instead of the webhook's own.
     avatarURL: ""
     # -- Text above each message. In Discord, <@&ROLE_ID> mentions a role.
     content: ""
-    # -- Go templates for each notification's title and text. docs/operations.md has the
-    # fields.
+    # -- Go template for the title of each notification. docs/operations.md has the fields.
     title: ""
+    # -- Go template for its text, with the same fields.
     message: ""
 
+# The operator's identity in Kubernetes, which its permissions are granted to.
 serviceAccount:
+  # -- Create it. With false, you create it yourself and set its name below.
   create: true
-  # -- Name of the ServiceAccount. Defaults to the release's full name.
+  # -- Name of the ServiceAccount. Empty uses the release's full name.
   name: ""
+  # -- Annotations for the ServiceAccount.
   annotations: {}
   # -- Mount the ServiceAccount's API token into every pod that uses it. The operator's
   # own pod always mounts it (it talks to the API); other pods never need it.
   automountServiceAccountToken: false
 
+# -- Annotations for the operator's pods, for example for a log collector.
 podAnnotations: {}
+# -- Labels for the operator's pods, besides the chart's own.
 podLabels: {}
 
 # Security defaults: the pod meets the Kubernetes "restricted" Pod Security Standard.
@@ -122,6 +167,8 @@ podSecurityContext:
   seccompProfile:
     type: RuntimeDefault
 
+# The same for the container: not root, no extra privileges, and a read-only file system. The
+# operator needs none of these, so there should be no reason to loosen them.
 securityContext:
   runAsNonRoot: true
   privileged: false
@@ -133,6 +180,9 @@ securityContext:
   seccompProfile:
     type: RuntimeDefault
 
+# -- CPU and memory of each replica. requests is what the scheduler sets aside. A replica that
+# uses more than the memory limit is restarted: raise it if you see OOMKilled. There is no CPU
+# limit, which would only slow the operator down.
 resources:
   requests:
     cpu: 50m
@@ -140,17 +190,24 @@ resources:
   limits:
     memory: 256Mi
 
+# -- PriorityClass of the operator's pods, which decides what stays when a node is full. For
+# example system-cluster-critical. Empty uses the cluster's default.
 priorityClassName: ""
-# -- Where the operator and the Jobs of HostConfigs must run. Empty allows every node.
+
+# -- Labels a node must have for the operator, and the Jobs of HostConfigs, to run on it. Empty
+# allows every node. To allow only the control plane:
+# {node-role.kubernetes.io/control-plane: ""}
 nodeSelector: {}
-# -- Taints that the operator and the Jobs of HostConfigs accept.
+# -- Taints that the operator, and the Jobs of HostConfigs, accept. The default lets them run on
+# the control plane.
 tolerations:
   - key: node-role.kubernetes.io/control-plane
     operator: Exists
     effect: NoSchedule
 
-# -- Prefers the control plane, and keeps the operator off the nodes it creates, so that it
-# never deletes the VM it runs on.
+# -- Finer rules for where the operator runs. The default prefers the control plane, and keeps
+# the operator off the nodes it creates, so that it never deletes the VM it runs on. Keep that
+# second rule (pvekit.dev/vmnodepool) if you set your own.
 affinity:
   nodeAffinity:
     preferredDuringSchedulingIgnoredDuringExecution:
@@ -165,24 +222,35 @@ affinity:
             - key: pvekit.dev/vmnodepool
               operator: DoesNotExist
 
+# For Prometheus, Grafana Alloy and Grafana. docs/operations.md lists the metrics.
 metrics:
-  # -- Serve Prometheus metrics and create a Service for them.
+  # -- Serve metrics, and create a Service for them.
   enabled: true
+  # -- Port they are served on.
   port: 8080
   serviceMonitor:
-    # -- Create a ServiceMonitor (needs the Prometheus Operator CRDs).
+    # -- Create a ServiceMonitor, which tells Prometheus or Alloy to collect the metrics. It
+    # needs the CRDs of the Prometheus Operator, which kube-prometheus-stack includes.
     enabled: false
+    # -- How often they are collected.
     interval: 30s
+    # -- Labels for the ServiceMonitor. Many Prometheus installations only use those with a
+    # certain label, such as {release: kube-prometheus-stack}.
     labels: {}
   dashboard:
-    # -- Create a ConfigMap with a Grafana dashboard, for Grafana's dashboard sidecar.
+    # -- Create a ConfigMap with a Grafana dashboard. Grafana loads it by itself when its
+    # dashboard sidecar is on, as in kube-prometheus-stack.
     enabled: false
     # -- Labels the sidecar looks for. These are kube-prometheus-stack's.
     labels:
       grafana_dashboard: "1"
-    # -- For example grafana_folder, when the sidecar is set up for folders.
+    # -- Annotations for the ConfigMap, for example grafana_folder to choose the folder, when
+    # the sidecar is set up for folders.
     annotations: {}
   prometheusRule:
-    # -- Create a PrometheusRule with alerts (needs the Prometheus Operator CRDs).
+    # -- Create a PrometheusRule with alerts, for example when an object isn't Ready for
+    # long. It needs the CRDs of the Prometheus Operator.
     enabled: false
+    # -- Labels for the PrometheusRule, when your Prometheus only uses those with a certain
+    # label.
     labels: {}
