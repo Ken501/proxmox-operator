@@ -37,6 +37,8 @@ type fakeProxmox struct {
 	// updateErr fails configuration changes after making them, like a request that
 	// timed out.
 	updateErr error
+	// hangs is an online node whose VMs can't be read.
+	hangs string
 	// instantClone finishes clones immediately.
 	instantClone bool
 	calls        []string
@@ -215,6 +217,9 @@ func (f *fakeProxmox) VMConfig(_ context.Context, node string, vmid int) (proxmo
 	}
 	if !online(f.nodes, node) {
 		return nil, &proxmox.APIError{Method: "GET", Path: "/nodes/" + node, StatusCode: 595, Message: "No route to host"}
+	}
+	if node == f.hangs {
+		return nil, &proxmox.APIError{Method: "GET", Path: "/nodes/" + node, StatusCode: 596, Message: "Connection timed out"}
 	}
 	v, err := f.vm(node, vmid)
 	if err != nil {

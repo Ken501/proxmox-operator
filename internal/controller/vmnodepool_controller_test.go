@@ -826,6 +826,51 @@ func TestVMNodePoolRestart(t *testing.T) {
 	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
 }
 
+// A Proxmox node that is online but hangs holds up only its own VMs, also when they belong
+// to another node pool.
+func TestVMNodePoolNodeHangs(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "hangs-config", nil)
+	pools := map[string]string{}
+	for _, name := range []string{"hangs-a", "hangs-b"} {
+		nodePool := validVMNodePool(name, cic.Name)
+		nodePool.Spec.Replicas = ptr(int32(1))
+		create(t, nodePool)
+		for range 4 {
+			mustReconcile(t, r, name)
+		}
+		got := getNodePool(t, name)
+		expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
+		pools[got.Status.VMs[0].Node] = name
+		pve.nodes[1].Mem = 30 << 30 // pve2 is full, so the next VM goes to pve1
+	}
+	if len(pools) != 2 {
+		t.Fatalf("the VMs share a node: %v", pools)
+	}
+
+	for hangs, name := range pools {
+		pve.hangs = hangs
+		pve.calls = nil
+		for _, other := range pools {
+			mustReconcile(t, r, other)
+			got := getNodePool(t, other)
+			if other != name {
+				expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
+				continue
+			}
+			c := expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonProxmoxNodeOffline)
+			if !strings.Contains(c.Message, "Proxmox node "+hangs+" doesn't answer") || got.Status.VMs[0].Phase != v1alpha1.VMPhaseReady {
+				t.Errorf("message = %q, phase = %s", c.Message, got.Status.VMs[0].Phase)
+			}
+		}
+		pve.hangs = ""
+		mustReconcile(t, r, name)
+		expectReady(t, getNodePool(t, name), metav1.ConditionTrue, v1alpha1.ReasonReady)
+	}
+}
+
 // VMs on an offline Proxmox node wait for it; the others go on.
 func TestVMNodePoolOfflineNode(t *testing.T) {
 	pve := newFakeProxmox()
