@@ -111,8 +111,11 @@
         - name: Write the join configuration
           ansible.builtin.copy:
             dest: /etc/kubernetes/pvekit-join.json
-            content: "{{ pvekit_join | combine({'nodeRegistration': {'name': inventory_hostname}}, recursive=true) | to_json }}"
+            content: "{{ pvekit_join | combine({'nodeRegistration': {'name': inventory_hostname} | combine(pvekit_kubelet)}, recursive=true) | to_json }}"
             mode: "0600"
+          vars:
+            pvekit_labels: "{{ [pvekit_node_labels, pvekit_host_labels] | select | join(',') }}"
+            pvekit_kubelet: "{{ {'kubeletExtraArgs': [{'name': 'node-labels', 'value': pvekit_labels}]} if pvekit_labels else {} }}"
           no_log: true
 
         - name: Run kubeadm join

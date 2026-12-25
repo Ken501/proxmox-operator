@@ -38,6 +38,7 @@ type Host struct {
 	Name    string
 	Address string
 	Port    int32
+	Labels  string // labels of its own for the kubelet's --node-labels; they win over Join's
 }
 
 // Run is what an Ansible run does.
@@ -88,7 +89,7 @@ func Files(r Run) (map[string][]byte, error) {
 		out["known_hosts"] = []byte(strings.TrimRight(r.KnownHosts, "\n") + "\n")
 	}
 	for _, h := range r.Hosts {
-		hosts[h.Name] = map[string]any{"ansible_host": h.Address, "ansible_port": h.Port}
+		hosts[h.Name] = map[string]any{"ansible_host": h.Address, "ansible_port": h.Port, "pvekit_host_labels": h.Labels}
 	}
 	inventory := map[string]any{"all": map[string]any{
 		"hosts": hosts,
@@ -145,9 +146,6 @@ func Files(r Run) (map[string][]byte, error) {
 
 func joinVariables(j Join) map[string]any {
 	registration := map[string]any{}
-	if j.Labels != "" {
-		registration["kubeletExtraArgs"] = []map[string]string{{"name": "node-labels", "value": j.Labels}}
-	}
 	if j.Taints != nil {
 		registration["taints"] = j.Taints
 	}
@@ -157,6 +155,7 @@ func joinVariables(j Join) map[string]any {
 	return map[string]any{
 		"pvekit_install_packages": j.InstallPackages,
 		"pvekit_kubernetes_minor": j.KubernetesMinor,
+		"pvekit_node_labels":      j.Labels,
 		"pvekit_join": map[string]any{
 			"apiVersion": "kubeadm.k8s.io/v1beta4",
 			"kind":       "JoinConfiguration",

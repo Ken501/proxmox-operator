@@ -12,8 +12,6 @@ import (
 	"maps"
 	"math/big"
 	"net/url"
-	"slices"
-	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -87,14 +85,9 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 				j.Taints = k.Taints
 			}
 		}
-		labels[nodePoolLabel] = in.pool.Name
 	}
 	maps.Copy(labels, spec.Labels)
-	pairs := make([]string, 0, len(labels))
-	for _, k := range slices.Sorted(maps.Keys(labels)) {
-		pairs = append(pairs, k+"="+labels[k])
-	}
-	j.Labels = strings.Join(pairs, ",")
+	j.Labels = formatLabels(labels)
 	return j, nil
 }
 

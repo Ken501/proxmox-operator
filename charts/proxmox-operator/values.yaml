@@ -59,6 +59,9 @@ maxNewVMs: 3
 # -- Drain a VM's Kubernetes node before the VM is deleted, and delete the Node afterwards.
 # Allows the operator to evict pods and to change and delete nodes.
 drainNodes: true
+
+# -- Keep the labels of VMs' Kubernetes nodes up to date, such as the Proxmox node a VM runs on.
+labelNodes: true
 # -- How long the pods may take to leave. Then the VM is deleted anyway.
 drainTimeout: 10m
 
