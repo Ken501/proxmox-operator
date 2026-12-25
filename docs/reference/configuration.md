@@ -2,7 +2,10 @@
 
 ## Helm values
 
-The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the defaults.
+Only `proxmox.url` and `proxmox.existingSecret` are required. The comments in the chart's
+[values.yaml](../../charts/proxmox-operator/values.yaml) say more about each value, and why you
+would change it. To see those of a published version:
+`helm show values oci://ghcr.io/ken501/charts/proxmox-operator`.
 
 | Value | Default | Meaning |
 |---|---|---|
@@ -29,30 +32,31 @@ The chart's [values.yaml](../../charts/proxmox-operator/values.yaml) has the def
 | `notifications.format` | empty | how the messages look: `username`, `avatarURL`, `content`, `title` and `message`; see [Your own format](../operations.md#your-own-format) |
 | `replicaCount` | `2` | operator replicas: one is active, the others wait; see [High availability](../operations.md#high-availability) |
 | `podDisruptionBudget.enabled` | `true` | with more than one replica, let node drains stop only one at a time |
-| `image.repository` | `ghcr.io/ken501/proxmox-operator` | image |
+| `image.repository` | `ghcr.io/ken501/proxmox-operator` | the operator's image |
 | `image.tag` | the chart's appVersion | image tag |
-| `image.pullPolicy` | `IfNotPresent` | |
-| `imagePullSecrets` | `[]` | |
-| `serviceAccount.create` | `true` | create the ServiceAccount |
-| `serviceAccount.name` | release full name | |
-| `serviceAccount.annotations` | `{}` | |
+| `image.pullPolicy` | `IfNotPresent` | when nodes download it: `IfNotPresent`, `Always` or `Never` |
+| `imagePullSecrets` | `[]` | Secrets with the login of a private registry, for the operator's image only |
+| `nameOverride`, `fullnameOverride` | `""` | replace the chart's name, or the whole name, of the objects the chart creates |
+| `serviceAccount.create` | `true` | create the ServiceAccount; with `false`, create it yourself and set its name |
+| `serviceAccount.name` | release full name | name of the ServiceAccount |
+| `serviceAccount.annotations` | `{}` | annotations for it |
 | `serviceAccount.automountServiceAccountToken` | `false` | mount the token into every pod using the ServiceAccount; the operator's pod mounts it regardless |
 | `podAnnotations`, `podLabels` | `{}` | added to the pod |
 | `podSecurityContext.runAsUser` | `65532` | UID; `null` lets the platform choose |
 | `podSecurityContext.runAsGroup` | `65532` | primary GID; `null` lets the platform choose |
 | `podSecurityContext.fsGroup` | `65532` | GID of writable volumes; `null` lets the platform choose |
 | `podSecurityContext.supplementalGroups` | `[]` | extra GIDs |
-| `podSecurityContext` (rest) | `runAsNonRoot: true`, `RuntimeDefault` seccomp | |
+| `podSecurityContext` (rest) | `runAsNonRoot: true`, `RuntimeDefault` seccomp | see [Security](../security.md) |
 | `securityContext` | non-root, not privileged, no privilege escalation, read-only root, drop ALL, `RuntimeDefault` seccomp | see [Security](../security.md) |
-| `resources` | requests 50m CPU / 64Mi, limit 256Mi | |
-| `priorityClassName` | `""` | |
+| `resources` | requests 50m CPU / 64Mi, limit 256Mi | CPU and memory of each replica; one that uses more than the memory limit is restarted |
+| `priorityClassName` | `""` | PriorityClass of the pods, which decides what stays when a node is full |
 | `nodeSelector` | none | where the operator **and the Jobs of HostConfigs** must run; see [Running on the control plane](#running-on-the-control-plane) |
 | `tolerations` | the control plane's taint | taints that both accept |
 | `affinity` | prefers the control plane; not on nodes labelled `pvekit.dev/vmnodepool` | keep the second rule if you change it: the operator must not run on a VM it manages |
 | `metrics.enabled` | `true` | serve Prometheus metrics and create a Service |
-| `metrics.port` | `8080` | |
+| `metrics.port` | `8080` | port the metrics are served on |
 | `metrics.serviceMonitor.enabled` | `false` | create a ServiceMonitor (Prometheus Operator) |
-| `metrics.serviceMonitor.interval` | `30s` | |
+| `metrics.serviceMonitor.interval` | `30s` | how often they are collected |
 | `metrics.serviceMonitor.labels` | `{}` | labels your Prometheus selects ServiceMonitors by |
 | `metrics.dashboard.enabled` | `false` | create a ConfigMap with a [Grafana dashboard](../operations.md#prometheus-and-grafana) |
 | `metrics.dashboard.labels` | `grafana_dashboard: "1"` | labels Grafana's dashboard sidecar looks for |
