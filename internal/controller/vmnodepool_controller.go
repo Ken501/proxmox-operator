@@ -173,7 +173,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 
 	if deleting && len(nodePool.Status.VMs) == 0 && len(p.vms) == 0 {
 		controllerutil.RemoveFinalizer(&nodePool, v1alpha1.Finalizer)
-		return ctrl.Result{}, r.Update(ctx, &nodePool)
+		return ctrl.Result{}, client.IgnoreNotFound(r.Update(ctx, &nodePool))
 	}
 	return p.result(), errors.Join(p.errs...)
 }
@@ -183,6 +183,10 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 func (r *VMNodePoolReconciler) patchStatus(ctx context.Context, nodePool, base *v1alpha1.VMNodePool) error {
 	nodePool.Status.ObservedGeneration = nodePool.Generation
 	if err := r.Status().Patch(ctx, nodePool, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		if !nodePool.DeletionTimestamp.IsZero() {
+			// Already gone: the cache was behind.
+			return client.IgnoreNotFound(err)
+		}
 		return err
 	}
 	logConditions(ctx, base.Status.Conditions, nodePool.Status.Conditions)
