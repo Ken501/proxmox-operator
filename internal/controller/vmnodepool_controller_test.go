@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -803,6 +804,53 @@ func TestVMNodePoolReplacesOldISO(t *testing.T) {
 	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
 	if data, ok := pve.isos[volume]; !ok || string(data) == "left behind" {
 		t.Error("the VM booted with the ISO an earlier VM left behind")
+	}
+}
+
+// A VM's cloud-init ISO doesn't outlive it, also when someone else deletes the VM or when
+// another replica takes over in the middle of deleting it.
+func TestVMNodePoolLeavesNoISOs(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "no-isos-config", nil)
+	nodePool := validVMNodePool("no-isos", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+	reconcile := func() {
+		t.Helper()
+		for range 5 {
+			mustReconcile(t, r, nodePool.Name)
+		}
+	}
+	reconcile()
+
+	// Deleted by hand: the ISO left is that of the replacement.
+	old := getNodePool(t, nodePool.Name).Status.VMs[0]
+	delete(pve.vms, int(old.VMID))
+	reconcile()
+	e := getNodePool(t, nodePool.Name).Status.VMs[0]
+	if _, ok := pve.isos[e.Node+"/"+isoVolume("local", e.Name)]; !ok || len(pve.isos) != 1 || e.Name == old.Name {
+		t.Errorf("VM = %s, before %s; ISOs = %v", e.Name, old.Name, slices.Collect(maps.Keys(pve.isos)))
+	}
+
+	// The status says that a VM is being deleted before anything happens to it.
+	var phase v1alpha1.VMPhase
+	pve.onStop = func(int) { phase = getNodePool(t, nodePool.Name).Status.VMs[0].Phase }
+	got := getNodePool(t, nodePool.Name)
+	got.Spec.Replicas = ptr(int32(0))
+	if err := k8sClient.Update(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	mustReconcile(t, r, nodePool.Name)
+	if phase != v1alpha1.VMPhaseDeleting {
+		t.Errorf("the status said %s when the VM was stopped, want Deleting", phase)
+	}
+	drainEvents(r)
+	r = newNodePoolReconciler(pve) // another replica
+	reconcile()
+	if events := drainEvents(r); len(pve.isos) != 0 || strings.Contains(events, "VMDisappeared") {
+		t.Errorf("ISOs = %d after the takeover; events:\n%s", len(pve.isos), events)
 	}
 }
 

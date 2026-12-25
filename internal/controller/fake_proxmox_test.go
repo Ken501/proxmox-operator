@@ -33,7 +33,8 @@ type fakeProxmox struct {
 	agentDown bool
 	// slow leaves the tasks of configuration changes, resizes, power changes and
 	// deletions running until completeTasks. Their effects show at once.
-	oldList bool // Resources shows running VMs as stopped
+	onStop  func(vmid int) // called before a VM is stopped
+	oldList bool           // Resources shows running VMs as stopped
 	slow    bool
 	// updateErr fails configuration changes after making them, like a request that
 	// timed out.
@@ -352,6 +353,9 @@ func (f *fakeProxmox) StartVM(_ context.Context, node string, vmid int) (string,
 }
 
 func (f *fakeProxmox) StopVM(_ context.Context, node string, vmid int) (string, error) {
+	if f.onStop != nil {
+		f.onStop(vmid)
+	}
 	return f.power(node, vmid, false)
 }
 

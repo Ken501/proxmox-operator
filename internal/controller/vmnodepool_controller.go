@@ -154,6 +154,14 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	p.sync(ctx)
 	p.scale(ctx)
+	if deletes(nodePool.Status.VMs, base.Status.VMs) {
+		// Stored before anything is deleted: another replica that takes over in the middle
+		// then knows that these VMs are meant to go.
+		if err := r.patchStatus(ctx, &nodePool, base); err != nil {
+			return ctrl.Result{}, err
+		}
+		base = nodePool.DeepCopy()
+	}
 	p.progress(ctx)
 	p.setConditions(configCond, p.readyCondition())
 
@@ -176,6 +184,15 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, client.IgnoreNotFound(r.Update(ctx, &nodePool))
 	}
 	return p.result(), errors.Join(p.errs...)
+}
+
+// deletes reports whether vms has a VM to delete that old doesn't have as such.
+func deletes(vms, old []v1alpha1.VMStatus) bool {
+	return slices.ContainsFunc(vms, func(e v1alpha1.VMStatus) bool {
+		return e.Phase == v1alpha1.VMPhaseDeleting && !slices.ContainsFunc(old, func(o v1alpha1.VMStatus) bool {
+			return o.Name == e.Name && o.Phase == e.Phase
+		})
+	})
 }
 
 // patchStatus writes the node pool's status, failing on a conflicting change so that a
