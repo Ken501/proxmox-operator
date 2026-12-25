@@ -33,7 +33,8 @@ type fakeProxmox struct {
 	agentDown bool
 	// slow leaves the tasks of configuration changes, resizes, power changes and
 	// deletions running until completeTasks. Their effects show at once.
-	slow bool
+	oldList bool // Resources shows running VMs as stopped
+	slow    bool
 	// updateErr fails configuration changes after making them, like a request that
 	// timed out.
 	updateErr error
@@ -169,7 +170,7 @@ func (f *fakeProxmox) Resources(_ context.Context, typ proxmox.ResourceType) ([]
 				continue
 			}
 			status := "stopped"
-			if v.running {
+			if v.running && !f.oldList {
 				status = "running"
 			}
 			tpl := proxmox.Int(0)
@@ -226,6 +227,22 @@ func (f *fakeProxmox) VMConfig(_ context.Context, node string, vmid int) (proxmo
 		return nil, err
 	}
 	return maps.Clone(v.cfg), nil
+}
+
+func (f *fakeProxmox) VMStatus(_ context.Context, node string, vmid int) (proxmox.VMStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("VMStatus %d", vmid); err != nil {
+		return proxmox.VMStatus{}, err
+	}
+	v, err := f.vm(node, vmid)
+	if err != nil {
+		return proxmox.VMStatus{}, err
+	}
+	if v.running {
+		return proxmox.VMStatus{Status: "running"}, nil
+	}
+	return proxmox.VMStatus{Status: "stopped"}, nil
 }
 
 func (f *fakeProxmox) UpdateVMConfig(_ context.Context, node string, vmid int, params url.Values) (string, error) {
