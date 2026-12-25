@@ -854,6 +854,9 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 			Storage:     p.cic.Spec.Storage,
 			Target:      e.Node,
 		})
+		if err != nil && shuttingDown(ctx) {
+			return failed // the clone may have started: the next leader finds out
+		}
 		if err != nil {
 			p.fail(ctx, e, fmt.Sprintf("cloning template %d to VM %s (VMID %d) on %s: %v", tpl.VMID, e.Name, e.VMID, e.Node, err))
 			p.nodePool.Status.VMs = slices.Delete(p.nodePool.Status.VMs, i, i+1)

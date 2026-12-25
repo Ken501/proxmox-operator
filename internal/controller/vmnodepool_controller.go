@@ -355,7 +355,7 @@ func (r *VMNodePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// A config's status matters too: node pools wait for it to be Ready.
 		Watches(&v1alpha1.CloudInitConfig{}, handler.EnqueueRequestsFromMapFunc(r.nodePoolsForConfig)).
 		Named("vmnodepool").
-		Complete(r)
+		Complete(quietShutdown(r))
 }
 
 // eventTypes for readability at call sites.
