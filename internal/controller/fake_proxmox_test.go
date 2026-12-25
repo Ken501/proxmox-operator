@@ -388,22 +388,6 @@ func (f *fakeProxmox) GuestNetworkInterfaces(_ context.Context, node string, vmi
 	}, nil
 }
 
-func (f *fakeProxmox) StorageContent(_ context.Context, node, storage, content string) ([]proxmox.Volume, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.call("StorageContent %s %s", node, storage); err != nil {
-		return nil, err
-	}
-	var out []proxmox.Volume
-	for key, data := range f.isos {
-		n, volid, _ := strings.Cut(key, "/")
-		if n == node && strings.HasPrefix(volid, storage+":") {
-			out = append(out, proxmox.Volume{VolID: volid, Content: content, Size: proxmox.Int(len(data))})
-		}
-	}
-	return out, nil
-}
-
 func (f *fakeProxmox) UploadISO(_ context.Context, node, storage, filename string, data []byte) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

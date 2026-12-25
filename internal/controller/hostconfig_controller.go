@@ -184,6 +184,10 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 		}
 		in.pool = &pool
 		for _, vm := range pool.Status.VMs {
+			// A VM that replaced one of the same name (vmNames) was never configured.
+			hc.Status.Hosts = slices.DeleteFunc(hc.Status.Hosts, func(h v1alpha1.HostStatus) bool {
+				return h.Name == vm.Name && h.LastRunTime != nil && vm.CreatedAt != nil && h.LastRunTime.Before(vm.CreatedAt)
+			})
 			if vm.Phase == v1alpha1.VMPhaseReady && len(vm.Addresses) > 0 {
 				address := vm.Addresses[0]
 				// Keep the known address while the VM still has it: others may come and go
