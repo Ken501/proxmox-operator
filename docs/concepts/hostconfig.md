@@ -221,8 +221,8 @@ status:
 | Type | Status | Reason | Meaning |
 |---|---|---|---|
 | `Ready` | True | `Ready` | every host is configured and, with `kubeadmJoin`, its node is Ready |
-| `Ready` | False | `Running` | a Job is running; the message names it |
-| `Ready` | False | `HostFailed` | a host failed; the message has the command that shows the log |
+| `Ready` | False | `Running` | a Job is running; the message names it, and says why its pod hasn't started if it hasn't |
+| `Ready` | False | `HostFailed` | a host failed; the message names the task it failed on and the command that shows the log |
 | `Ready` | False | `WaitingForHosts` | the VMNodePool has no Ready VM yet |
 | `Ready` | False | `NodesNotReady` | hosts joined but their nodes aren't Ready |
 | `Ready` | False | `VMNodePoolNotFound`, `SecretNotFound`, `ConfigMapNotFound` | something the HostConfig names doesn't exist |

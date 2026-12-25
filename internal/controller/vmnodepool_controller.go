@@ -10,6 +10,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -101,6 +102,18 @@ type backoff struct {
 
 // Reconcile brings one VMNodePool's VMs in line with its spec.
 func (r *VMNodePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	res, err := r.reconcile(ctx, req)
+	if apierrors.IsConflict(err) {
+		// The cache is behind: start over with the current object.
+		return ctrl.Result{RequeueAfter: conflictRequeue}, nil
+	}
+	if err != nil {
+		return ctrl.Result{}, err // retried with backoff
+	}
+	return res, nil
+}
+
+func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	r.mu.Lock()
 	if r.tasks == nil {
 		r.tasks, r.isos, r.backoffs = map[int]vmTask{}, map[int]string{}, map[string]backoff{}

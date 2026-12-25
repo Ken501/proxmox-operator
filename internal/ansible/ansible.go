@@ -164,12 +164,21 @@ const (
 	ResultUnreachable = "unreachable"
 )
 
+// HostResult is how a run went on one host.
+type HostResult struct {
+	// Result is one of the Result constants.
+	Result string
+	// Task is the task the host failed on, possibly cut short.
+	Task string
+}
+
 // ParseResults reads the termination message run.sh leaves: each host's result.
-func ParseResults(message string) map[string]string {
-	results := map[string]string{}
+func ParseResults(message string) map[string]HostResult {
+	results := map[string]HostResult{}
 	for _, line := range strings.Split(message, "\n") {
-		if host, result, ok := strings.Cut(strings.TrimSpace(line), " "); ok {
-			results[host] = result
+		if host, rest, ok := strings.Cut(strings.TrimSpace(line), " "); ok {
+			result, task, _ := strings.Cut(rest, " ")
+			results[host] = HostResult{Result: result, Task: task}
 		}
 	}
 	return results
