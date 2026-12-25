@@ -821,6 +821,17 @@ func TestVMNodePoolRestart(t *testing.T) {
 	}
 	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
 
+	// Changes meanwhile are for new VMs only.
+	got := getNodePool(t, nodePool.Name)
+	got.Spec.VM.DiskSize = ptr(resource.MustParse("500Gi"))
+	if err := k8sClient.Update(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	resizes := pve.count("ResizeDisk")
+
 	later := time.Now().Add(24 * time.Hour)
 	r.Now = func() time.Time { return later }
 	pve.agentDown = true
@@ -834,6 +845,9 @@ func TestVMNodePoolRestart(t *testing.T) {
 	}
 	if e := getNodePool(t, nodePool.Name).Status.VMs[0]; e.Phase != v1alpha1.VMPhaseStarting || pve.count("Power") != 2 {
 		t.Errorf("VM = %s (%s) after %d starts, want Starting after 2", e.Phase, e.Message, pve.count("Power"))
+	}
+	if n := pve.count("ResizeDisk") - resizes; n != 0 {
+		t.Errorf("the disk of a VM that already ran was resized %d times", n)
 	}
 	later = later.Add(DefaultVMReadyTimeout + time.Minute)
 	mustReconcile(t, r, nodePool.Name)

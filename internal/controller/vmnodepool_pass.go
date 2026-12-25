@@ -522,7 +522,10 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		}
 	}
 
-	if want := p.nodePool.Spec.VM.DiskSize; want != nil {
+	// A VM that has run and is powered off is only started again: spec changes apply to
+	// new VMs only.
+	hasRun := e.StartedAt != nil || len(e.Addresses) > 0
+	if want := p.nodePool.Spec.VM.DiskSize; want != nil && !hasRun {
 		disk, size, err := bootDisk(cfg)
 		if err != nil {
 			fail("finding the boot disk", err)
@@ -537,7 +540,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	}
 
 	iso := isoVolume(p.cic.Spec.ISOStorage, e.Name)
-	if volumeOf(cfg["ide2"]) != iso {
+	if volumeOf(cfg["ide2"]) != iso && !hasRun {
 		e.Phase = v1alpha1.VMPhaseCreating
 		if err := p.uploadISO(ctx, e, node); err != nil {
 			fail("uploading the cloud-init ISO", err)
