@@ -187,6 +187,7 @@ _Appears in:_
 | `hosts` _[Host](#host) array_ | Hosts are the machines to configure. They can be any machines the cluster<br />reaches over SSH, not only VMs the operator created. |  | MaxItems: 200 <br />MinItems: 1 <br />Optional: \{\} <br /> |
 | `vmNodePoolRef` _[VMNodePoolReference](#vmnodepoolreference)_ | VMNodePoolRef configures every VM of a VMNodePool, including VMs the pool adds<br />later, as soon as each one is Ready. |  | Optional: \{\} <br /> |
 | `ssh` _[SSHSpec](#sshspec)_ | SSH is how to log in to the hosts. |  |  |
+| `files` _[HostFile](#hostfile) array_ | Files are copied to every host before the playbooks run, for example certificates. |  | MaxItems: 100 <br />MinItems: 1 <br />Optional: \{\} <br /> |
 | `playbooks` _[Playbook](#playbook) array_ | Playbooks run in order on every host. The play's `hosts` should be `all`. |  | MaxItems: 20 <br />MinItems: 1 <br />Optional: \{\} <br /> |
 | `variables` _object (keys:string, values:string)_ | Variables are passed to the playbooks as extra variables. They are stored in<br />plain text: use VariablesSecretRef for secrets. |  | Optional: \{\} <br /> |
 | `variablesSecretRef` _[KeyReference](#keyreference)_ | VariablesSecretRef selects a Secret key that holds a YAML or JSON document of<br />extra variables. They take precedence over Variables. |  | Optional: \{\} <br /> |
@@ -213,6 +214,27 @@ _Appears in:_
 | `currentRun` _[HostConfigRun](#hostconfigrun)_ | CurrentRun is the run in progress. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the state. `Ready` is true when every host is configured<br />and, with KubeadmJoin, its node is Ready. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
+
+
+#### HostFile
+
+
+
+HostFile is a file copied to the hosts from a Secret or a ConfigMap.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `path` _string_ | Path of the file on the hosts. Missing directories are created. A file that is<br />there is replaced. |  | MaxLength: 1024 <br />Pattern: `^(/[a-zA-Z0-9@_+:.-]+)+$` <br /> |
+| `secretRef` _[KeyReference](#keyreference)_ | SecretRef selects the Secret key that holds the content. A change to it configures<br />the hosts again, within the operator's resync period. |  | Optional: \{\} <br /> |
+| `configMapRef` _[KeyReference](#keyreference)_ | ConfigMapRef selects the ConfigMap key that holds the content, for files that<br />aren't secret. |  | Optional: \{\} <br /> |
+| `owner` _string_ | Owner of the file. | root | Pattern: `^[a-z_][a-z0-9_-]*$` <br />Optional: \{\} <br /> |
+| `group` _string_ | Group of the file. | root | Pattern: `^[a-z_][a-z0-9_-]*$` <br />Optional: \{\} <br /> |
+| `mode` _string_ | Mode is the file's permissions, in octal. | 0600 | Pattern: `^0[0-7]\{3\}$` <br />Optional: \{\} <br /> |
 
 
 #### HostState
@@ -267,6 +289,7 @@ KeyReference selects a key of a Secret or ConfigMap in the operator's namespace.
 
 _Appears in:_
 - [HostConfigSpec](#hostconfigspec)
+- [HostFile](#hostfile)
 - [Playbook](#playbook)
 
 | Field | Description | Default | Validation |

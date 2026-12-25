@@ -60,6 +60,81 @@ spec:
               HostConfigSpec describes how remote hosts are configured: which hosts, how to log in
               to them over SSH, and what Ansible runs on them.
             properties:
+              files:
+                description: Files are copied to every host before the playbooks run,
+                  for example certificates.
+                items:
+                  description: HostFile is a file copied to the hosts from a Secret
+                    or a ConfigMap.
+                  properties:
+                    configMapRef:
+                      description: |-
+                        ConfigMapRef selects the ConfigMap key that holds the content, for files that
+                        aren't secret.
+                      properties:
+                        key:
+                          description: Key in the object.
+                          minLength: 1
+                          type: string
+                        name:
+                          description: Name of the object, in the operator's namespace.
+                          minLength: 1
+                          type: string
+                      required:
+                      - key
+                      - name
+                      type: object
+                    group:
+                      default: root
+                      description: Group of the file.
+                      pattern: ^[a-z_][a-z0-9_-]*$
+                      type: string
+                    mode:
+                      default: "0600"
+                      description: Mode is the file's permissions, in octal.
+                      pattern: ^0[0-7]{3}$
+                      type: string
+                    owner:
+                      default: root
+                      description: Owner of the file.
+                      pattern: ^[a-z_][a-z0-9_-]*$
+                      type: string
+                    path:
+                      description: |-
+                        Path of the file on the hosts. Missing directories are created. A file that is
+                        there is replaced.
+                      maxLength: 1024
+                      pattern: ^(/[a-zA-Z0-9@_+:.-]+)+$
+                      type: string
+                    secretRef:
+                      description: |-
+                        SecretRef selects the Secret key that holds the content. A change to it configures
+                        the hosts again, within the operator's resync period.
+                      properties:
+                        key:
+                          description: Key in the object.
+                          minLength: 1
+                          type: string
+                        name:
+                          description: Name of the object, in the operator's namespace.
+                          minLength: 1
+                          type: string
+                      required:
+                      - key
+                      - name
+                      type: object
+                  required:
+                  - path
+                  type: object
+                  x-kubernetes-validations:
+                  - message: set exactly one of secretRef or configMapRef
+                    rule: has(self.secretRef) != has(self.configMapRef)
+                maxItems: 100
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - path
+                x-kubernetes-list-type: map
               hosts:
                 description: |-
                   Hosts are the machines to configure. They can be any machines the cluster
@@ -248,8 +323,8 @@ spec:
             x-kubernetes-validations:
             - message: set exactly one of hosts or vmNodePoolRef
               rule: has(self.hosts) != has(self.vmNodePoolRef)
-            - message: set playbooks, kubeadmJoin or both
-              rule: has(self.playbooks) || has(self.kubeadmJoin)
+            - message: set at least one of files, playbooks and kubeadmJoin
+              rule: has(self.files) || has(self.playbooks) || has(self.kubeadmJoin)
           status:
             description: HostConfigStatus is the observed state of a HostConfig.
             properties:
