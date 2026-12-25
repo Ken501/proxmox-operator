@@ -148,6 +148,25 @@ needs no emulation.
 - Add exactly one release label (see [Releases](#releases)).
 - CI must pass: generated files, lint, tests, the chart and the image build.
 
+## Issues and labels
+
+Every bug fix and feature is tracked by an issue, and the pull request that closes it names it
+(`Closes #<issue>`). The issue says what is wrong or missing; the pull request says how it was
+solved and tested. Docs, CI and dependency updates only need a pull request.
+
+| Label | On | Meaning |
+|---|---|---|
+| `bug` | both | something doesn't work as described |
+| `enhancement` | both | a new feature, or an improvement |
+| `documentation` | both | docs only |
+| `dependencies` | pull requests | dependency updates |
+| `area:vms` | both | VMNodePool, CloudInitConfig and VMs on Proxmox |
+| `area:hostconfig` | both | HostConfig and Ansible runs |
+| `area:observability` | both | logs, metrics, events, conditions and dashboards |
+| `release:*` | pull requests | exactly one; see [Releases](#releases) |
+
+Use one type and every area that fits.
+
 ## Releases
 
 Every merge to `main` makes a release, picked by the pull request's label:

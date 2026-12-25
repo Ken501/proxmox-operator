@@ -1,4 +1,4 @@
-# Monthly, grouped dependency updates. Each update PR gets its release label.
+# Monthly, grouped dependency updates. Each update PR gets its labels.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -6,6 +6,7 @@ updates:
     schedule:
       interval: monthly
     labels:
+      - dependencies
       - release:patch
     groups:
       go:
@@ -16,12 +17,14 @@ updates:
     schedule:
       interval: monthly
     labels:
+      - dependencies
       - release:patch
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
     labels:
+      - dependencies
       - release:skip
     groups:
       actions:
