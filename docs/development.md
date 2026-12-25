@@ -55,7 +55,7 @@ Tests run against a real kube-apiserver and etcd started by
 the status subresource behave as in a cluster. `test/chart` renders the Helm chart and
 creates its pod in a namespace that enforces the restricted Pod Security Standard,
 with default and custom UIDs; it needs `helm` on the `PATH`. Proxmox is replaced by a fake
-(`fakeProxmox` in `internal/controller/suite_test.go`); the client itself is tested
+(`fakeProxmox` in `internal/controller/fake_proxmox_test.go`); the client itself is tested
 against an `httptest` server.
 
 ```bash

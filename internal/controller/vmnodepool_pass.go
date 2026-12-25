@@ -503,7 +503,11 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		return !working
 	}
 
-	running := obs.res.Status == "running"
+	running, err := p.isRunning(ctx, obs, vmid)
+	if err != nil {
+		fail("reading the VM's status", err)
+		return
+	}
 	if running && managed(cfg) {
 		// Configured and booted: spec changes apply to new VMs only.
 		p.checkUp(ctx, e, node, vmid, cfg)
@@ -570,6 +574,16 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	p.event(ctx, e, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)
 	e.Message = "booting"
 	p.busy = true
+}
+
+// isRunning reports whether a VM runs. The cluster's list of VMs, which obs is from, may
+// be some seconds old, so a VM that it shows as stopped is asked for itself.
+func (p *pass) isRunning(ctx context.Context, obs *observedVM, vmid int) (bool, error) {
+	if obs.res.Status == "running" {
+		return true, nil
+	}
+	s, err := p.Proxmox.VMStatus(ctx, obs.res.Node, vmid)
+	return s.Status == "running", err
 }
 
 // checkUp asks a running VM's QEMU guest agent for its addresses. The VM is Ready
@@ -752,7 +766,12 @@ func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observed
 		// The step below is tried again.
 		vmLog(ctx, e).Info("a Proxmox task failed on a VM being deleted", "step", step, "error", err.Error())
 	}
-	if obs.res.Status == "running" {
+	running, err := p.isRunning(ctx, obs, vmid)
+	if err != nil {
+		run("reading the VM's status", "", err)
+		return
+	}
+	if running {
 		if !p.drain(ctx, e) {
 			return
 		}

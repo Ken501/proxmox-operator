@@ -806,6 +806,38 @@ func TestVMNodePoolReplacesOldISO(t *testing.T) {
 	}
 }
 
+// Proxmox's list of VMs shows a VM as stopped for some seconds after its start. It isn't
+// started again, and it is stopped before it's deleted.
+func TestVMNodePoolOldVMList(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	pve.oldList = true
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "old-list-config", nil)
+	nodePool := validVMNodePool("old-list", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+	for range 5 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
+	if n := pve.count("Power"); n != 1 {
+		t.Errorf("the VM was started %d times, want once", n)
+	}
+
+	got := getNodePool(t, nodePool.Name)
+	got.Spec.Replicas = ptr(int32(0))
+	if err := k8sClient.Update(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	if n := pve.count("Power"); n != 2 || len(ownedVMs(pve)) != 0 {
+		t.Errorf("%d starts and stops and %d VMs left after scaling down, want 2 and none", n, len(ownedVMs(pve)))
+	}
+}
+
 // A VM that is powered off long after its creation is started again. Its timeout counts
 // from that start.
 func TestVMNodePoolRestart(t *testing.T) {
