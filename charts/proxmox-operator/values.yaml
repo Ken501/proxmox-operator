@@ -63,6 +63,28 @@ logLevel: info
 # -- Log format: json, or console for people reading it directly.
 logFormat: json
 
+notifications:
+  # -- Send notifications to a webhook of a chat service.
+  enabled: false
+  # -- The service. For now only discord.
+  type: discord
+  # -- Name of a Secret in the release namespace whose key `webhookURL` has the webhook's URL.
+  # Required when enabled; the chart never creates it.
+  existingSecret: ""
+  # -- failures sends warnings only; all also sends normal events, such as a VM that is Ready.
+  events: failures
+  # How the messages look. Empty values keep the default.
+  format:
+    # -- Name and picture to post with, instead of the webhook's own.
+    username: ""
+    avatarURL: ""
+    # -- Text above each message. In Discord, <@&ROLE_ID> mentions a role.
+    content: ""
+    # -- Go templates for each notification's title and text. docs/operations.md has the
+    # fields.
+    title: ""
+    message: ""
+
 serviceAccount:
   create: true
   # -- Name of the ServiceAccount. Defaults to the release's full name.

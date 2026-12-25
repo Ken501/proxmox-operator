@@ -16,6 +16,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/discovery"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -27,6 +28,7 @@ import (
 
 	pvekitv1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/controller"
+	"github.com/Ken501/proxmox-operator/internal/notify"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
 
@@ -47,6 +49,9 @@ func main() {
 		namespace    string
 		ansibleImage string
 		scheduling   string
+		notifyType   string
+		notifyEvents string
+		notifyFormat string
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Address the Prometheus metrics endpoint binds to. \"0\" turns it off.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Address the health and readiness probes bind to.")
@@ -60,6 +65,9 @@ func main() {
 	flag.StringVar(&namespace, "namespace", os.Getenv("POD_NAMESPACE"), "The operator's namespace, where HostConfigs run and find their Secrets and ConfigMaps. Defaults to $POD_NAMESPACE.")
 	flag.StringVar(&ansibleImage, "ansible-image", "docker.io/alpine/ansible:2.22.1", "Ansible image that configures the hosts of HostConfigs.")
 	flag.StringVar(&scheduling, "job-scheduling", "{}", "Where HostConfig Jobs may run: a JSON object with the nodeSelector and tolerations of their pods.")
+	flag.StringVar(&notifyType, "notifications-type", "discord", "Service of the webhook in $NOTIFICATIONS_WEBHOOK_URL: notifier.")
+	flag.StringVar(&notifyEvents, "notifications-events", "failures", "Which events go to the webhook: failures or all.")
+	flag.StringVar(&notifyFormat, "notifications-format", "{}", "How the notifications look: a JSON object with username, avatarURL, content, title and message.")
 	// The errors name what failed; a stack trace of the framework adds nothing. The flag
 	// --zap-stacktrace-level brings it back.
 	opts := zap.Options{
@@ -117,6 +125,34 @@ func main() {
 		os.Exit(1)
 	}
 
+	var recorder events.EventRecorder = mgr.GetEventRecorder("proxmox-operator")
+	if webhook := os.Getenv("NOTIFICATIONS_WEBHOOK_URL"); webhook != "" {
+		if notifyEvents != "failures" && notifyEvents != "all" {
+			log.Error(nil, "invalid --notifications-events: use failures or all", "value", notifyEvents)
+			os.Exit(1)
+		}
+		// Notifications are an extra: without them, the operator still does its work.
+		if notifier, err := notify.New(notifyType, webhook); err != nil {
+			log.Error(err, "not sending notifications")
+		} else {
+			var format notify.Format
+			err := yaml.UnmarshalStrict([]byte(notifyFormat), &format)
+			if err == nil {
+				err = notifier.SetFormat(format)
+			}
+			if err != nil {
+				log.Error(err, "invalid --notifications-format; the messages keep the default look")
+			}
+			notifier.Observe = controller.ObserveNotifications
+			recorder = notifier.Recorder(recorder, scheme, notifyEvents == "all")
+			if err := mgr.Add(notifier); err != nil {
+				log.Error(err, "unable to set up the notifications")
+				os.Exit(1)
+			}
+			log.Info("sending notifications", "type", notifyType, "events", notifyEvents)
+		}
+	}
+
 	if err := (&controller.CloudInitConfigReconciler{
 		Client:       mgr.GetClient(),
 		Proxmox:      pve,
@@ -135,7 +171,7 @@ func main() {
 		Client:         mgr.GetClient(),
 		Reader:         mgr.GetAPIReader(),
 		Proxmox:        pve,
-		Recorder:       mgr.GetEventRecorder("proxmox-operator"),
+		Recorder:       recorder,
 		ResyncPeriod:   resyncPeriod,
 		Pool:           pool,
 		VMIDs:          vmids,
@@ -156,7 +192,7 @@ func main() {
 	if err := (&controller.HostConfigReconciler{
 		Client:     mgr.GetClient(),
 		Reader:     mgr.GetAPIReader(),
-		Recorder:   mgr.GetEventRecorder("proxmox-operator"),
+		Recorder:   recorder,
 		Namespace:  namespace,
 		Image:      ansibleImage,
 		Scheduling: jobScheduling,

@@ -7,11 +7,10 @@ planned, roughly in order. It isn't a promise, and there are no dates.
 
 - **Scaling for pending pods.** Add VMs when pods can't be scheduled, and remove empty
   ones, within a VMNodePool's `limits`.
-- **Notifications through webhooks**, starting with Discord: when a VM or a HostConfig run
-  succeeds or fails ([#34](https://github.com/Ken501/proxmox-operator/issues/34)).
 
 ## Later
 
+- Notifications in other services than Discord, such as Slack, and a generic JSON webhook.
 - Joining Kubernetes through cloud-init, without SSH.
 - The label `pvekit.dev/proxmox-node` on nodes.
 - Signed images with an SBOM and provenance.

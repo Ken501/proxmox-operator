@@ -76,6 +76,7 @@ The operator serves Prometheus metrics on the port `metrics` of its Service. Its
 | `proxmox_operator_hosts{hostconfig,state}` | a HostConfig's hosts by state |
 | `proxmox_operator_host_runs_total{hostconfig,result}` | hosts configured, by result: `ok`, `failed`, `unreachable`, or `none` when the run left no result |
 | `proxmox_operator_proxmox_request_duration_seconds{method,code}` | histogram: Proxmox requests; `code` is `none` without an answer |
+| `proxmox_operator_notifications_total{result}` | notifications to the webhook: `sent`, `failed`, or `dropped` when too many were waiting |
 | `proxmox_operator_build_info{version}` | always 1 |
 
 With more than one replica, only the leader reports the resources. The operator also serves
@@ -123,6 +124,79 @@ prometheus.operator.servicemonitors "proxmox_operator" {
 `prometheus.remote_write.default` stands for the component that sends metrics to your
 Prometheus or Mimir. Don't let both Prometheus and Alloy scrape the operator, or everything
 counts twice. For the logs, any Alloy setup that collects pod logs works; see [Logs](#logs).
+
+### Notifications
+
+The operator can send its events to a chat channel through a webhook. Discord is the only
+service for now (`notifications.type`). To set it up:
+
+1. In Discord, open the channel's settings, then **Integrations → Webhooks**, create a
+   webhook and copy its URL. Whoever has the URL can post in the channel, so treat it as a
+   password.
+2. Put it in a Secret in the operator's namespace. This reads it from the prompt, so that it
+   doesn't end up in your shell's history:
+
+   ```bash
+   read -rs URL && kubectl -n proxmox-operator create secret generic notifications \
+     --from-literal=webhookURL="$URL"; unset URL
+   ```
+
+3. Set the Helm values:
+
+   ```yaml
+   notifications:
+     enabled: true
+     type: discord
+     existingSecret: notifications
+     events: failures
+   ```
+
+- **`failures`** sends warnings: a VM that couldn't be created, failed or disappeared, a
+  HostConfig run that failed, and Proxmox or one of its nodes that can't be reached.
+- **`all`** also sends normal events, such as a VM that is being created, is Ready or was
+  deleted, a node that is drained, and runs that start and succeed.
+
+The messages have the names and addresses of your VMs and Proxmox's error messages, so use a
+channel that only the right people can read. To send them to a thread, add
+`?thread_id=<ID>` to the URL.
+
+Up to ten events that happen together share a message. The same warning is sent at most once
+an hour, and an object gets at most five different ones for the same reason in that time. A
+slow or failing webhook never holds up the operator: it tries a message up to four times, then
+logs an error. After a changed Secret, restart the operator:
+`kubectl -n proxmox-operator rollout restart deployment proxmox-operator`.
+
+#### Your own format
+
+The messages need no settings: each notification has the object and the reason as its title,
+what happened below it, and is red for warnings and green for normal events. To change that,
+set any of these:
+
+```yaml
+notifications:
+  enabled: true
+  existingSecret: notifications
+  format:
+    username: Proxmox VMs
+    avatarURL: https://example.com/picture.png
+    content: "<@&123456789012345678>"
+    title: "{{ if .Warning }}Problem{{ else }}Info{{ end }}: {{ .Name }}"
+    message: "**{{ .Reason }}**: {{ .Message }}"
+```
+
+- **`username`** and **`avatarURL`** replace the name and picture you gave the webhook in
+  Discord.
+- **`content`** is text above every message. It can mention a role (`<@&ROLE_ID>`) or a person
+  (`<@USER_ID>`), who then gets a notification. Nothing else in a message can mention anyone.
+- **`title`** and **`message`** are [Go templates](https://pkg.go.dev/text/template), and
+  Discord's Markdown works in `message`. The fields are `.Kind`, `.Name`, `.Reason`,
+  `.Message`, `.Warning` and `.Time`. Titles are cut off after 150 characters and messages
+  after 400.
+
+With a mistake in a template, the operator logs an error and uses the default format.
+
+Notifications come from the operator, so they stop when it's down. For that, use an alert in
+[Prometheus](#prometheus-and-grafana).
 
 ### Conditions
 

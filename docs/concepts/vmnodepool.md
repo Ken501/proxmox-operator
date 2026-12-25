@@ -249,6 +249,8 @@ A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replac
 | `Adopted` | Normal | a VM of the node pool was found in Proxmox but not in the status |
 | `CreateFailed` | Warning | a clone failed; the message has Proxmox's error |
 | `VMDisappeared` | Warning | a VM was deleted outside the operator |
+| `VMFailed` | Warning | a VM became `Failed`; the message says why |
+| `ProxmoxError`, `ProxmoxNodeOffline` | Warning | Proxmox, or the node of some VMs, can't be reached |
 | `VMOutsidePool` | Warning | a VM being deleted was moved out of the pool; delete it by hand |
 
 ## VM phases
