@@ -1,6 +1,9 @@
 # Description
 
-<!-- What changes and why. Link related issues and PRs. -->
+Closes #
+
+<!-- What changes and why. Every fix and feature has an issue; delete the line above for docs,
+CI and dependency updates. -->
 
 ## Type of change
 

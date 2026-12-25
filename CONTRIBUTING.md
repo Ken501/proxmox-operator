@@ -12,7 +12,8 @@ the problem before the solution. Report security problems [privately](SECURITY.m
 
 ## Change something
 
-1. For anything larger than a small fix, open an issue first so we agree on the approach.
+1. Every bug fix and feature has an issue. If there is none, open one; for anything larger
+   than a small fix, do it before you start, so we agree on the approach.
 2. Fork the repository and create a branch.
 3. Make the change, with tests and documentation. [Development](docs/development.md)
    explains the layout, the commands and how to change the API.
@@ -23,7 +24,8 @@ the problem before the solution. Report security problems [privately](SECURITY.m
    make e2e-kind   # for changes to HostConfig; needs Docker, kind and Helm
    ```
 
-5. Open a pull request and fill in the template. A maintainer adds the release label.
+5. Open a pull request and fill in the template, starting with `Closes #<issue>`. A
+   maintainer adds the [labels](docs/development.md#issues-and-labels).
 
 Keep a pull request to one topic. Examples use `example.com`, `pve1` and the
 documentation addresses `192.0.2.0/24`, never real infrastructure.

@@ -19,7 +19,7 @@ Rules for working on this repository.
 - Validation and defaults live in `+kubebuilder` markers and CEL rules where the API
   server can check them; the controllers check what needs Proxmox or parsing.
 - Controllers talk to Proxmox only through the `ProxmoxAPI` interface, so tests can use
-  the fake in `internal/controller/suite_test.go`.
+  the fake in `internal/controller/fake_proxmox_test.go`.
 - Tests: `make test` (envtest), `make lint`, `make helm-lint`.
 
 ## Chart security
@@ -36,10 +36,17 @@ Rules for working on this repository.
 - `.github/workflows/release.yml` is shared with other repositories and stays
   byte-for-byte identical; don't edit it here.
 
-## Pull requests
+## Issues and pull requests
 
-- Every pull request gets exactly one label: `release:major`, `release:minor`,
-  `release:patch` or `release:skip` (see the README's Versioning section).
+- Every bug fix and feature has an issue. Search for one first; if there is none, create it
+  before the pull request, from a template in `.github/ISSUE_TEMPLATE/`.
+- The pull request's description starts with `Closes #<issue>.`, so that merging it closes
+  the issue. Docs, CI and dependency updates don't need an issue.
+- One topic per pull request. Fixes and features are never in the same one: they get
+  different releases.
+- Label both as [docs/development.md](docs/development.md#issues-and-labels) says: the type,
+  each area it touches and, on the pull request, exactly one `release:*` label.
+- A bug found while working on something else gets its own issue, even if it isn't fixed now.
 - Use the template in `.github/pull_request_template.md`.
 - Never mention private infrastructure (hostnames, addresses, internal repositories) in
   code, docs, commits or pull requests; examples use `example.com`, `pve1`… and
