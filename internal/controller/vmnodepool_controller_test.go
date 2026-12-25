@@ -786,3 +786,42 @@ func TestVMNodePoolReplacesOldISO(t *testing.T) {
 		t.Error("the VM booted with the ISO an earlier VM left behind")
 	}
 }
+
+// A VM that is powered off long after its creation is started again. Its timeout counts
+// from that start.
+func TestVMNodePoolRestart(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "restart-config", nil)
+	nodePool := validVMNodePool("restart", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+	for range 4 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
+
+	later := time.Now().Add(24 * time.Hour)
+	r.Now = func() time.Time { return later }
+	pve.agentDown = true
+	for _, v := range pve.vms {
+		if !v.template {
+			v.running = false
+		}
+	}
+	for range 3 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	if e := getNodePool(t, nodePool.Name).Status.VMs[0]; e.Phase != v1alpha1.VMPhaseStarting || pve.count("Power") != 2 {
+		t.Errorf("VM = %s (%s) after %d starts, want Starting after 2", e.Phase, e.Message, pve.count("Power"))
+	}
+	later = later.Add(DefaultVMReadyTimeout + time.Minute)
+	mustReconcile(t, r, nodePool.Name)
+	if e := getNodePool(t, nodePool.Name).Status.VMs[0]; e.Phase != v1alpha1.VMPhaseFailed {
+		t.Errorf("VM = %s (%s) after the timeout, want Failed", e.Phase, e.Message)
+	}
+	pve.agentDown = false
+	mustReconcile(t, r, nodePool.Name)
+	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
+}

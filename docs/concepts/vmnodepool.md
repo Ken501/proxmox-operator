@@ -194,11 +194,16 @@ To add a VM the operator:
    an address for `net0`. The addresses go to `status.vms[].addresses` and are
    refreshed on every check.
 
-A VM whose agent hasn't answered 30 minutes after its creation (Helm value
+A VM whose agent hasn't answered 30 minutes after its last start (Helm value
 `vmReadyTimeout`) is `Failed`, with a
 hint in its message (is `qemu-guest-agent` installed? does the token have the agent
 privilege?); it becomes `Ready` as soon as the agent answers. A `Ready` VM whose agent
 stops answering, during a reboot for example, stays `Ready` with its last addresses.
+
+You can reboot a VM whenever you like, from inside or in Proxmox: the operator knows it by its
+VMID and description, not by its address. It starts a VM that is powered off again, within
+`resyncPeriod`. The VM is then `Starting` until it's up, and HostConfigs don't configure it
+again.
 
 Slow storage only makes this take longer. The operator follows each Proxmox task to its
 end before it starts the next step, and `message` in `status.vms` says which step it waits

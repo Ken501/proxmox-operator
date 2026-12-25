@@ -198,6 +198,10 @@ type VMStatus struct {
 	// +optional
 	CreatedAt *metav1.Time `json:"createdAt,omitempty"`
 
+	// StartedAt is when the operator last started the VM.
+	// +optional
+	StartedAt *metav1.Time `json:"startedAt,omitempty"`
+
 	// Message explains the phase, for example why the VM failed.
 	// +optional
 	Message string `json:"message,omitempty"`

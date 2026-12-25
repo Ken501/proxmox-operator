@@ -44,7 +44,7 @@ hostConfigs:
 # Kubernetes.
 resyncPeriod: 5m
 
-# -- How long a new VM may take, from its creation, to report an address before it counts
+# -- How long a VM may take, from its start, to report an address before it counts
 # as Failed. The operator keeps checking it either way. Raise it on slow storage.
 vmReadyTimeout: 30m
 
