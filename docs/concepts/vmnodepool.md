@@ -3,8 +3,7 @@
 A VMNodePool is a pool of identical Proxmox VMs built from a
 [CloudInitConfig](cloudinitconfig.md). It sets how many VMs the pool keeps, how big
 they are, where they run and, for VMs that join Kubernetes, the labels and taints of
-their nodes and how far the pool may grow for pending pods. It is the operator's
-counterpart to Karpenter's NodePool.
+their nodes and how far the pool may grow for pending pods.
 
 - **Scope:** cluster
 - **Short name:** `vmnp` (`kubectl get vmnp`)
@@ -130,8 +129,7 @@ a VM that would take the pool over one of them, and says which limit stopped it 
 | `cpuType` | template's type | Proxmox CPU type, for example `host` or `x86-64-v2-AES` |
 | `startOnBoot` | `true` | start the VM when its Proxmox node boots |
 
-Several sizes means several VMNodePools: unlike Karpenter's instance types, a pool has a
-single VM size.
+A pool has a single VM size. For several sizes, create several VMNodePools.
 
 ### `placement`
 

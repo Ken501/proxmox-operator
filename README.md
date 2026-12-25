@@ -36,13 +36,6 @@ spec:
     diskSize: 32Gi
 ```
 
-| Karpenter | proxmox-operator |
-|---|---|
-| NodePool | VMNodePool |
-| EC2NodeClass | CloudInitConfig |
-| AMI | Proxmox VM template |
-| Zones | Proxmox nodes |
-
 ## Status
 
 Early development; the API is `v1alpha1`. Today the operator keeps each VMNodePool at

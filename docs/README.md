@@ -1,7 +1,7 @@
 # proxmox-operator documentation
 
 proxmox-operator is a Kubernetes operator that creates and manages Proxmox VE virtual
-machines from custom resources. It's inspired by [Karpenter](https://karpenter.sh): you
+machines from custom resources. You
 describe *how* VMs are built once, describe pools of VMs, and the operator keeps those
 pools at the right size, including adding nodes to your cluster when pods can't be
 scheduled.
@@ -33,8 +33,7 @@ scheduled.
 
 **Concepts**
 
-- [How it works](concepts/overview.md): the resources, the reconcile loop and how it
-  maps to Karpenter.
+- [How it works](concepts/overview.md): the resources, and the reconcile loop.
 - [CloudInitConfig](concepts/cloudinitconfig.md): how VMs are built (template, storage,
   network, cloud-init, joining Kubernetes).
 - [VMNodePool](concepts/vmnodepool.md): pools of VMs (size, placement, replicas, limits,
