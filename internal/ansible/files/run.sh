@@ -5,6 +5,7 @@
 set -uo pipefail
 cd /run/pvekit || exit
 set -- -i inventory.json -e @variables.json
+[ -f files.json ] && set -- "$@" -e @files.json
 [ -f join.json ] && set -- "$@" -e @join.json
 [ -f /run/variables/variables ] && set -- "$@" -e @/run/variables/variables
 ansible-playbook "$@" site.yaml 2>&1 | tee /tmp/run.log

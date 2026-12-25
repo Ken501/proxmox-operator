@@ -224,6 +224,21 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 		}
 		_ = enc.Encode(sha256.Sum256(v))
 	}
+	for _, f := range hc.Spec.Files {
+		var content []byte
+		var err error
+		if ref := f.SecretRef; ref != nil {
+			content, err = r.secretKey(ctx, ref.Name, ref.Key)
+		} else {
+			var text string
+			text, err = r.configMapKey(ctx, f.ConfigMapRef.Name, f.ConfigMapRef.Key)
+			content = []byte(text)
+		}
+		if err != nil {
+			return nil, err
+		}
+		_ = enc.Encode([]any{f.Path, f.Owner, f.Group, f.Mode, sha256.Sum256(content)})
+	}
 	for _, p := range hc.Spec.Playbooks {
 		text := p.Inline
 		if ref := p.ConfigMapRef; ref != nil {
@@ -337,6 +352,9 @@ func (r *HostConfigReconciler) createRun(ctx context.Context, hc *v1alpha1.HostC
 		Playbooks:  in.playbooks,
 		Variables:  hc.Spec.Variables,
 	}
+	for _, f := range hc.Spec.Files {
+		spec.HostFiles = append(spec.HostFiles, ansible.HostFile{Path: f.Path, Owner: f.Owner, Group: f.Group, Mode: f.Mode})
+	}
 	for _, h := range in.hosts {
 		if slices.Contains(run.Hosts, h.Name) {
 			spec.Hosts = append(spec.Hosts, h)
@@ -416,6 +434,20 @@ func (r *HostConfigReconciler) job(hc *v1alpha1.HostConfig, timeout time.Duratio
 	if ref := hc.Spec.VariablesSecretRef; ref != nil {
 		volumes = append(volumes, corev1.Volume{Name: "variables", VolumeSource: secret(ref.Name, corev1.KeyToPath{Key: ref.Key, Path: ansible.VariablesFile})})
 		mounts = append(mounts, corev1.VolumeMount{Name: "variables", MountPath: ansible.VariablesDir, ReadOnly: true})
+	}
+	if len(hc.Spec.Files) > 0 {
+		var sources []corev1.VolumeProjection
+		for i, f := range hc.Spec.Files {
+			var p corev1.VolumeProjection
+			if ref := f.SecretRef; ref != nil {
+				p.Secret = &corev1.SecretProjection{LocalObjectReference: corev1.LocalObjectReference{Name: ref.Name}, Items: []corev1.KeyToPath{{Key: ref.Key, Path: ansible.FileName(i)}}}
+			} else {
+				p.ConfigMap = &corev1.ConfigMapProjection{LocalObjectReference: corev1.LocalObjectReference{Name: f.ConfigMapRef.Name}, Items: []corev1.KeyToPath{{Key: f.ConfigMapRef.Key, Path: ansible.FileName(i)}}}
+			}
+			sources = append(sources, p)
+		}
+		volumes = append(volumes, corev1.Volume{Name: "files", VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: sources, DefaultMode: ptrTo(int32(0o440))}}})
+		mounts = append(mounts, corev1.VolumeMount{Name: "files", MountPath: ansible.FilesDir, ReadOnly: true})
 	}
 	id := ptrTo(int64(ansible.UID))
 	return &batchv1.Job{

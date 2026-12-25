@@ -1,0 +1,22 @@
+- name: Copy files
+  hosts: all
+  gather_facts: false
+  tasks:
+    # An existing directory keeps its owner and mode
+    - name: Create the directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+      loop: "{{ pvekit_files | map(attribute='path') | map('dirname') | unique }}"
+
+    - name: Copy the files
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.path }}"
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      diff: false
+      loop: "{{ pvekit_files }}"
+      loop_control:
+        label: "{{ item.path }}"

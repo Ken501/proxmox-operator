@@ -30,6 +30,11 @@ VMNodePools and playbooks do. `kubeadmJoin` only supports kubeadm for now; other
 methods are [under consideration](../ROADMAP.md#under-consideration). For
 k3s and RKE2 you can write a playbook that runs their installer.
 
+**I made my own etcd certificates. Do my workers need them?**
+Not to join: only the API server talks to etcd. If something on the workers connects to etcd
+itself, copy them from a Secret with
+[`files`](concepts/hostconfig.md#files) in a HostConfig.
+
 **Can it create etcd or control plane nodes?**
 No, only workers. The operator runs in the cluster, so the control plane must exist first.
 See [Plan your cluster](getting-started/plan-your-cluster.md#who-manages-what).

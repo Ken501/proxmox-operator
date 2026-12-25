@@ -90,6 +90,36 @@ Without `knownHosts` any host key is accepted, so nothing detects a machine that
 impersonates a host. Set it when the network between the cluster and the hosts isn't
 trusted. The operator can't fill it in for VMs it creates.
 
+### `files`
+
+Files to copy to every host before the playbooks run, such as certificates, up to 100:
+
+```yaml
+spec:
+  files:
+    - path: /etc/etcd-client/ca.crt
+      secretRef: {name: etcd-client, key: ca.crt}
+      mode: "0644"
+    - path: /etc/etcd-client/client.key
+      secretRef: {name: etcd-client, key: tls.key}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `path` | required | absolute path on the host; missing directories are created, an existing file is replaced |
+| `secretRef` or `configMapRef` | one is required | `name` and `key` of the content, in the operator's namespace |
+| `owner`, `group` | `root` | must exist on the host |
+| `mode` | `"0600"` | permissions, in octal with a leading `0` |
+
+A changed Secret or ConfigMap copies the files and runs the playbooks again. A file you
+remove from the list stays on the hosts.
+
+**Joining needs none of etcd's certificates**, also when you made them yourself: only the API
+server talks to etcd, and `kubeadm join` gets the cluster's CA from the cluster. Copy them only
+for something on the workers that connects to etcd directly, such as a network plugin or
+monitoring. With `kubeadmJoin`, don't write files that `kubeadm join` creates, such as
+`/etc/kubernetes/pki/ca.crt`: it refuses a host that has them.
+
 ### `playbooks`
 
 Ansible playbooks, run in order. Each is either `inline` YAML or a `configMapRef`
@@ -145,19 +175,19 @@ sequenceDiagram
   Host-->>Op: the node becomes Ready
 ```
 
-1. The operator works out a hash of the playbooks, variables and `kubeadmJoin`. A host is
+1. The operator works out a hash of the files, playbooks, variables and `kubeadmJoin`. A host is
    `Pending` when it's new, or it was last configured with another hash. A host listed in
    `hosts` is also `Pending` when its address changes, since it may be another machine.
 2. It creates a Job named `hostconfig-<name>-<number>` for the pending hosts, up to 40 at a
    time. One Job per HostConfig runs at once; the rest wait for the next one.
-3. The Job waits up to five minutes for each host's SSH, runs the playbooks and then the
+3. The Job waits up to five minutes for each host's SSH, copies the files, runs the playbooks and then the
    join. It's retried twice when a host fails. The Job avoids running on the nodes it
    configures when there are others. It uses the operator's
    [`nodeSelector` and `tolerations`](../reference/configuration.md#running-on-the-control-plane).
 4. The operator records each host's result. A failed host doesn't hold back the others,
    and is tried again ten minutes later.
 
-A change to the spec, to a playbook's ConfigMap or to the variables' Secret configures
+A change to the spec, or to a Secret or ConfigMap it uses for files, playbooks or variables, configures
 every host again. Changes in ConfigMaps and Secrets are noticed within the operator's
 `resyncPeriod`. Changing only `ssh` or `timeout` doesn't start a run.
 
@@ -240,7 +270,8 @@ The API server rejects a HostConfig when:
 
 - its name isn't a DNS label of at most 40 characters;
 - it sets both or neither of `hosts` and `vmNodePoolRef`;
-- it sets neither `playbooks` nor `kubeadmJoin`;
+- it sets none of `files`, `playbooks` and `kubeadmJoin`;
+- a file's path isn't absolute, or it sets both or neither of `secretRef` and `configMapRef`;
 - a playbook sets both or neither of `inline` and `configMapRef`;
 - a host's name isn't a DNS label, or its address isn't an IP address or DNS name.
 

@@ -240,6 +240,10 @@ func TestHostConfigJobIsRestricted(t *testing.T) {
 	r.Namespace = ns.Name
 	hc := newHostConfig("psa", func(s *v1alpha1.HostConfigSpec) {
 		s.VariablesSecretRef = &v1alpha1.KeyReference{Name: "vars", Key: "vars.yaml"}
+		s.Files = []v1alpha1.HostFile{
+			{Path: "/etc/a", SecretRef: &v1alpha1.KeyReference{Name: "a", Key: "a"}},
+			{Path: "/etc/b", ConfigMapRef: &v1alpha1.KeyReference{Name: "b", Key: "b"}},
+		}
 	})
 	hc.UID = "uid"
 	hc.Status.CurrentRun = &v1alpha1.HostConfigRun{JobName: "psa", Hosts: []string{"a", "b"}}
@@ -419,6 +423,53 @@ clusters:
 	}
 }
 
+// Files alone are enough, are mounted from their Secret, and configure the hosts again
+// when they change.
+func TestHostConfigFiles(t *testing.T) {
+	ctx := context.Background()
+	r := hostConfigReconciler()
+	hc := newHostConfig("files", func(s *v1alpha1.HostConfigSpec) {
+		s.Playbooks = nil
+		s.Files = []v1alpha1.HostFile{{Path: "/etc/etcd/ca.crt", SecretRef: &v1alpha1.KeyReference{Name: "files-etcd", Key: "ca.crt"}}}
+	})
+	createSSHSecret(t, hc)
+	create(t, hc)
+	got := runHostConfig(t, r, "files")
+	if c := condition(t, got.Status.Conditions, "Ready"); c.Reason != v1alpha1.ReasonSecretNotFound {
+		t.Fatalf("condition without the Secret = %+v", c)
+	}
+	certs := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "files-etcd"}, StringData: map[string]string{"ca.crt": "one"}}
+	create(t, certs)
+	got = runHostConfig(t, r, "files")
+	if got.Status.CurrentRun == nil {
+		t.Fatalf("no run: %+v", got.Status)
+	}
+	name := got.Status.CurrentRun.JobName
+	var job batchv1.Job
+	if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: name}, &job); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, v := range job.Spec.Template.Spec.Volumes {
+		found = found || (v.Projected != nil && v.Projected.Sources[0].Secret.Name == "files-etcd")
+	}
+	if !found {
+		t.Errorf("volumes = %+v", job.Spec.Template.Spec.Volumes)
+	}
+	finishJob(t, name, "a ok\nb ok\n", true)
+	if got = runHostConfig(t, r, "files"); hostStates(got) != "a=Configured b=Configured" {
+		t.Fatalf("hosts = %s", hostStates(got))
+	}
+
+	certs.StringData = map[string]string{"ca.crt": "two"}
+	if err := k8sClient.Update(ctx, certs); err != nil {
+		t.Fatal(err)
+	}
+	if got = runHostConfig(t, r, "files"); got.Status.Runs != 2 {
+		t.Errorf("runs = %d after the certificate changed, want 2", got.Status.Runs)
+	}
+}
+
 func TestHostConfigValidation(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -427,7 +478,14 @@ func TestHostConfigValidation(t *testing.T) {
 	}{
 		{"valid", func(*v1alpha1.HostConfigSpec) {}, ""},
 		{"hosts and pool", func(s *v1alpha1.HostConfigSpec) { s.VMNodePoolRef = &v1alpha1.VMNodePoolReference{Name: "x"} }, "exactly one of hosts or vmNodePoolRef"},
-		{"nothing to do", func(s *v1alpha1.HostConfigSpec) { s.Playbooks = nil }, "set playbooks, kubeadmJoin or both"},
+		{"nothing to do", func(s *v1alpha1.HostConfigSpec) { s.Playbooks = nil }, "set at least one of files, playbooks and kubeadmJoin"},
+		{"relative file", func(s *v1alpha1.HostConfigSpec) {
+			s.Files = []v1alpha1.HostFile{{Path: "etc/a", SecretRef: &v1alpha1.KeyReference{Name: "a", Key: "a"}}}
+		}, "path"},
+		{"template in a file's path", func(s *v1alpha1.HostConfigSpec) {
+			s.Files = []v1alpha1.HostFile{{Path: "/etc/{{ x }}", SecretRef: &v1alpha1.KeyReference{Name: "a", Key: "a"}}}
+		}, "path"},
+		{"file without content", func(s *v1alpha1.HostConfigSpec) { s.Files = []v1alpha1.HostFile{{Path: "/etc/a"}} }, "exactly one of secretRef or configMapRef"},
 		{"empty playbook", func(s *v1alpha1.HostConfigSpec) { s.Playbooks[0] = v1alpha1.Playbook{} }, "exactly one of inline or configMapRef"},
 		{"address with options", func(s *v1alpha1.HostConfigSpec) { s.Hosts[0].Address = "-oProxyCommand=x" }, "address"},
 		{"template in address", func(s *v1alpha1.HostConfigSpec) { s.Hosts[0].Address = "{{ x }}" }, "address"},

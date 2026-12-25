@@ -7,7 +7,7 @@ import (
 // HostConfigSpec describes how remote hosts are configured: which hosts, how to log in
 // to them over SSH, and what Ansible runs on them.
 // +kubebuilder:validation:XValidation:rule="has(self.hosts) != has(self.vmNodePoolRef)",message="set exactly one of hosts or vmNodePoolRef"
-// +kubebuilder:validation:XValidation:rule="has(self.playbooks) || has(self.kubeadmJoin)",message="set playbooks, kubeadmJoin or both"
+// +kubebuilder:validation:XValidation:rule="has(self.files) || has(self.playbooks) || has(self.kubeadmJoin)",message="set at least one of files, playbooks and kubeadmJoin"
 type HostConfigSpec struct {
 	// Hosts are the machines to configure. They can be any machines the cluster
 	// reaches over SSH, not only VMs the operator created.
@@ -25,6 +25,14 @@ type HostConfigSpec struct {
 
 	// SSH is how to log in to the hosts.
 	SSH SSHSpec `json:"ssh"`
+
+	// Files are copied to every host before the playbooks run, for example certificates.
+	// +listType=map
+	// +listMapKey=path
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=100
+	// +optional
+	Files []HostFile `json:"files,omitempty"`
 
 	// Playbooks run in order on every host. The play's `hosts` should be `all`.
 	// +kubebuilder:validation:MinItems=1
@@ -136,6 +144,44 @@ type Playbook struct {
 	// it configures the hosts again, within the operator's resync period.
 	// +optional
 	ConfigMapRef *KeyReference `json:"configMapRef,omitempty"`
+}
+
+// HostFile is a file copied to the hosts from a Secret or a ConfigMap.
+// +kubebuilder:validation:XValidation:rule="has(self.secretRef) != has(self.configMapRef)",message="set exactly one of secretRef or configMapRef"
+type HostFile struct {
+	// Path of the file on the hosts. Missing directories are created. A file that is
+	// there is replaced.
+	// +kubebuilder:validation:Pattern=`^(/[a-zA-Z0-9@_+:.-]+)+$`
+	// +kubebuilder:validation:MaxLength=1024
+	Path string `json:"path"`
+
+	// SecretRef selects the Secret key that holds the content. A change to it configures
+	// the hosts again, within the operator's resync period.
+	// +optional
+	SecretRef *KeyReference `json:"secretRef,omitempty"`
+
+	// ConfigMapRef selects the ConfigMap key that holds the content, for files that
+	// aren't secret.
+	// +optional
+	ConfigMapRef *KeyReference `json:"configMapRef,omitempty"`
+
+	// Owner of the file.
+	// +kubebuilder:default=root
+	// +kubebuilder:validation:Pattern=`^[a-z_][a-z0-9_-]*$`
+	// +optional
+	Owner string `json:"owner,omitempty"`
+
+	// Group of the file.
+	// +kubebuilder:default=root
+	// +kubebuilder:validation:Pattern=`^[a-z_][a-z0-9_-]*$`
+	// +optional
+	Group string `json:"group,omitempty"`
+
+	// Mode is the file's permissions, in octal.
+	// +kubebuilder:default="0600"
+	// +kubebuilder:validation:Pattern=`^0[0-7]{3}$`
+	// +optional
+	Mode string `json:"mode,omitempty"`
 }
 
 // KubeadmJoin configures how hosts join the cluster the operator runs in.

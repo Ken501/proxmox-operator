@@ -42,6 +42,22 @@ func TestFiles(t *testing.T) {
 	}
 }
 
+func TestFilesHostFiles(t *testing.T) {
+	files, err := Files(Run{
+		HostFiles: []HostFile{{Path: "/etc/a", Owner: "root", Group: "root", Mode: "0600"}},
+		Playbooks: []string{"- hosts: all\n"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(files["site.yaml"]); got != `[{"import_playbook":"prepare.yaml"},{"import_playbook":"files.yaml"},{"import_playbook":"playbook-0.yaml"}]` {
+		t.Errorf("site.yaml = %s", got)
+	}
+	if got := string(files["files.json"]); got != `{"pvekit_files":[{"group":"root","mode":"0600","owner":"root","path":"/etc/a","src":"/run/files/file-0"}]}` {
+		t.Errorf("files.json = %s", got)
+	}
+}
+
 func TestFilesKnownHostsAndJoin(t *testing.T) {
 	files, err := Files(Run{KnownHosts: "a ssh-ed25519 AAAA", Join: &Join{Token: "abc.def", Labels: "x=y"}})
 	if err != nil {

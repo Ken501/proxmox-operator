@@ -24,6 +24,8 @@ const (
 	VariablesDir = "/run/variables"
 	// VariablesFile is the secret variables' file name.
 	VariablesFile = "variables"
+	// FilesDir holds the files to copy to the hosts, named by FileName.
+	FilesDir = "/run/files"
 	// PasswdFile is a passwd file that names the container's UID: OpenSSH refuses to
 	// run as a user it can't look up.
 	PasswdFile = "passwd"
@@ -43,10 +45,19 @@ type Run struct {
 	Hosts      []Host
 	User       string
 	KnownHosts string
+	HostFiles  []HostFile
 	Playbooks  []string
 	Variables  map[string]string
 	Join       *Join
 }
+
+// HostFile is a file to copy to the hosts, from the file FileName returns in FilesDir.
+type HostFile struct {
+	Path, Owner, Group, Mode string
+}
+
+// FileName is the name in FilesDir of the run's i-th file.
+func FileName(i int) string { return fmt.Sprintf("file-%d", i) }
 
 // Join is how the hosts join a Kubernetes cluster.
 type Join struct {
@@ -92,13 +103,24 @@ func Files(r Run) (map[string][]byte, error) {
 		variables = map[string]string{}
 	}
 
+	docs := map[string]any{"inventory.json": inventory, "variables.json": variables}
 	site := []string{"prepare.yaml"}
+	if len(r.HostFiles) > 0 {
+		if err := addEmbedded(out, "files.yaml"); err != nil {
+			return nil, err
+		}
+		site = append(site, "files.yaml")
+		var list []map[string]string
+		for i, f := range r.HostFiles {
+			list = append(list, map[string]string{"src": FilesDir + "/" + FileName(i), "path": f.Path, "owner": f.Owner, "group": f.Group, "mode": f.Mode})
+		}
+		docs["files.json"] = map[string]any{"pvekit_files": list}
+	}
 	for i, p := range r.Playbooks {
 		name := fmt.Sprintf("playbook-%d.yaml", i)
 		out[name] = []byte(p)
 		site = append(site, name)
 	}
-	docs := map[string]any{"inventory.json": inventory, "variables.json": variables}
 	if r.Join != nil {
 		if err := addEmbedded(out, "join.yaml"); err != nil {
 			return nil, err

@@ -7,6 +7,14 @@ stringData:
   variables.yaml: |
     greeting: hello from a Secret
 ---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: e2e-certs
+  namespace: proxmox-operator
+stringData:
+  ca.crt: a certificate
+---
 apiVersion: pvekit.dev/v1alpha1
 kind: HostConfig
 metadata:
@@ -22,10 +30,21 @@ spec:
   variablesSecretRef:
     name: e2e-variables
     key: variables.yaml
+  files:
+    - path: /etc/pvekit-certs/etcd/ca.crt
+      secretRef:
+        name: e2e-certs
+        key: ca.crt
+      mode: "0640"
   playbooks:
     - inline: |
         - hosts: all
           tasks:
+            - name: Check the copied file
+              ansible.builtin.shell: |
+                [ "$(cat /etc/pvekit-certs/etcd/ca.crt)" = "a certificate" ]
+                [ "$(stat -c '%U:%G %a' /etc/pvekit-certs/etcd/ca.crt)" = "root:root 640" ]
+              changed_when: false
             - name: Write the greeting
               ansible.builtin.copy:
                 dest: /etc/pvekit-e2e
