@@ -52,6 +52,12 @@ vmReadyTimeout: 30m
 # storage: use 1 when it's slow or shared with busy VMs.
 maxNewVMs: 3
 
+# -- Drain a VM's Kubernetes node before the VM is deleted, and delete the Node afterwards.
+# Allows the operator to evict pods and to change and delete nodes.
+drainNodes: true
+# -- How long the pods may take to leave. Then the VM is deleted anyway.
+drainTimeout: 10m
+
 # -- Log level: error, info, debug, or trace to log every Proxmox request.
 logLevel: info
 # -- Log format: json, or console for people reading it directly.

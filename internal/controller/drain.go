@@ -1,0 +1,137 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+)
+
+// DefaultDrainTimeout is the default of DrainTimeout.
+const DefaultDrainTimeout = 10 * time.Minute
+
+// kubeNode returns the Kubernetes node of a VM, nil when it has none. The label keeps the
+// operator away from other nodes that happen to have the VM's name.
+func (p *pass) kubeNode(ctx context.Context, name string) (*corev1.Node, error) {
+	var node corev1.Node
+	if err := p.Reader.Get(ctx, types.NamespacedName{Name: name}, &node); err != nil {
+		return nil, client.IgnoreNotFound(err)
+	}
+	if node.Labels[nodePoolLabel] != p.nodePool.Name {
+		return nil, nil
+	}
+	return &node, nil
+}
+
+// drain moves the pods off a VM's Kubernetes node. It reports whether the VM can be
+// powered off: when no pod is left, the kubelet can't stop them anymore, or DrainTimeout
+// has passed.
+func (p *pass) drain(ctx context.Context, e *v1alpha1.VMStatus) bool {
+	if p.DrainTimeout <= 0 {
+		return true
+	}
+	if e.DrainStartedAt != nil && p.now().Sub(e.DrainStartedAt.Time) > p.DrainTimeout {
+		vmLog(ctx, e).Info("draining took too long; powering the VM off with pods left on its node", "drainTimeout", p.DrainTimeout.String())
+		return true
+	}
+	node, err := p.kubeNode(ctx, e.Name)
+	if err == nil && (node == nil || !isNodeReady(node)) {
+		return true
+	}
+	if e.DrainStartedAt == nil {
+		e.DrainStartedAt = &metav1.Time{Time: p.now()}
+		p.event(ctx, e, normal, "Draining", "draining Kubernetes node %s", e.Name)
+	}
+	var left int
+	var blocked []string
+	if err == nil {
+		left, blocked, err = p.evictPods(ctx, node)
+	}
+	switch {
+	case err != nil:
+		e.Message = fmt.Sprintf("draining the Kubernetes node: %v", err)
+		p.errs = append(p.errs, fmt.Errorf("VM %s: %s", e.Name, e.Message))
+	case left == 0:
+		return true
+	case len(blocked) > 0:
+		e.Message = fmt.Sprintf("draining the Kubernetes node: %d pods left; a PodDisruptionBudget holds %s", left, strings.Join(blocked, ", "))
+	default:
+		e.Message = fmt.Sprintf("draining the Kubernetes node: %d pods left", left)
+	}
+	return false
+}
+
+// evictPods cordons a node and evicts its pods. It returns how many are still there, and
+// those a PodDisruptionBudget protects.
+func (p *pass) evictPods(ctx context.Context, node *corev1.Node) (left int, blocked []string, err error) {
+	if !node.Spec.Unschedulable {
+		base := node.DeepCopy()
+		node.Spec.Unschedulable = true
+		if err := p.Patch(ctx, node, client.MergeFrom(base)); err != nil {
+			return 0, nil, err
+		}
+	}
+	var pods corev1.PodList
+	if err := p.Reader.List(ctx, &pods, client.MatchingFields{"spec.nodeName": node.Name}); err != nil {
+		return 0, nil, err
+	}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		owner := metav1.GetControllerOf(pod)
+		_, static := pod.Annotations[corev1.MirrorPodAnnotationKey]
+		if static || (owner != nil && owner.Kind == "DaemonSet") || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		left++
+		if pod.DeletionTimestamp != nil {
+			continue
+		}
+		err := p.SubResource("eviction").Create(ctx, pod, &policyv1.Eviction{})
+		switch {
+		case apierrors.IsNotFound(err):
+			left--
+		case apierrors.IsTooManyRequests(err):
+			blocked = append(blocked, pod.Namespace+"/"+pod.Name)
+		case err != nil:
+			return left, blocked, fmt.Errorf("evicting pod %s/%s: %w", pod.Namespace, pod.Name, err)
+		}
+	}
+	return left, blocked, nil
+}
+
+// deleteNode deletes the Kubernetes node of a VM that is gone, best effort.
+func (p *pass) deleteNode(ctx context.Context, e *v1alpha1.VMStatus) {
+	if p.DrainTimeout <= 0 {
+		return
+	}
+	node, err := p.kubeNode(ctx, e.Name)
+	if err == nil && node == nil {
+		return
+	}
+	if err == nil {
+		err = client.IgnoreNotFound(p.Delete(ctx, node, client.Preconditions{UID: &node.UID}))
+	}
+	if err != nil {
+		p.event(ctx, e, warning, "NodeNotDeleted", "couldn't delete Kubernetes node %s; delete it by hand: %v", e.Name, err)
+		return
+	}
+	p.event(ctx, e, normal, "NodeDeleted", "deleted Kubernetes node %s", e.Name)
+}
+
+func isNodeReady(node *corev1.Node) bool {
+	for _, c := range node.Status.Conditions {
+		if c.Type == corev1.NodeReady {
+			return c.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}

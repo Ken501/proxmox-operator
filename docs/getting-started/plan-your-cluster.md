@@ -147,10 +147,9 @@ Update anything that lists the workers' addresses, such as an external load bala
 new addresses can change whenever a VM is replaced, so point it at a stable address
 instead.
 
-> **Scaling down doesn't drain yet.** When you lower `replicas`, the operator deletes VMs
-> at once, without moving their pods first. It removes failed VMs, then VMs that aren't
-> ready, then the newest. Drain the newest nodes yourself before you scale down. Draining
-> automatically is [planned](../../ROADMAP.md).
+> **Scaling down drains.** When you lower `replicas`, the operator moves the pods off a VM's
+> node before it deletes the VM, for up to 10 minutes. It removes failed VMs, then VMs that
+> aren't ready, then the newest.
 
 ## Next
 

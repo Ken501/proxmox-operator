@@ -217,10 +217,20 @@ At most three VMs of a node pool are created and booted at the same time (`maxNe
 is dropped, a `CreateFailed` event says why, and the node pool waits before trying again:
 30 seconds, doubling up to 10 minutes, until a VM comes up.
 
-To remove a VM it powers it off (it is about to be destroyed), destroys it with its
-disks, and deletes its ISO. When scaling down it removes failed VMs first, then VMs
-not ready yet, then the newest. It doesn't drain Kubernetes nodes yet: drain the newest
-ones yourself first.
+To remove a VM the operator:
+
+1. drains its Kubernetes node, if a HostConfig joined it: it cordons the node and evicts its
+   pods, except those of DaemonSets, respecting PodDisruptionBudgets. After 10 minutes (Helm
+   value `drainTimeout`) it goes on with pods left. It doesn't wait for a node that is
+   `NotReady`;
+2. powers the VM off and destroys it with its disks;
+3. deletes its ISO and its Node.
+
+Evicting a pod deletes its `emptyDir` data, as `kubectl drain --delete-emptydir-data` does, and
+a pod without a controller, such as a Deployment, isn't created again. Set `drainNodes: false`
+to do all this yourself.
+
+When scaling down it removes failed VMs first, then VMs not ready yet, then the newest.
 
 A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replaced.
 
@@ -234,7 +244,10 @@ A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replac
 | `Started` | Normal | a VM was started |
 | `Ready` | Normal | a VM is up; the message has its addresses |
 | `ScalingDown` | Normal | a VM was picked for deletion |
+| `Draining` | Normal | the pods of a VM's Kubernetes node are being evicted |
 | `Deleted` | Normal | a VM is gone |
+| `NodeDeleted` | Normal | the Kubernetes node of a VM that is gone was deleted |
+| `NodeNotDeleted` | Warning | deleting it failed; delete it by hand |
 | `Adopted` | Normal | a VM of the node pool was found in Proxmox but not in the status |
 | `CreateFailed` | Warning | a clone failed; the message has Proxmox's error |
 | `VMDisappeared` | Warning | a VM was deleted outside the operator |
@@ -320,6 +333,6 @@ The API server rejects a VMNodePool when:
 ## Deleting a VMNodePool
 
 Deleting a VMNodePool deletes its VMs first: the node pool's finalizer, `pvekit.dev/vms`, keeps
-it until every VM is powered off, destroyed with its disks and its ISO deleted. (Draining
-Kubernetes nodes first is planned.) If Proxmox can't be reached, the node pool waits; to
+it until every VM is drained, powered off, destroyed with its disks and its ISO deleted. All
+nodes are drained at the same time. If Proxmox can't be reached, the node pool waits; to
 give up on its VMs, delete them in Proxmox and remove the finalizer by hand.

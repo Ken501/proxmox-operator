@@ -5,8 +5,6 @@ planned, roughly in order. It isn't a promise, and there are no dates.
 
 ## Next
 
-- **Node cleanup.** Drain a VM's Kubernetes node before the VM is deleted, and delete the
-  Node object afterwards.
 - **Scaling for pending pods.** Add VMs when pods can't be scheduled, and remove empty
   ones, within a VMNodePool's `limits`.
 

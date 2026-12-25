@@ -202,6 +202,10 @@ type VMStatus struct {
 	// +optional
 	StartedAt *metav1.Time `json:"startedAt,omitempty"`
 
+	// DrainStartedAt is when the operator began to drain the VM's Kubernetes node.
+	// +optional
+	DrainStartedAt *metav1.Time `json:"drainStartedAt,omitempty"`
+
 	// Message explains the phase, for example why the VM failed.
 	// +optional
 	Message string `json:"message,omitempty"`
