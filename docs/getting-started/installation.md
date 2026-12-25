@@ -3,6 +3,8 @@
 ## Prerequisites
 
 - A Kubernetes cluster that can reach the Proxmox VE API (HTTPS, usually port 8006).
+- To join machines to the cluster: a cluster made with **kubeadm**, the only bootstrap method
+  supported so far. VMs and Ansible playbooks work with any cluster.
 - [Helm](https://helm.sh) 3.8 or later.
 - The API token from [Prepare Proxmox](proxmox-setup.md).
 

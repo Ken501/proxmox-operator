@@ -25,8 +25,9 @@ Ansible already has modules for almost everything you'd do on a server, and many
 know it. A Job per run keeps SSH keys and long-running work out of the operator's own
 process, and gives each run its own log.
 
-**Does it work with k3s, RKE2 or Talos?**
-VMNodePools and playbooks do. `kubeadmJoin` doesn't: those have their own ways to join. For
+**Does it work with k3s, RKE2, Talos or kOps?**
+VMNodePools and playbooks do. `kubeadmJoin` only supports kubeadm for now; other bootstrap
+methods are [under consideration](../ROADMAP.md#under-consideration). For
 k3s and RKE2 you can write a playbook that runs their installer.
 
 **Can it create etcd or control plane nodes?**

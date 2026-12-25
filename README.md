@@ -52,6 +52,13 @@ away. HostConfigs run Ansible playbooks on machines and join them to the cluster
 Scaling for pending pods is next. The
 [project status](docs/README.md#project-status) tracks each feature.
 
+## Supported clusters
+
+**Joining machines to a cluster currently works only with clusters made with
+[kubeadm](https://kubernetes.io/docs/reference/setup-tools/kubeadm/).** Creating VMs and
+configuring machines with Ansible works with any cluster. Whether to support other bootstrap
+methods, such as kOps, is under consideration for the future; see the [roadmap](ROADMAP.md).
+
 ## Getting started
 
 1. [Prepare Proxmox](docs/getting-started/proxmox-setup.md): a least-privilege user and

@@ -80,6 +80,8 @@ a program that adds custom resources and the controllers for them. This one adds
 
 ## What it doesn't do
 
+- It joins machines only to clusters made with **kubeadm**. Other bootstrap methods, such as
+  kOps, are [under consideration](../ROADMAP.md#under-consideration).
 - It doesn't install Proxmox VE, or create your first Kubernetes cluster. It needs both.
 - It doesn't create or manage etcd and control plane nodes, only workers. You keep managing
   those, and the operator runs on them: see

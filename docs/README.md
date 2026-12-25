@@ -82,6 +82,7 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | VM addresses from the QEMU guest agent; a VM is Ready once the agent answers | Done |
 | HostConfig: configures hosts over SSH with Ansible, in Jobs | Done |
 | HostConfig: joins hosts and a VMNodePool's VMs to the cluster with kubeadm | Done |
+| Joining clusters made with other tools, such as kOps | Under consideration |
 | Joining VMs through cloud-init (`CloudInitConfig.spec.kubernetes`) | Planned |
 | Draining and deleting the Node when its VM is deleted | Done |
 | Adding VMs for pending pods, removing empty ones | Planned |
