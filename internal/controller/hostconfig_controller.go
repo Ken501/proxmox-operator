@@ -117,6 +117,9 @@ func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	var p *problem
 	if errors.As(err, &p) {
 		cond, after, err = notReady(p.reason, "%s", p.message), min(time.Minute, r.ResyncPeriod), nil
+		if p.reason == v1alpha1.ReasonRunning {
+			after = podRequeue
+		}
 	}
 	if err != nil {
 		cond = unknown(v1alpha1.ReasonRunError, "%v", err)
@@ -380,7 +383,11 @@ func (r *HostConfigReconciler) createRun(ctx context.Context, hc *v1alpha1.HostC
 		return err
 	}
 	job := r.job(hc, timeout)
-	if err := r.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {
+	if err := r.Create(ctx, job); apierrors.IsAlreadyExists(err) {
+		if _, err := r.runJob(ctx, hc); err != nil {
+			return err
+		}
+	} else if err != nil {
 		return fmt.Errorf("creating Job %s: %w", job.Name, err)
 	}
 	r.event(ctx, hc, normal, "RunStarted", "Job %s configures %s", job.Name, strings.Join(run.Hosts, ", "))
@@ -508,19 +515,40 @@ func avoidNodes(names []string) *corev1.Affinity {
 	}}
 }
 
+// runJob returns the current run's Job, nil when there is none. A Job of an earlier
+// HostConfig of the same name says nothing about this one: it's deleted, and the run waits
+// until it and its pods are gone.
+func (r *HostConfigReconciler) runJob(ctx context.Context, hc *v1alpha1.HostConfig) (*batchv1.Job, error) {
+	var job batchv1.Job
+	name := hc.Status.CurrentRun.JobName
+	if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: name}, &job); err != nil {
+		return nil, client.IgnoreNotFound(err)
+	}
+	if metav1.IsControlledBy(&job, hc) {
+		return &job, nil
+	}
+	if job.DeletionTimestamp.IsZero() {
+		err := r.Delete(ctx, &job, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &job.UID})
+		if client.IgnoreNotFound(err) != nil {
+			return nil, fmt.Errorf("deleting Job %s of an earlier HostConfig: %w", name, err)
+		}
+	}
+	return nil, problemf(v1alpha1.ReasonRunning, "waiting until Job %s of an earlier HostConfig with this name is deleted", name)
+}
+
 // follow looks at the current run's Job and records its result once it has finished.
 // It reports whether the Job exists.
 func (r *HostConfigReconciler) follow(ctx context.Context, hc *v1alpha1.HostConfig) (bool, error) {
 	run := hc.Status.CurrentRun
-	var job batchv1.Job
-	if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: run.JobName}, &job); err != nil {
-		return false, client.IgnoreNotFound(err)
+	job, err := r.runJob(ctx, hc)
+	if err != nil || job == nil {
+		return false, err
 	}
-	finished, reason := jobFinished(&job)
+	finished, reason := jobFinished(job)
 	if !finished {
 		return true, nil
 	}
-	results, err := r.results(ctx, &job)
+	results, err := r.results(ctx, job)
 	if err != nil {
 		return true, err
 	}

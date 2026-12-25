@@ -127,4 +127,13 @@ k wait hostconfig/e2e --for=condition=Ready --timeout=300s
 # The Job must not run on the node it configures
 [ "$(k -n $NS get pods -l batch.kubernetes.io/job-name=hostconfig-e2e-2 -o jsonpath='{.items[0].spec.nodeName}')" = $CP ]
 
+step "Create the HostConfig again; it runs a Job of its own"
+job=hostconfig-e2e-1
+was=$(k -n $NS get job $job -o jsonpath='{.metadata.uid}')
+# Its Job stays, as when the garbage collector is slow.
+k delete hostconfig/e2e --cascade=orphan
+sed "s/HOST_ADDRESS/$address/" test/kind/hostconfig.yaml | k apply -f -
+k wait hostconfig/e2e --for=condition=Ready --timeout=600s
+[ "$(k -n $NS get job $job -o jsonpath='{.metadata.uid}')" != "$was" ]
+
 step "Passed"
