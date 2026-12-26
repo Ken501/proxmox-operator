@@ -665,6 +665,33 @@ func TestVMNodePoolGuestAgent(t *testing.T) {
 	}
 }
 
+// A guest can answer anything; only plain addresses go into the status, from where
+// HostConfigs use them.
+func TestVMNodePoolGuestReportsOddAddresses(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	pve.guestIPs = []string{"2001:db8::1%{{ 7 * 7 }}", "2001:db8::1%eth0", "192.0.2.1; id", "ff02::1", "0.0.0.0", "", "vm.example.com"}
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "odd-config", nil)
+	nodePool := validVMNodePool("odd", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+	for range 4 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	vms := getNodePool(t, nodePool.Name).Status.VMs
+	if len(vms) != 1 || len(vms[0].Addresses) != 0 || vms[0].Phase == v1alpha1.VMPhaseReady {
+		t.Fatalf("status.vms = %+v, want one VM that isn't Ready, without addresses", vms)
+	}
+
+	pve.guestIPs = append(pve.guestIPs, "192.0.2.7", "2001:db8::7")
+	mustReconcile(t, r, nodePool.Name)
+	vms = getNodePool(t, nodePool.Name).Status.VMs
+	if want := []string{"192.0.2.7", "2001:db8::7"}; len(vms) != 1 || !slices.Equal(vms[0].Addresses, want) {
+		t.Errorf("status.vms = %+v, want the addresses %v", vms, want)
+	}
+}
+
 func TestMacOf(t *testing.T) {
 	for in, want := range map[string]string{
 		"virtio=BC:24:11:2C:0E:D1,bridge=vmbr0,tag=70": "BC:24:11:2C:0E:D1",

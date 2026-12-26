@@ -663,8 +663,9 @@ func (p *pass) guestAddresses(ctx context.Context, node string, vmid int, cfg pr
 			continue
 		}
 		for _, a := range iface.IPAddresses {
+			// The guest decides what its agent answers. A zone may hold any text.
 			ip, err := netip.ParseAddr(a.Address)
-			if err != nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+			if err != nil || ip.Zone() != "" || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() {
 				continue
 			}
 			if ip.Is4() {

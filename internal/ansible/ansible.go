@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -72,6 +73,9 @@ type Join struct {
 	IgnorePreflightErrors []string
 }
 
+// validAddress matches what the API accepts as a host's address.
+var validAddress = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9.:-]*[a-zA-Z0-9])?$`)
+
 // Files returns the run's files by name.
 func Files(r Run) (map[string][]byte, error) {
 	out := map[string][]byte{}
@@ -89,6 +93,10 @@ func Files(r Run) (map[string][]byte, error) {
 		out["known_hosts"] = []byte(strings.TrimRight(r.KnownHosts, "\n") + "\n")
 	}
 	for _, h := range r.Hosts {
+		// Ansible evaluates templates in the inventory, and a VM reports its own address.
+		if !validAddress.MatchString(h.Address) {
+			return nil, fmt.Errorf("host %s: %q is not an IP address or DNS name", h.Name, h.Address)
+		}
 		hosts[h.Name] = map[string]any{"ansible_host": h.Address, "ansible_port": h.Port, "pvekit_host_labels": h.Labels}
 	}
 	inventory := map[string]any{"all": map[string]any{
