@@ -64,6 +64,9 @@ type HostConfigReconciler struct {
 	Scheduling JobScheduling
 	// ServerVersion returns the API server's version, for example v1.36.0.
 	ServerVersion func() (string, error)
+	// OwnSecrets are Secrets that the operator itself runs with, such as the Proxmox
+	// token. No HostConfig may copy them to a host.
+	OwnSecrets []string
 	// ResyncPeriod is how often a HostConfig is checked again when nothing changed.
 	ResyncPeriod time.Duration
 	// Now returns the current time; tests replace it.
@@ -271,6 +274,9 @@ func sshKeyOf(hc *v1alpha1.HostConfig) string {
 }
 
 func (r *HostConfigReconciler) secretKey(ctx context.Context, name, key string) ([]byte, error) {
+	if slices.Contains(r.OwnSecrets, name) {
+		return nil, problemf(v1alpha1.ReasonSecretNotAllowed, "Secret %s/%s belongs to the operator itself; HostConfigs can't use it", r.Namespace, name)
+	}
 	var s corev1.Secret
 	err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: name}, &s)
 	if client.IgnoreNotFound(err) != nil {
