@@ -94,6 +94,7 @@ nodeSelector:
 | `--vm-ready-timeout` | `30m` | see `vmReadyTimeout` |
 | `--proxmox-pool` | `proxmox-operator` | see `proxmox.pool` |
 | `--vmid-range` | `""` | see `proxmox.vmidRange` |
+| `--own-secrets` | `""` | Secrets that HostConfigs can't use, separated by commas; the chart passes the ones of the Proxmox token and the notifications |
 | `--ansible-image` | `docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15` | see `hostConfigs.image` |
 | `--job-scheduling` | `{}` | JSON object with the `nodeSelector` and `tolerations` of HostConfig Jobs; the chart passes its own |
 | `--notifications-type` | `discord` | see `notifications.type` |

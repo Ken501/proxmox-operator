@@ -260,6 +260,7 @@ status:
 | `Ready` | False | `WaitingForHosts` | the VMNodePool has no Ready VM yet |
 | `Ready` | False | `NodesNotReady` | hosts joined but their nodes aren't Ready |
 | `Ready` | False | `VMNodePoolNotFound`, `SecretNotFound`, `ConfigMapNotFound` | something the HostConfig names doesn't exist |
+| `Ready` | False | `SecretNotAllowed` | it names a Secret that the operator itself runs with, such as the Proxmox token |
 | `Ready` | False | `JoinNotPossible` | the cluster has no usable `kube-public/cluster-info`, or a label or taint isn't valid |
 | `Ready` | Unknown | `RunError` | a Kubernetes API call failed; retried with backoff |
 

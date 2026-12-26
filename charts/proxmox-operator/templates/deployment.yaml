@@ -58,6 +58,7 @@ spec:
             {{- with .Values.proxmox.vmidRange }}
             - --vmid-range={{ . }}
             {{- end }}
+            - --own-secrets={{ $secret }}{{ if .Values.notifications.enabled }},{{ .Values.notifications.existingSecret }}{{ end }}
             - --ansible-image={{ .Values.hostConfigs.image }}
             - {{ printf "--job-scheduling=%s" (dict "nodeSelector" .Values.nodeSelector "tolerations" .Values.tolerations | toJson) | quote }}
             {{- if .Values.notifications.enabled }}
