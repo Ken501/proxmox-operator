@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -408,6 +409,80 @@ func TestVMNodePoolLeftoverDisk(t *testing.T) {
 	taken, failed := map[int]bool{next + 1: true}, map[int]bool{next: true}
 	if id, err := allocateVMID(context.Background(), pve, r2, taken, failed); err != nil || id != next {
 		t.Errorf("allocateVMID = %d, %v; want %d", id, err, next)
+	}
+}
+
+// A VM can be deleted at any moment of a pass. Proxmox then answers that the token has no
+// permission, which must not count as an error.
+func TestVMNodePoolVMDeletedDuringPass(t *testing.T) {
+	for _, tc := range []struct {
+		name, call string
+		deleting   bool
+	}{
+		{"gone-config", "VMConfig %d", false},
+		{"gone-status", "VMStatus %d", false},
+		{"gone-deleting-config", "VMConfig %d", true},
+		{"gone-deleting-status", "VMStatus %d", true},
+		{"gone-deleting-stop", "Power %d false", true},
+		{"gone-deleting-delete", "DeleteVM %d", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pve := newFakeProxmox()
+			pve.instantClone = true
+			r := newNodePoolReconciler(pve)
+			cic := readyConfig(t, pve, tc.name, nil)
+			nodePool := validVMNodePool(tc.name, cic.Name)
+			nodePool.Spec.Replicas = ptr(int32(1))
+			create(t, nodePool)
+			for range 5 {
+				mustReconcile(t, r, tc.name)
+			}
+			got := getNodePool(t, tc.name)
+			expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
+			old := got.Status.VMs[0]
+			if tc.deleting {
+				if err := k8sClient.Delete(context.Background(), &got); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.call == "VMStatus %d" {
+				pve.vms[int(old.VMID)].running = false // only then its status is read
+			}
+
+			hit := false
+			pve.before = func(call string) {
+				if !hit && call == fmt.Sprintf(tc.call, old.VMID) {
+					hit = true
+					delete(pve.vms, int(old.VMID))
+				}
+			}
+			for range 6 {
+				mustReconcile(t, r, tc.name)
+				if tc.deleting {
+					continue
+				}
+				for _, e := range getNodePool(t, tc.name).Status.VMs {
+					if e.Phase == v1alpha1.VMPhaseFailed {
+						t.Errorf("VM %s failed: %s", e.Name, e.Message)
+					}
+				}
+			}
+			if !hit {
+				t.Fatalf("%q was never called:\n%s", tc.call, strings.Join(pve.calls, "\n"))
+			}
+			if tc.deleting {
+				err := k8sClient.Get(context.Background(), client.ObjectKey{Name: tc.name}, &v1alpha1.VMNodePool{})
+				if !apierrors.IsNotFound(err) {
+					t.Errorf("the node pool still exists: %v", err)
+				}
+				return
+			}
+			got = getNodePool(t, tc.name)
+			expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
+			if got.Status.VMs[0].Name == old.Name {
+				t.Errorf("VM %s wasn't replaced", old.Name)
+			}
+		})
 	}
 }
 
