@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
@@ -78,8 +79,39 @@ func isoVolume(storage, vm string) string { return storage + ":iso/" + isoFile(v
 // managed reports whether a VM carries the operator's tag, which it sets with the
 // rest of the VM's configuration.
 func managed(cfg proxmox.VMConfig) bool {
-	tags := strings.FieldsFunc(cfg["tags"], func(r rune) bool { return r == ';' || r == ',' || r == ' ' })
-	return slices.Contains(tags, managedTag)
+	return slices.Contains(tagsOf(cfg["tags"]), managedTag)
+}
+
+// tagsOf splits Proxmox's list of tags.
+func tagsOf(tags string) []string {
+	return strings.FieldsFunc(tags, func(r rune) bool { return r == ';' || r == ',' || r == ' ' })
+}
+
+// belongsToOther reports whether a VM's tags say that it belongs to one of the other node
+// pools, so that it needn't be read. Its description has the last word, so a VM without a
+// clear answer isn't skipped.
+func belongsToOther(tags, nodePool string, others map[string]bool) bool {
+	list := tagsOf(tags)
+	return slices.Contains(list, managedTag) && !slices.Contains(list, nodePool) &&
+		slices.ContainsFunc(list, func(t string) bool { return others[t] })
+}
+
+// parallelReads is how many requests one pass makes to Proxmox at the same time. Proxmox
+// answers with a few processes, which others need too.
+const parallelReads = 5
+
+// inParallel calls f for 0 to n-1, parallelReads at a time, and waits for all.
+func inParallel(n int, f func(i int)) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, parallelReads)
+	for i := range n {
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			f(i)
+		})
+	}
+	wg.Wait()
 }
 
 // cloudInitDrives returns the config keys of Proxmox cloud-init drives, which the

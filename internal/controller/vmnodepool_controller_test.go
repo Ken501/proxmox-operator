@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -482,6 +483,71 @@ func TestVMNodePoolVMDeletedDuringPass(t *testing.T) {
 				t.Errorf("VM %s wasn't replaced", old.Name)
 			}
 		})
+	}
+}
+
+// A node pool only reads its own VMs, but still finds one whose tags were changed.
+func TestVMNodePoolReadsOwnVMs(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "own-config", nil)
+	for _, name := range []string{"own-a", "own-b", "own-c"} {
+		nodePool := validVMNodePool(name, cic.Name)
+		nodePool.Spec.Replicas = ptr(int32(2))
+		create(t, nodePool)
+		for range 5 {
+			mustReconcile(t, r, name)
+		}
+		expectReady(t, getNodePool(t, name), metav1.ConditionTrue, v1alpha1.ReasonReady)
+	}
+	reads := func() (n int) {
+		pve.calls = nil
+		mustReconcile(t, r, "own-a")
+		for _, c := range pve.calls {
+			if strings.HasPrefix(c, "VMConfig") || strings.HasPrefix(c, "GuestNetworkInterfaces") {
+				n++
+			}
+		}
+		return n
+	}
+	if n := reads(); n != 4 {
+		t.Errorf("%d reads of VMs, want 2 for each of the node pool's 2 VMs:\n%s", n, strings.Join(pve.calls, "\n"))
+	}
+
+	// The status is lost, for example with a backup, and someone changed the tags.
+	got := getNodePool(t, "own-a")
+	for _, e := range got.Status.VMs {
+		pve.vms[int(e.VMID)].cfg["tags"] = managedTag + ";something"
+	}
+	want := got.Status.VMs[0].Name
+	got.Status.VMs = nil
+	if err := k8sClient.Status().Update(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	mustReconcile(t, r, "own-a")
+	if vms := getNodePool(t, "own-a").Status.VMs; len(vms) != 2 || !slices.ContainsFunc(vms, func(e v1alpha1.VMStatus) bool { return e.Name == want }) {
+		t.Errorf("status.vms = %+v, want the 2 VMs from before", vms)
+	}
+}
+
+func TestInParallel(t *testing.T) {
+	var mu sync.Mutex
+	running, most := 0, 0
+	done := make([]bool, 40)
+	inParallel(len(done), func(i int) {
+		mu.Lock()
+		running++
+		most = max(most, running)
+		mu.Unlock()
+		time.Sleep(2 * time.Millisecond)
+		mu.Lock()
+		running--
+		done[i] = true
+		mu.Unlock()
+	})
+	if slices.Contains(done, false) || running != 0 || most != parallelReads {
+		t.Errorf("done = %v, still running %d, at most %d at a time; want all done, %d at a time", done, running, most, parallelReads)
 	}
 }
 
