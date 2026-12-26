@@ -1,0 +1,60 @@
+name: Vulnerabilities
+
+# Known vulnerabilities in the code on every pull request, and in the code and the published
+# images every week: new ones become known without a change here. It isn't a required check,
+# so that one found today doesn't hold up an unrelated fix.
+
+on:
+  pull_request:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vulnerabilities-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  code:
+    name: Known vulnerabilities in the code
+    runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    container:
+      image: mirror.gcr.io/library/golang:1.27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # Only fails for vulnerable functions that the code really calls
+      - name: govulncheck
+        run: make vulncheck
+
+  images:
+    name: Known vulnerabilities in ${{ matrix.name }}
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: the operator's image
+            image: ghcr.io/ken501/proxmox-operator:latest
+          - name: the default Ansible image
+            image: ""
+    container:
+      # 0.77.0, by digest: a tag of this scanner was once replaced by a malicious one
+      image: mirror.gcr.io/aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+    timeout-minutes: 15
+    env:
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Only high and critical ones that an update fixes
+      - name: Trivy
+        run: |
+          image="${IMAGE:-$(sed -n 's/^  image: \(.*ansible.*\)$/\1/p' charts/proxmox-operator/values.yaml)}"
+          echo "Scanning $image"
+          trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image"

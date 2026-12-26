@@ -15,6 +15,8 @@ has the rules that are easy to miss.
 - Never merge, release or change the repository's settings unless a maintainer asked you to.
 - Never test against a real cluster or Proxmox unless its owner asked you to. Then clean up
   everything you created, and touch nothing else.
+- A change in behaviour is [tested on a real Proxmox](docs/development.md#before-you-open-a-pull-request)
+  before it is merged. If you couldn't, say so in the pull request. Never claim a test you didn't run.
 - Say in the pull request when an AI tool wrote it.
 
 ## What comes first

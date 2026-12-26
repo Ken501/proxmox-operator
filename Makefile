@@ -9,6 +9,7 @@ CONTROLLER_TOOLS_VERSION ?= v0.22.0
 CRD_REF_DOCS_VERSION ?= v0.3.0
 GOLANGCI_LINT_VERSION ?= v2.14.0
 ENVTEST_VERSION ?= release-0.25
+GOVULNCHECK_VERSION ?= v1.11.0
 
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 CRD_REF_DOCS ?= $(LOCALBIN)/crd-ref-docs
@@ -49,6 +50,10 @@ fmt: ## Format the code.
 .PHONY: lint
 lint: golangci-lint ## Lint the code.
 	$(GOLANGCI_LINT) run
+
+.PHONY: vulncheck
+vulncheck: ## Look for known vulnerabilities that the code is affected by.
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 .PHONY: test
 test: setup-envtest ## Run the tests against a local API server.

@@ -23,7 +23,10 @@ Add one label. Merging tags a release from it (README → Versioning):
 
 # How Has This Been Tested?
 
-<!-- What you ran and what it showed. -->
+<!-- What you ran and what it showed. Unit tests aren't enough for a change in behaviour: say what
+you tested on a real Proxmox VE, its version and the kind of storage, or that you couldn't. No
+addresses or host names. What to test:
+https://github.com/Ken501/proxmox-operator/blob/main/docs/development.md#before-you-open-a-pull-request -->
 
 # Checklist:
 
@@ -34,4 +37,5 @@ Add one label. Merging tags a release from it (README → Versioning):
 - [ ] My changes generate no new warnings
 - [ ] It meets the rules on [security, stability and performance](https://github.com/Ken501/proxmox-operator/blob/main/docs/development.md#security-stability-and-performance)
 - [ ] I have added tests that prove my fix is effective or that my feature works
+- [ ] I tested it on a real Proxmox VE, or said above why not
 - [ ] Any dependent changes have been merged and published in downstream modules

@@ -1,0 +1,5 @@
+# Exceptions for .github/workflows/vulnerabilities.yml. Each has a reason and an end date.
+
+# busybox in the default Ansible image: resuming FTP downloads with wget, which runs don't do.
+# No release of the image has the fix yet.
+CVE-2026-124747 exp:2027-02-01
