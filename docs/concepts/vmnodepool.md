@@ -136,7 +136,8 @@ A pool has a single VM size. For several sizes, create several VMNodePools.
 `nodes` lists the Proxmox nodes VMs may run on; empty means any node the operator can
 see. Each node in the list must exist (`NodeNotFound` otherwise). New VMs go to the
 online node with the fewest VMs of this pool, and among those to the one with the most
-free memory. The template is cloned from that node when it has one, otherwise across
+free memory. A node where creating a VM of this pool failed in the last 30 minutes is only used
+when there is no other. The template is cloned from that node when it has one, otherwise across
 nodes (see [CloudInitConfig → template](cloudinitconfig.md#template-required)).
 
 ### `kubernetes`

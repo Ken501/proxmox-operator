@@ -29,6 +29,7 @@ type fakeProxmox struct {
 	tasks map[string]proxmox.TaskStatus
 	// err fails every call; cloneErr fails clones; agentErr fails guest agent calls.
 	err, cloneErr, agentErr error
+	badNode                 string // when set, cloneErr only fails clones to this node
 	// agentDown makes guest agents not answer, as before they are installed.
 	agentDown bool
 	// slow leaves the tasks of configuration changes, resizes, power changes and
@@ -283,7 +284,7 @@ func (f *fakeProxmox) CloneVM(_ context.Context, node string, vmid int, opts pro
 	if err := f.call("CloneVM %d -> %d on %s", vmid, opts.NewID, opts.Target); err != nil {
 		return "", err
 	}
-	if f.cloneErr != nil {
+	if f.cloneErr != nil && (f.badNode == "" || f.badNode == opts.Target) {
 		return "", f.cloneErr
 	}
 	tpl, err := f.vm(node, vmid)

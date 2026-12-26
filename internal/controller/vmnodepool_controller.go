@@ -94,6 +94,8 @@ type VMNodePoolReconciler struct {
 	isos     map[int]string     // VMID → cloud-init ISO volume, read before deletion
 	labelled map[int]labelled   // VMID → the last check of its node's labels
 	backoffs map[string]backoff // node pool → when creating VMs may be retried
+	// node pool → Proxmox node → when creating a VM there last failed
+	failedNodes map[string]map[string]time.Time
 }
 
 // vmTask is a Proxmox task that works on a VM.
@@ -107,6 +109,10 @@ type backoff struct {
 	until time.Time
 	delay time.Duration
 }
+
+// nodeAvoidance is how long other Proxmox nodes are preferred after creating a VM failed
+// on one.
+const nodeAvoidance = 30 * time.Minute
 
 // Reconcile brings one VMNodePool's VMs in line with its spec.
 func (r *VMNodePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -125,6 +131,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 	r.mu.Lock()
 	if r.tasks == nil {
 		r.tasks, r.isos, r.labelled, r.backoffs = map[int]vmTask{}, map[int]string{}, map[int]labelled{}, map[string]backoff{}
+		r.failedNodes = map[string]map[string]time.Time{}
 	}
 	r.mu.Unlock()
 
@@ -184,6 +191,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	if deleting && len(nodePool.Status.VMs) == 0 && len(p.vms) == 0 {
+		p.forgetFailures() // a new node pool with this name starts afresh
 		controllerutil.RemoveFinalizer(&nodePool, v1alpha1.Finalizer)
 		return ctrl.Result{}, client.IgnoreNotFound(r.Update(ctx, &nodePool))
 	}
