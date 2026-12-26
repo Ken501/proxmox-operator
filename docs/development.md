@@ -112,6 +112,30 @@ In CI, the [E2E](../.github/workflows/e2e.yml) workflow runs it on pull requests
 `PROXMOX_URL`, `PROXMOX_TOKEN_ID` and `PROXMOX_TOKEN_SECRET` as repository **secrets** and
 the rest as repository **variables**. The runner must reach the Proxmox API: see below.
 
+### Before you open a pull request
+
+Unit tests use a fake Proxmox, and the kind test has no VMs. Many bugs only show on a real one:
+slow storage, tasks that hang, a guest agent that answers late. So test what you changed on a
+real Proxmox VE, and say in the pull request what you ran and what it showed.
+
+| The change is about | Test it with |
+|---|---|
+| docs, CI | what CI runs is enough |
+| HostConfig, joining nodes | `make e2e-kind`, and real VMs when it depends on the VM or its pool |
+| VMs, CloudInitConfigs, the Proxmox client | `make e2e` on a real Proxmox VE |
+| draining, labels, replicas, permissions, the chart | an installation in a test cluster, with VMs that join it |
+
+- **One small Proxmox is enough,** also one in a VM, if it can run VMs itself. Name its version
+  and the kind of storage, but never addresses or host names.
+- **Use a test cluster and a token with
+  [only the needed rights](getting-started/proxmox-setup.md),** never production.
+- **Test when things go wrong, not only when they go well:** delete the active replica while it
+  works, power off or delete a VM by hand, and delete the pool halfway. Then check that no VM, ISO
+  or node is left, and that the log has no errors you can't explain.
+- **Repeat it.** Once can be luck. For timing, retries or taking over, run it 10 times in a row.
+- **No Proxmox at hand?** Open the pull request anyway and say so. It's welcome, but it is only
+  merged after someone has tested it on a real one.
+
 ## CI runners
 
 CI, Publish and E2E run in containers on the runner named by the `CI_RUNNER` repository
@@ -170,7 +194,8 @@ These three come before every feature, and each change is checked against them:
 - **Proxmox may be slow, full or gone.** Every request has a time limit, and is tried again with
   growing pauses.
 - A fix comes with a test that fails without it. What only shows on a real cluster is tested
-  there, many times in a row.
+  there, many times in a row: see
+  [Before you open a pull request](#before-you-open-a-pull-request).
 
 **Performance**
 
