@@ -1,30 +1,40 @@
 name: Publish
 
-# Runs after every Release run on main. It always pushes the image as `main` and
-# `sha-<commit>`; when Release tagged the commit vX.Y.Z, it also pushes the image as
-# `vX.Y.Z` and `latest`, and the Helm chart as version X.Y.Z.
+# Runs after every Release run on main. It always pushes the image as `sha-<commit>`; when
+# Release tagged the commit vX.Y.Z, it also pushes the image as `vX.Y.Z`, and the Helm chart
+# as version X.Y.Z. `main` and `latest` only move to the newest commit and release. Run it by
+# hand to publish a release that is missing.
 on:
   workflow_run:
     workflows:
       - Release
     types:
       - completed
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to publish, for example v1.2.3
+        required: true
 
 permissions: {}
 
+# One at a time. Without the queue, GitHub cancels a waiting run when another one comes, and
+# its release is never published.
 concurrency:
   group: publish
   cancel-in-progress: false
+  queue: max
 
 jobs:
   publish:
     name: Image and chart
     # Only for this repository's own main: what runs here can publish packages.
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     container:
       image: mirror.gcr.io/library/docker:29
@@ -42,7 +52,7 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.event.workflow_run.head_sha }}
           fetch-depth: 0 # tags
 
       # The checkout belongs to the runner's user and the container runs as root
@@ -75,11 +85,18 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
           SHA: ${{ steps.release.outputs.sha }}
         run: |
-          tags=(-t "$IMAGE:main" -t "$IMAGE:sha-$SHA")
+          tags=(-t "$IMAGE:sha-$SHA")
           version="main-$SHA"
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
+            tags+=(-t "$IMAGE:main")
+          fi
           if [ -n "$TAG" ]; then
-            tags+=(-t "$IMAGE:$TAG" -t "$IMAGE:latest")
+            tags+=(-t "$IMAGE:$TAG")
             version="$TAG"
+            newest=$(git tag -l | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+            if [ "$TAG" = "$newest" ]; then
+              tags+=(-t "$IMAGE:latest")
+            fi
           fi
           docker buildx create --name "publish-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --use --driver-opt image=mirror.gcr.io/moby/buildkit:buildx-stable-1
           docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="$version" "${tags[@]}" --push .

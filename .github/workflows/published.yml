@@ -1,0 +1,52 @@
+name: Published releases
+
+# Checks every day that each release has its image and its chart, because a Publish run that
+# was cancelled or never started doesn't report anything.
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    name: Every release has an image and a chart
+    if: github.repository == 'Ken501/proxmox-operator'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Look for each release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="${GITHUB_REPOSITORY,,}"
+          # A release of the last hour may still be on its way
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --exclude-drafts --json tagName,publishedAt \
+            --jq '.[] | select((.publishedAt | fromdate) < (now - 3600)) | .tagName')
+          if [ -z "$tags" ]; then
+            echo "::error::found no releases to check"
+            exit 1
+          fi
+          # Looks three times, so that one failed request isn't reported
+          found() {
+            for wait in 0 5 15; do
+              sleep "$wait"
+              if "$@" > /dev/null 2>&1; then return 0; fi
+            done
+            return 1
+          }
+          missing=0
+          for tag in $tags; do
+            found docker buildx imagetools inspect "ghcr.io/$repo:$tag" ||
+              { echo "::error::$tag has no image"; missing=1; }
+            found helm show chart "oci://ghcr.io/${repo%%/*}/charts/${repo#*/}" --version "${tag#v}" ||
+              { echo "::error::$tag has no chart"; missing=1; }
+          done
+          echo "Checked $(wc -w <<< "$tags") releases" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$missing" = 1 ]; then
+            echo "Publish a missing release with: gh workflow run publish.yml -f tag=<tag>" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$missing"
