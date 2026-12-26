@@ -93,9 +93,10 @@ hosts.
 A [HostConfig](concepts/hostconfig.md) runs commands as root on other machines.
 
 - **Who may create one.** Anyone who can create or change HostConfigs is root on every
-  host whose SSH key is in the operator's namespace. They can also read any Secret there,
-  including the Proxmox token, by naming it as a key or variables Secret. Grant it to
-  cluster administrators only. No built-in role includes it.
+  host whose SSH key is in the operator's namespace. They can also read the Secrets there, by
+  naming them as a file or variables. The operator only refuses the ones it runs with itself:
+  the Proxmox token and the notifications' webhook. Keep other Secrets out of that namespace,
+  and grant HostConfigs to cluster administrators only. No built-in role includes them.
 - **The Job's pod** meets the restricted Pod Security Standard: UID and GID 65532, a
   read-only root file system, no capabilities, and no Kubernetes API token.
 - **Keys.** The SSH private key is mounted into the Job's pod from your Secret; the

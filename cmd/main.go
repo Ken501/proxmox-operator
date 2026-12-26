@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.uber.org/zap/zapcore"
@@ -53,6 +54,7 @@ func main() {
 		notifyType   string
 		notifyEvents string
 		notifyFormat string
+		ownSecrets   string
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Address the Prometheus metrics endpoint binds to. \"0\" turns it off.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Address the health and readiness probes bind to.")
@@ -65,6 +67,7 @@ func main() {
 	flag.StringVar(&pool, "proxmox-pool", "proxmox-operator", "Proxmox resource pool the operator creates its VMs in.")
 	flag.StringVar(&vmidRange, "vmid-range", "", "VMIDs for new VMs, as MIN-MAX. Empty uses the next free VMID.")
 	flag.StringVar(&namespace, "namespace", os.Getenv("POD_NAMESPACE"), "The operator's namespace, where HostConfigs run and find their Secrets and ConfigMaps. Defaults to $POD_NAMESPACE.")
+	flag.StringVar(&ownSecrets, "own-secrets", "", "Secrets that the operator itself runs with, separated by commas. HostConfigs can't use them.")
 	flag.StringVar(&ansibleImage, "ansible-image", "docker.io/alpine/ansible:2.22.1", "Ansible image that configures the hosts of HostConfigs.")
 	flag.StringVar(&scheduling, "job-scheduling", "{}", "Where HostConfig Jobs may run: a JSON object with the nodeSelector and tolerations of their pods.")
 	flag.StringVar(&notifyType, "notifications-type", "discord", "Service of the webhook in $NOTIFICATIONS_WEBHOOK_URL: notifier.")
@@ -201,6 +204,7 @@ func main() {
 		Namespace:  namespace,
 		Image:      ansibleImage,
 		Scheduling: jobScheduling,
+		OwnSecrets: strings.FieldsFunc(ownSecrets, func(r rune) bool { return r == ',' }),
 		ServerVersion: func() (string, error) {
 			v, err := disco.ServerVersion()
 			if err != nil {

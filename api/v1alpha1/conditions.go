@@ -31,6 +31,7 @@ const (
 	ReasonDeleting                = "Deleting"
 	ReasonVMNodePoolNotFound      = "VMNodePoolNotFound"
 	ReasonSecretNotFound          = "SecretNotFound"
+	ReasonSecretNotAllowed        = "SecretNotAllowed"
 	ReasonConfigMapNotFound       = "ConfigMapNotFound"
 	ReasonJoinNotPossible         = "JoinNotPossible"
 	ReasonWaitingForHosts         = "WaitingForHosts"
