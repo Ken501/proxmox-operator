@@ -19,7 +19,12 @@ concurrency:
 jobs:
   publish:
     name: Image and chart
-    if: github.event.workflow_run.conclusion == 'success'
+    # Only for this repository's own main: what runs here can publish packages.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     container:
       image: mirror.gcr.io/library/docker:29
