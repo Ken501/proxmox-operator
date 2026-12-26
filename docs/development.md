@@ -142,6 +142,41 @@ make docker-build IMG=ghcr.io/<you>/proxmox-operator:dev
 The Dockerfile cross-compiles, so `docker buildx build --platform linux/amd64,linux/arm64 .`
 needs no emulation.
 
+## Security, stability and performance
+
+The operator is meant to run in production, with a token that can create and delete machines.
+These three come before every feature, and each change is checked against them:
+
+**Security**
+
+- **Least privilege.** A new permission, in Kubernetes or Proxmox, needs a reason in
+  [Security](security.md). When only an option needs it, it's only granted with that option.
+- **Safe by default.** The default is the secure choice. An insecure one has to be chosen, and
+  the docs say what it exposes.
+- **Secrets stay secret:** never in logs, events, statuses, metrics, notifications, error
+  messages or the command line, at any log level.
+- **Trust no input:** not the fields of objects, not what Proxmox or a guest agent answers. Check
+  it, and never put it into a shell, YAML or a URL unescaped.
+- **Few dependencies,** kept up to date. A new one needs a reason.
+- Problems that can be used against a running installation are
+  [reported privately](../SECURITY.md), not in an issue.
+
+**Stability**
+
+- **Never touch what isn't ours.** Only VMs and nodes the operator created are changed or deleted.
+  When in doubt, it does nothing and says why.
+- **It can stop at any moment,** and the other replica goes on without doing anything twice or
+  leaving anything behind.
+- **Proxmox may be slow, full or gone.** Every request has a time limit, and is tried again with
+  growing pauses.
+- A fix comes with a test that fails without it. What only shows on a real cluster is tested
+  there, many times in a row.
+
+**Performance**
+
+- The work of a pass grows with what changed, not with the size of the cluster.
+- Requests to Proxmox are few and shared, and slow work never holds up other pools.
+
 ## Testing a new Kubernetes version
 
 The docs only call a version tested after all of this passed with it:
@@ -178,6 +213,7 @@ solved and tested. Docs, CI and dependency updates only need a pull request.
 | `enhancement` | both | a new feature, or an improvement |
 | `documentation` | both | docs only |
 | `dependencies` | pull requests | dependency updates |
+| `security` | both | hardening, permissions, secrets and the supply chain |
 | `area:vms` | both | VMNodePool, CloudInitConfig and VMs on Proxmox |
 | `area:hostconfig` | both | HostConfig and Ansible runs |
 | `area:observability` | both | logs, metrics, events, conditions and dashboards |
