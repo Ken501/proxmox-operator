@@ -86,7 +86,11 @@ func main() {
 	log := ctrl.Log.WithName("setup")
 	log.Info("starting proxmox-operator", "version", version)
 
-	pve, err := proxmox.NewClient(proxmoxConfigFromEnv())
+	pveConfig := proxmoxConfigFromEnv()
+	if pveConfig.InsecureSkipVerify {
+		log.Info("Proxmox's certificate isn't checked: anyone who can redirect the connection gets the API token. Set proxmox.caConfigMap instead of proxmox.insecureSkipVerify")
+	}
+	pve, err := proxmox.NewClient(pveConfig)
 	if err != nil {
 		log.Error(err, "invalid Proxmox configuration")
 		os.Exit(1)
