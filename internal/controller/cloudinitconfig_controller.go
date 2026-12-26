@@ -48,7 +48,7 @@ func (r *CloudInitConfigReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	cic.Status.ObservedGeneration = cic.Generation
 
 	if err := r.Status().Patch(ctx, &cic, client.MergeFrom(base)); err != nil {
-		return ctrl.Result{}, err
+		return ctrl.Result{}, client.IgnoreNotFound(err) // deleted meanwhile
 	}
 	logConditions(ctx, base.Status.Conditions, cic.Status.Conditions)
 	if checkErr != nil {
@@ -136,5 +136,5 @@ func (r *CloudInitConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// Status updates don't change the generation, so they don't trigger a check.
 		For(&v1alpha1.CloudInitConfig{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Named("cloudinitconfig").
-		Complete(r)
+		Complete(quietShutdown(r))
 }
