@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -59,8 +60,14 @@ type pass struct {
 const unanswering = "unanswering"
 
 type observedVM struct {
-	res proxmox.Resource
-	cfg proxmox.VMConfig
+	res   proxmox.Resource
+	cfg   proxmox.VMConfig
+	err   error // of reading cfg
+	owned bool  // belongs to this node pool
+	// addrs is what the guest agent reported in this pass, when asked is set.
+	asked    bool
+	addrs    []string
+	addrsErr error
 }
 
 // observe finds the node pool's VMs in Proxmox: in the operator's pool, with a
@@ -75,6 +82,11 @@ func (p *pass) observe(ctx context.Context) error {
 	}
 	p.nodes = slices.Clone(p.nodes)
 	p.seen, p.seenNames = map[int]bool{}, map[string]bool{}
+	others, err := p.otherPools(ctx)
+	if err != nil {
+		return err
+	}
+	var found []*observedVM
 	for _, res := range resources {
 		p.seen[int(res.VMID)] = true
 		p.seenNames[res.Name] = true
@@ -88,27 +100,64 @@ func (p *pass) observe(ctx context.Context) error {
 			}
 			continue
 		}
-		cfg, err := p.Proxmox.VMConfig(ctx, res.Node, int(res.VMID))
-		if p.gone(ctx, int(res.VMID), err) {
-			continue // deleted since the listing
-		}
-		if proxmox.IsTransient(err) {
-			// One node that hangs doesn't hold up the VMs on the others. It isn't asked
-			// again in this pass, since each request can take until its timeout.
-			ctrl.LoggerFrom(ctx).Info("a Proxmox node doesn't answer; leaving its VMs alone for now", "proxmoxNode", res.Node, "vmid", int(res.VMID), "error", err.Error())
-			for i := range p.nodes {
-				if p.nodes[i].Node == res.Node {
-					p.nodes[i].Status = unanswering
-				}
-			}
-			p.offline[int(res.VMID)] = fmt.Sprintf("Proxmox node %s doesn't answer", res.Node)
+		if !p.recorded(int(res.VMID)) && belongsToOther(res.Tags, p.nodePool.Name, others) {
 			continue
 		}
+		found = append(found, &observedVM{res: res})
+	}
+	return p.read(ctx, found)
+}
+
+// read reads the configurations of VMs, and what the guest agents of this node pool's
+// running ones report, several at a time. It keeps the VMs of this node pool.
+func (p *pass) read(ctx context.Context, found []*observedVM) error {
+	var mu sync.Mutex
+	silent := map[string]error{} // Proxmox nodes that didn't answer
+	inParallel(len(found), func(i int) {
+		vm := found[i]
+		vmid := int(vm.res.VMID)
+		mu.Lock()
+		err := silent[vm.res.Node]
+		mu.Unlock()
 		if err != nil {
-			return fmt.Errorf("reading VM %d: %w", res.VMID, err)
+			// The node isn't asked again in this pass, since each request can take until
+			// its timeout.
+			vm.err = err
+			return
 		}
-		if ownedBy(cfg["description"], p.ClusterID, p.nodePool.Name) {
-			p.vms[int(res.VMID)] = &observedVM{res: res, cfg: cfg}
+		if vm.cfg, vm.err = p.Proxmox.VMConfig(ctx, vm.res.Node, vmid); vm.err != nil {
+			if proxmox.IsTransient(vm.err) {
+				mu.Lock()
+				silent[vm.res.Node] = vm.err
+				mu.Unlock()
+			}
+			return
+		}
+		vm.owned = ownedBy(vm.cfg["description"], p.ClusterID, p.nodePool.Name)
+		if vm.owned && managed(vm.cfg) && vm.cfg["lock"] == "" && vm.res.Status == "running" && !p.leaving(vmid) {
+			vm.asked = true
+			vm.addrs, vm.addrsErr = p.guestAddresses(ctx, vm.res.Node, vmid, vm.cfg)
+		}
+	})
+	for node, err := range silent {
+		// One node that hangs doesn't hold up the VMs on the others.
+		ctrl.LoggerFrom(ctx).Info("a Proxmox node doesn't answer; leaving its VMs alone for now", "proxmoxNode", node, "error", err.Error())
+		for i := range p.nodes {
+			if p.nodes[i].Node == node {
+				p.nodes[i].Status = unanswering
+			}
+		}
+	}
+	for _, vm := range found {
+		vmid := int(vm.res.VMID)
+		switch {
+		case silent[vm.res.Node] != nil:
+			p.offline[vmid] = fmt.Sprintf("Proxmox node %s doesn't answer", vm.res.Node)
+		case p.gone(ctx, vmid, vm.err): // deleted since the listing
+		case vm.err != nil:
+			return fmt.Errorf("reading VM %d: %w", vmid, vm.err)
+		case vm.owned:
+			p.vms[vmid] = vm
 		}
 	}
 	return nil
@@ -122,6 +171,33 @@ func (p *pass) gone(ctx context.Context, vmid int, err error) bool {
 	}
 	free, freeErr := p.Proxmox.VMIDFree(ctx, vmid)
 	return freeErr == nil && free
+}
+
+// otherPools returns the names of the other VMNodePools.
+func (p *pass) otherPools(ctx context.Context) (map[string]bool, error) {
+	var list v1alpha1.VMNodePoolList
+	if err := p.List(ctx, &list); err != nil {
+		return nil, fmt.Errorf("listing VMNodePools: %w", err)
+	}
+	others := map[string]bool{}
+	for _, np := range list.Items {
+		if np.Name != p.nodePool.Name {
+			others[np.Name] = true
+		}
+	}
+	return others, nil
+}
+
+// recorded reports whether the node pool's status has a VM with this VMID.
+func (p *pass) recorded(vmid int) bool {
+	return slices.ContainsFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool { return int(e.VMID) == vmid })
+}
+
+// leaving reports whether a VM is being deleted.
+func (p *pass) leaving(vmid int) bool {
+	return p.deleting || slices.ContainsFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool {
+		return int(e.VMID) == vmid && e.Phase == v1alpha1.VMPhaseDeleting
+	})
 }
 
 // sync matches status.vms with what observe found: it adopts VMs missing from the
@@ -666,7 +742,13 @@ func (p *pass) isRunning(ctx context.Context, obs *observedVM, vmid int) (bool, 
 // than VMReadyTimeout from its last start. A Ready VM whose agent stops answering keeps its
 // phase and its last addresses.
 func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, vmid int, cfg proxmox.VMConfig) {
-	addrs, err := p.guestAddresses(ctx, node, vmid, cfg)
+	var addrs []string
+	var err error
+	if vm := p.vms[vmid]; vm != nil && vm.asked {
+		addrs, err = vm.addrs, vm.addrsErr
+	} else {
+		addrs, err = p.guestAddresses(ctx, node, vmid, cfg)
+	}
 	if err == nil && len(addrs) > 0 {
 		restarted := len(e.Addresses) > 0
 		e.Addresses = addrs
