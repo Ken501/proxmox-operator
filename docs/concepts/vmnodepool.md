@@ -189,8 +189,11 @@ volumes to a zone.
 
 ### `disruption`
 
-`consolidateAfter` (default `5m`) is how long a node the operator added must run
-nothing but DaemonSet pods before it is drained and its VM deleted. `Never` turns
+> **Status:** planned. The field is checked and stored, but has no effect yet: the operator
+> doesn't remove VMs by itself.
+
+`consolidateAfter` (default `5m`) will be how long a node the operator added must run
+nothing but DaemonSet pods before it is drained and its VM deleted. `Never` will turn
 scale-down off. Durations combine `h`, `m` and `s`: `1h30m`, `90s`.
 
 ## Scaling for pending pods

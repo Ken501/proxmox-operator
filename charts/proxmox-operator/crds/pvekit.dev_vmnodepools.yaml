@@ -75,15 +75,16 @@ spec:
                 type: object
               disruption:
                 default: {}
-                description: Disruption controls when the operator removes VMs it
-                  added for pending pods.
+                description: |-
+                  Disruption controls when the operator removes VMs it added for pending pods.
+                  Planned: it has no effect yet.
                 properties:
                   consolidateAfter:
                     default: 5m
                     description: |-
                       ConsolidateAfter is how long a node must run nothing but DaemonSet pods before
                       the operator drains it and deletes its VM. The pool never shrinks below
-                      Replicas. `Never` turns scale-down off.
+                      Replicas. `Never` turns scale-down off. Planned: it has no effect yet.
                     pattern: ^(([0-9]+(s|m|h))+|Never)$
                     type: string
                 type: object

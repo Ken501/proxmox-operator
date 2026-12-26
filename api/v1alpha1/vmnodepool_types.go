@@ -57,6 +57,7 @@ type VMNodePoolSpec struct {
 	Kubernetes *KubernetesNode `json:"kubernetes,omitempty"`
 
 	// Disruption controls when the operator removes VMs it added for pending pods.
+	// Planned: it has no effect yet.
 	// +kubebuilder:default={}
 	// +optional
 	Disruption Disruption `json:"disruption,omitempty"`
@@ -141,7 +142,7 @@ type KubernetesNode struct {
 type Disruption struct {
 	// ConsolidateAfter is how long a node must run nothing but DaemonSet pods before
 	// the operator drains it and deletes its VM. The pool never shrinks below
-	// Replicas. `Never` turns scale-down off.
+	// Replicas. `Never` turns scale-down off. Planned: it has no effect yet.
 	// +kubebuilder:default="5m"
 	// +kubebuilder:validation:Pattern=`^(([0-9]+(s|m|h))+|Never)$`
 	// +optional

@@ -110,7 +110,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `consolidateAfter` _string_ | ConsolidateAfter is how long a node must run nothing but DaemonSet pods before<br />the operator drains it and deletes its VM. The pool never shrinks below<br />Replicas. `Never` turns scale-down off. | 5m | Pattern: `^(([0-9]+(s\|m\|h))+\|Never)$` <br />Optional: \{\} <br /> |
+| `consolidateAfter` _string_ | ConsolidateAfter is how long a node must run nothing but DaemonSet pods before<br />the operator drains it and deletes its VM. The pool never shrinks below<br />Replicas. `Never` turns scale-down off. Planned: it has no effect yet. | 5m | Pattern: `^(([0-9]+(s\|m\|h))+\|Never)$` <br />Optional: \{\} <br /> |
 
 
 #### Host
@@ -564,7 +564,7 @@ _Appears in:_
 | `vm` _[VMSpec](#vmspec)_ | VM is the size of every VM in the pool. |  |  |
 | `placement` _[Placement](#placement)_ | Placement chooses the Proxmox nodes the VMs run on. |  | Optional: \{\} <br /> |
 | `kubernetes` _[KubernetesNode](#kubernetesnode)_ | Kubernetes sets the labels and taints of the nodes the VMs register as. It<br />only applies when the CloudInitConfig joins VMs to Kubernetes. |  | Optional: \{\} <br /> |
-| `disruption` _[Disruption](#disruption)_ | Disruption controls when the operator removes VMs it added for pending pods. | \{  \} | Optional: \{\} <br /> |
+| `disruption` _[Disruption](#disruption)_ | Disruption controls when the operator removes VMs it added for pending pods.<br />Planned: it has no effect yet. | \{  \} | Optional: \{\} <br /> |
 
 
 #### VMNodePoolStatus
