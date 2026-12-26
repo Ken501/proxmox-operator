@@ -376,5 +376,8 @@ The API server rejects a VMNodePool when:
 
 Deleting a VMNodePool deletes its VMs first: the node pool's finalizer, `pvekit.dev/vms`, keeps
 it until every VM is drained, powered off, destroyed with its disks and its ISO deleted. All
-nodes are drained at the same time. If Proxmox can't be reached, the node pool waits; to
+nodes are drained at the same time. VMs with disks on the same storage are destroyed one after
+another, because Ceph can't list its disks while it removes one. If Proxmox refuses to destroy a
+VM, the operator tries again, and logs an error once that has gone on for ten minutes; `message`
+in `status.vms` says why. If Proxmox can't be reached, the node pool waits; to
 give up on its VMs, delete them in Proxmox and remove the finalizer by hand.

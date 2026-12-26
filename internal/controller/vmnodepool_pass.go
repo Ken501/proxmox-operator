@@ -893,6 +893,45 @@ func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string)
 	return p.Proxmox.WaitTask(ctx, upid, shortTask)
 }
 
+// destroyStep is the step that destroys a VM, for messages.
+const destroyStep = "deleting the VM"
+
+// storageBusy returns another VM whose disks Proxmox still deletes from one of the storages
+// in disks. Proxmox lists the whole storage to destroy a VM, which fails on Ceph while
+// another disk is half deleted.
+func (p *pass) storageBusy(ctx context.Context, vmid int, disks map[string][]string) (int, bool) {
+	others := map[int]string{}
+	p.mu.Lock()
+	for id, d := range p.destroys {
+		for storage := range d.disks {
+			if id != vmid && len(disks[storage]) > 0 {
+				others[id] = d.upid
+			}
+		}
+	}
+	p.mu.Unlock()
+	for id, upid := range others {
+		// A task Proxmox can't tell about holds up nothing: its node may be gone for good.
+		if ts, err := p.Proxmox.TaskStatus(ctx, upid); err == nil && !ts.Done() {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
+// refused records that Proxmox failed to destroy a VM. It reports whether that has gone on
+// for longer than destroyPatience.
+func (p *pass) refused(vmid int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	d := p.destroys[vmid]
+	if d.refusals.IsZero() {
+		d.refusals = p.now()
+		p.destroys[vmid] = d
+	}
+	return p.now().Sub(d.refusals) >= destroyPatience
+}
+
 // deleteVM drains a VM's Kubernetes node, powers the VM off and destroys it. Its ISO is deleted once the VM is gone.
 func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observedVM) {
 	node, vmid, cfg := obs.res.Node, int(e.VMID), obs.cfg
@@ -915,7 +954,11 @@ func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observed
 		e.Message = step
 		if err != nil && !p.gone(ctx, vmid, err) {
 			e.Message = fmt.Sprintf("%s: %v", step, err)
-			if !proxmox.IsTransient(err) {
+			switch {
+			case proxmox.IsTransient(err):
+			case step == destroyStep && proxmox.IsTaskError(err) && !p.refused(vmid):
+				vmLog(ctx, e).Info("Proxmox couldn't delete the VM yet; trying again", "error", err.Error())
+			default:
 				p.errs = append(p.errs, fmt.Errorf("VM %s: %s", e.Name, e.Message))
 			}
 		}
@@ -927,6 +970,9 @@ func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observed
 		return
 	}
 	if err != nil {
+		if step == destroyStep {
+			p.refused(vmid) // since now, if it wasn't before
+		}
 		// The step below is tried again.
 		vmLog(ctx, e).Info("a Proxmox task failed on a VM being deleted", "step", step, "error", err.Error())
 	}
@@ -944,9 +990,19 @@ func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observed
 			return
 		}
 	}
+	disks := ownDisks(cfg, vmid)
+	if other, busy := p.storageBusy(ctx, vmid, disks); busy {
+		e.Message = fmt.Sprintf("waiting until the disks of VM %d are deleted from the same storage", other)
+		return
+	}
 	// Once it's destroyed, the next pass sees the VM gone.
 	upid, err := p.Proxmox.DeleteVM(ctx, node, vmid)
-	run("deleting the VM", upid, err)
+	if err == nil {
+		p.mu.Lock()
+		p.destroys[vmid] = destroy{upid: upid, disks: disks, refusals: p.destroys[vmid].refusals}
+		p.mu.Unlock()
+	}
+	run(destroyStep, upid, err)
 }
 
 // finishDelete cleans up after a VM the operator deleted.
@@ -964,6 +1020,7 @@ func (p *pass) cleanUp(ctx context.Context, e *v1alpha1.VMStatus) {
 	vol := p.isos[vmid]
 	delete(p.isos, vmid)
 	delete(p.tasks, vmid)
+	delete(p.destroys, vmid)
 	delete(p.labelled, vmid)
 	p.mu.Unlock()
 	if vol == "" && p.cic != nil {

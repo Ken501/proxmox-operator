@@ -1469,3 +1469,109 @@ func TestVMNodePoolVMGoneDuringTask(t *testing.T) {
 		})
 	}
 }
+
+// deletedNodePool returns a node pool with two VMs that is being deleted.
+func deletedNodePool(t *testing.T, r *VMNodePoolReconciler, pve *fakeProxmox, name string) {
+	t.Helper()
+	pve.instantClone = true
+	cic := readyConfig(t, pve, name, nil)
+	nodePool := validVMNodePool(name, cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(2))
+	create(t, nodePool)
+	for range 6 {
+		mustReconcile(t, r, name)
+	}
+	got := getNodePool(t, name)
+	expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
+	if err := k8sClient.Delete(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Ceph can't list its disks while it removes one, and Proxmox lists them to destroy a VM.
+// So VMs on the same storage are destroyed one after another.
+func TestVMNodePoolDestroysOneByOne(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.slowDisks = true
+	r := newNodePoolReconciler(pve)
+	deletedNodePool(t, r, pve, "one-by-one")
+	for left := 2; left > 0; left-- {
+		for range 4 {
+			mustReconcile(t, r, "one-by-one")
+		}
+		if n := pve.count("DeleteVM"); n != 3-left {
+			t.Fatalf("%d deletions with %d VMs left, want %d", n, left, 3-left)
+		}
+		if left == 2 {
+			var messages []string
+			for _, e := range getNodePool(t, "one-by-one").Status.VMs {
+				messages = append(messages, e.Message)
+			}
+			if all := strings.Join(messages, "; "); !strings.Contains(all, "deleting the VM") || !strings.Contains(all, "waiting until the disks of VM") {
+				t.Errorf("messages = %q, want one VM being deleted and one waiting", all)
+			}
+		}
+		pve.completeDestroys()
+	}
+	for range 3 {
+		mustReconcile(t, r, "one-by-one")
+	}
+	if len(ownedVMs(pve)) != 0 || len(pve.isos) != 0 {
+		t.Errorf("left behind: VMs %v, %d ISOs", ownedVMs(pve), len(pve.isos))
+	}
+	if len(r.destroys) != 0 {
+		t.Errorf("destroys = %v, want none remembered", r.destroys)
+	}
+}
+
+// VMs on other storages don't wait, nor for a task that Proxmox can't tell about.
+func TestStorageBusy(t *testing.T) {
+	pve := newFakeProxmox()
+	r := newNodePoolReconciler(pve)
+	disks := func(storage string) map[string][]string {
+		return map[string][]string{storage: {storage + ":vm-1-disk-0"}}
+	}
+	r.destroys = map[int]destroy{200: {upid: "running", disks: disks("ceph")}, 201: {upid: "done", disks: disks("nfs")}, 202: {upid: "forgotten", disks: disks("lvm")}}
+	pve.tasks["running"] = proxmox.TaskStatus{Status: "running"}
+	pve.tasks["done"] = proxmox.TaskStatus{Status: "stopped", ExitStatus: "OK"}
+	p := &pass{VMNodePoolReconciler: r}
+	for _, tc := range []struct {
+		vmid    int
+		storage string
+		want    bool
+	}{{300, "ceph", true}, {200, "ceph", false}, {300, "nfs", false}, {300, "lvm", false}, {300, "local", false}} {
+		if other, busy := p.storageBusy(context.Background(), tc.vmid, disks(tc.storage)); busy != tc.want || (busy && other != 200) {
+			t.Errorf("storageBusy(%d, %s) = %d, %v; want %v", tc.vmid, tc.storage, other, busy, tc.want)
+		}
+	}
+}
+
+// Something else can keep the storage busy too. The operator tries again, and it's an error
+// once Proxmox keeps refusing.
+func TestVMNodePoolDestroyRefused(t *testing.T) {
+	pve := newFakeProxmox()
+	r := newNodePoolReconciler(pve)
+	now := time.Now()
+	r.Now = func() time.Time { return now }
+	deletedNodePool(t, r, pve, "refused")
+	pve.busyDisks = true
+	for range 5 {
+		mustReconcile(t, r, "refused")
+	}
+	for _, e := range getNodePool(t, "refused").Status.VMs {
+		if !strings.Contains(e.Message, "listing images failed") {
+			t.Errorf("message = %q, want Proxmox's error", e.Message)
+		}
+	}
+	now = now.Add(destroyPatience)
+	if err := reconcileOnce(t, r, "refused"); err == nil || !strings.Contains(err.Error(), "listing images failed") {
+		t.Errorf("error = %v after %s, want Proxmox's", err, destroyPatience)
+	}
+	pve.busyDisks = false
+	for range 3 {
+		mustReconcile(t, r, "refused")
+	}
+	if len(ownedVMs(pve)) != 0 || len(pve.isos) != 0 {
+		t.Errorf("left behind: VMs %v, %d ISOs", ownedVMs(pve), len(pve.isos))
+	}
+}
