@@ -340,6 +340,31 @@ func TestHostConfigJobIsRestricted(t *testing.T) {
 	}
 }
 
+func TestCheckRegistration(t *testing.T) {
+	taint := func(key, value string, effect corev1.TaintEffect) []corev1.Taint {
+		return []corev1.Taint{{Key: key, Value: value, Effect: effect}}
+	}
+	for name, tc := range map[string]struct {
+		labels map[string]string
+		taints []corev1.Taint
+		ok     bool
+	}{
+		"nothing":        {ok: true},
+		"valid":          {labels: map[string]string{"example.com/tier": "batch", "empty": ""}, taints: taint("batch", "", corev1.TaintEffectNoExecute), ok: true},
+		"label value":    {labels: map[string]string{"a": "{{ 7 * 7 }}"}},
+		"label key":      {labels: map[string]string{"{{ 7 * 7 }}": "a"}},
+		"another label":  {labels: map[string]string{"a": "b,c=d"}},
+		"taint value":    {taints: taint("a", "{{ 7 * 7 }}", corev1.TaintEffectNoSchedule)},
+		"taint key":      {taints: taint("{{ 7 * 7 }}", "", corev1.TaintEffectNoSchedule)},
+		"taint effect":   {taints: taint("a", "", "{{ 7 * 7 }}")},
+		"missing effect": {taints: taint("a", "", "")},
+	} {
+		if err := checkRegistration(tc.labels, tc.taints); (err == nil) != tc.ok {
+			t.Errorf("%s: error = %v, want ok: %v", name, err, tc.ok)
+		}
+	}
+}
+
 func TestHostConfigJoinsNodePool(t *testing.T) {
 	ctx := context.Background()
 	ca := testCA(t)
@@ -384,6 +409,23 @@ clusters:
 	if err := k8sClient.Status().Update(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
+	// Labels that Kubernetes doesn't allow never reach a run
+	setTier := func(value string) {
+		t.Helper()
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(pool), pool); err != nil {
+			t.Fatal(err)
+		}
+		pool.Spec.Kubernetes.Labels["tier"] = value
+		if err := k8sClient.Update(ctx, pool); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTier("{{ 7 * 7 }}")
+	got = runHostConfig(t, r, "join")
+	if c := condition(t, got.Status.Conditions, "Ready"); c.Reason != v1alpha1.ReasonJoinNotPossible || !strings.Contains(c.Message, "tier") {
+		t.Fatalf("condition = %+v, want the invalid label", c)
+	}
+	setTier("batch")
 	got = runHostConfig(t, r, "join")
 	run := got.Status.CurrentRun
 	if run == nil || strings.Join(run.Hosts, ",") != "workers-aaaaa" {

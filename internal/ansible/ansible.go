@@ -5,6 +5,7 @@ package ansible
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -76,6 +77,9 @@ type Join struct {
 // validAddress matches what the API accepts as a host's address.
 var validAddress = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9.:-]*[a-zA-Z0-9])?$`)
 
+// template matches the start of an Ansible template. JSON itself never contains one.
+var template = regexp.MustCompile(`\{[{%#]`)
+
 // Files returns the run's files by name.
 func Files(r Run) (map[string][]byte, error) {
 	out := map[string][]byte{}
@@ -136,6 +140,14 @@ func Files(r Run) (map[string][]byte, error) {
 		}
 		site = append(site, "join.yaml")
 		docs["join.json"] = joinVariables(*r.Join)
+		b, err := json.Marshal(docs["join.json"])
+		if err != nil {
+			return nil, fmt.Errorf("join.json: %w", err)
+		}
+		// Nothing in it is meant to be a template, and Ansible would evaluate one.
+		if template.Match(b) {
+			return nil, errors.New("the settings for joining the cluster contain an Ansible template")
+		}
 	}
 	var imports []map[string]string
 	for _, name := range site {
