@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
@@ -1028,8 +1029,12 @@ func (p *pass) cleanUp(ctx context.Context, e *v1alpha1.VMStatus) {
 	delete(p.destroys, vmid)
 	delete(p.labelled, vmid)
 	p.mu.Unlock()
-	if vol == "" && p.cic != nil {
-		vol = isoVolume(p.cic.Spec.ISOStorage, e.Name)
+	if vol == "" {
+		// The config names the storage, whether it's Ready or not.
+		var cic v1alpha1.CloudInitConfig
+		if err := p.Get(ctx, types.NamespacedName{Name: p.nodePool.Spec.CloudInitConfigRef.Name}, &cic); err == nil {
+			vol = isoVolume(cic.Spec.ISOStorage, e.Name)
+		}
 	}
 	if vol == "" {
 		vmLog(ctx, e).Info("can't tell where a cloud-init ISO is without its CloudInitConfig; delete it by hand", "file", isoFile(e.Name), "proxmoxNode", e.Node)
