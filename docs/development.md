@@ -246,22 +246,71 @@ Every bug fix and feature is tracked by an issue, and the pull request that clos
 (`Closes #<issue>`). The issue says what is wrong or missing; the pull request says how it was
 solved and tested. Docs, CI and dependency updates only need a pull request.
 
-| Label | On | Meaning |
-|---|---|---|
-| `bug` | both | something doesn't work as described |
-| `enhancement` | both | a new feature, or an improvement |
-| `documentation` | both | docs only |
-| `dependencies` | pull requests | dependency updates |
-| `security` | both | hardening, permissions, secrets and the supply chain |
-| `area:vms` | both | VMNodePool, CloudInitConfig and VMs on Proxmox |
-| `area:hostconfig` | both | HostConfig and Ansible runs |
-| `area:observability` | both | logs, metrics, events, conditions and dashboards |
-| `release:*` | pull requests | exactly one; see [Releases](#releases) |
+Every issue has **one type** and **every area that fits**. A pull request has the same ones as
+its issue, and exactly one release label. Use the labels below, and don't make up new ones: if
+one is missing, add it to this table in the same pull request.
 
-| `in progress` | issues | someone works on it |
-| `blocked` | issues | it waits for something |
+**Type:** what it is. Exactly one.
 
-Use one type and every area that fits.
+| Label | Meaning |
+|---|---|
+| `bug` | something doesn't work as described |
+| `enhancement` | a new feature, or an improvement |
+| `documentation` | docs only |
+| `dependencies` | dependency updates; pull requests only |
+
+**Area:** what it touches. All that fit.
+
+| Label | Meaning |
+|---|---|
+| `area:vms` | VMNodePool, CloudInitConfig and VMs on Proxmox |
+| `area:hostconfig` | HostConfig and Ansible runs |
+| `area:observability` | logs, metrics, events, conditions and dashboards |
+| `area:ui` | the web UI and signing in to it |
+
+**Extra:** only when it applies, next to the type.
+
+| Label | Meaning |
+|---|---|
+| `security` | hardening, permissions, secrets and the supply chain |
+| `spike` | research: it ends in a decision and new issues, not in code |
+| `good first issue`, `help wanted` | someone new could do it; help is welcome |
+| `e2e` | pull requests only: run the end-to-end test against Proxmox |
+
+**State:** where it stands. At most one, on issues; on a pull request, `blocked` means don't merge
+it yet. Without one, nobody works on it.
+
+| Label | Meaning |
+|---|---|
+| `in progress` | someone works on it: the last comment says how far it is |
+| `blocked` | it waits for something: the last comment, or the description, says what |
+
+**Release:** what merging it releases. Exactly one, on pull requests only.
+
+| Label | Meaning |
+|---|---|
+| `release:major` | breaking change |
+| `release:minor` | new feature |
+| `release:patch` | fix, also of security and dependencies |
+| `release:skip` | docs or CI only: no release |
+
+For example, a failed clone that leaves a disk behind is `bug`, `area:vms`. Its pull request is
+`bug`, `area:vms`, `release:patch`.
+
+### From an idea to a release
+
+1. **Search** the issues, also the closed ones. Open a new one only if there is none.
+2. **Open the issue** from a template, for one thing only. Split what can be built or released
+   separately, and link the parts.
+3. **Label it** with a type and its areas.
+4. **Milestone:** bugs and security go into the first one. Other issues get one when they are
+   planned, which a maintainer decides. No milestone means not planned yet.
+5. **Work on it** as described below: `in progress`, a branch, and comments.
+6. **Open the pull request** with `Closes #<issue>`, its labels and what you tested.
+7. **Merging** closes the issue and makes the release.
+
+Security problems that can be used against a running installation don't start here: they are
+[reported privately](../SECURITY.md).
 
 ### Planning and handing over
 
