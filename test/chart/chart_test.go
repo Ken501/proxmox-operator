@@ -114,7 +114,7 @@ func TestPodMeetsRestrictedPodSecurity(t *testing.T) {
 			set:  []string{"notifications.enabled=true", "notifications.existingSecret=webhook"},
 			check: func(t *testing.T, spec corev1.PodSpec) {
 				c := spec.Containers[0]
-				if !slices.Contains(c.Args, "--notifications-events=failures") {
+				if !slices.Contains(c.Args, "--own-secrets=proxmox-credentials,webhook") || !slices.Contains(c.Args, "--notifications-events=failures") {
 					t.Errorf("args = %v", c.Args)
 				}
 				if !slices.ContainsFunc(c.Env, func(e corev1.EnvVar) bool {

@@ -35,6 +35,37 @@ func hostConfigReconciler() *HostConfigReconciler {
 	}
 }
 
+// No field of a HostConfig can name a Secret that the operator itself runs with.
+func TestHostConfigOwnSecrets(t *testing.T) {
+	const own = "proxmox-token"
+	for name, mutate := range map[string]func(*v1alpha1.HostConfigSpec){
+		"own-key": func(s *v1alpha1.HostConfigSpec) {
+			s.SSH.PrivateKeySecretRef = v1alpha1.SSHKeyReference{Name: own, Key: "tokenSecret"}
+		},
+		"own-variables": func(s *v1alpha1.HostConfigSpec) {
+			s.VariablesSecretRef = &v1alpha1.KeyReference{Name: own, Key: "tokenSecret"}
+		},
+		"own-file": func(s *v1alpha1.HostConfigSpec) {
+			s.Files = []v1alpha1.HostFile{{Path: "/tmp/x", SecretRef: &v1alpha1.KeyReference{Name: own, Key: "tokenSecret"}}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := hostConfigReconciler()
+			r.OwnSecrets = []string{"webhook", own}
+			create(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: own}, StringData: map[string]string{"tokenSecret": "x"}})
+			hc := newHostConfig(name, mutate)
+			if hc.Spec.SSH.PrivateKeySecretRef.Name != own {
+				createSSHSecret(t, hc)
+			}
+			create(t, hc)
+			got := runHostConfig(t, r, name)
+			if c := condition(t, got.Status.Conditions, "Ready"); c.Reason != v1alpha1.ReasonSecretNotAllowed || got.Status.CurrentRun != nil {
+				t.Errorf("Ready = %s: %s, run %v; want %s and no run", c.Reason, c.Message, got.Status.CurrentRun, v1alpha1.ReasonSecretNotAllowed)
+			}
+		})
+	}
+}
+
 func newHostConfig(name string, mutate func(*v1alpha1.HostConfigSpec)) *v1alpha1.HostConfig {
 	hc := &v1alpha1.HostConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
