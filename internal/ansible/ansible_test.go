@@ -42,6 +42,17 @@ func TestFiles(t *testing.T) {
 	}
 }
 
+func TestFilesChecksAddresses(t *testing.T) {
+	for address, ok := range map[string]bool{
+		"192.0.2.1": true, "2001:db8::1": true, "vm.example.com": true,
+		"": false, "2001:db8::1%{{ 7 * 7 }}": false, "{{ 7 * 7 }}": false, "-oProxyCommand=id": false, "192.0.2.1\n": false,
+	} {
+		if _, err := Files(Run{Hosts: []Host{{Name: "a", Address: address, Port: 22}}}); (err == nil) != ok {
+			t.Errorf("Files with the address %q: %v, want accepted: %v", address, err, ok)
+		}
+	}
+}
+
 func TestFilesHostFiles(t *testing.T) {
 	files, err := Files(Run{
 		HostFiles: []HostFile{{Path: "/etc/a", Owner: "root", Group: "root", Mode: "0600"}},

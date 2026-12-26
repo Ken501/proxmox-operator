@@ -29,7 +29,8 @@ type fakeProxmox struct {
 	tasks map[string]proxmox.TaskStatus
 	// err fails every call; cloneErr fails clones; agentErr fails guest agent calls.
 	err, cloneErr, agentErr error
-	badNode                 string // when set, cloneErr only fails clones to this node
+	guestIPs                []string // when set, what the guest agent of every VM reports
+	badNode                 string   // when set, cloneErr only fails clones to this node
 	// agentDown makes guest agents not answer, as before they are installed.
 	agentDown bool
 	// slow leaves the tasks of configuration changes, resizes, power changes and
@@ -406,6 +407,13 @@ func (f *fakeProxmox) GuestNetworkInterfaces(_ context.Context, node string, vmi
 	}
 	if !v.running || f.agentDown {
 		return nil, &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "QEMU guest agent is not running"}
+	}
+	if f.guestIPs != nil {
+		var ips []proxmox.GuestIP
+		for _, a := range f.guestIPs {
+			ips = append(ips, proxmox.GuestIP{Address: a})
+		}
+		return []proxmox.GuestInterface{{Name: "eth0", HardwareAddress: macOf(v.cfg["net0"]), IPAddresses: ips}}, nil
 	}
 	return []proxmox.GuestInterface{
 		{Name: "lo", HardwareAddress: "00:00:00:00:00:00", IPAddresses: []proxmox.GuestIP{{Address: "127.0.0.1", Type: "ipv4"}, {Address: "::1", Type: "ipv6"}}},
