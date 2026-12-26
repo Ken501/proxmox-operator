@@ -68,6 +68,8 @@ ssh-keygen -q -t ed25519 -N '' -f "$work/id"
 docker exec -i $HOST sh -c 'install -d -m 700 -o ubuntu -g ubuntu /home/ubuntu/.ssh && cat > /home/ubuntu/.ssh/authorized_keys && chown ubuntu:ubuntu /home/ubuntu/.ssh/authorized_keys' < "$work/id.pub"
 address=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' $HOST)
 
+cp=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' $CP)
+
 step "Install the operator"
 k create namespace $NS
 k label namespace $NS pod-security.kubernetes.io/enforce=restricted
@@ -77,8 +79,54 @@ helm template proxmox-operator charts/proxmox-operator --namespace $NS --include
   --set proxmox.url=https://pve.example.com:8006 --set proxmox.existingSecret=proxmox \
   --set image.repository=proxmox-operator --set image.tag=e2e --set hostConfigs.image="$ANSIBLE_IMAGE" \
   --set 'nodeSelector.node-role\.kubernetes\.io/control-plane=' \
+  --set networkPolicy.enabled=true --set "networkPolicy.kubernetesCIDRs={$cp/32}" \
+  --set 'networkPolicy.proxmoxCIDRs={192.0.2.1/32}' --set "networkPolicy.hostCIDRs={$address/32}" \
   | k apply --server-side -f -
 k -n $NS rollout status deploy/proxmox-operator --timeout=120s
+
+step "Check that the NetworkPolicies let through what they should, and nothing else"
+# reach <expected: open|blocked> <label> <address> <port>: connect from a pod with that label
+reach() {
+  k -n $NS delete pod probe --ignore-not-found --force --grace-period=0 2>/dev/null
+  k apply -f - <<YAML
+apiVersion: v1
+kind: Pod
+metadata: {name: probe, namespace: $NS, labels: {$2}}
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  tolerations: [{operator: Exists}]
+  securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: probe
+      image: $ANSIBLE_IMAGE
+      # The network plugin needs a moment to know a new pod.
+      command: ["python3", "-c", "import socket,time; time.sleep(5); socket.create_connection((\"$3\", $4), 5)"]
+      securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+YAML
+  for _ in $(seq 60); do
+    phase=$(k -n $NS get pod probe -o jsonpath='{.status.phase}')
+    case $phase in Succeeded | Failed) break ;; esac
+    sleep 1
+  done
+  case $phase in
+    Succeeded) got=open ;;
+    Failed) got=$(k -n $NS logs probe | grep -q "timed out\|refused\|unreachable" && echo blocked || echo broken) ;;
+    *) got=$phase ;;
+  esac
+  echo "$2 to $3:$4: $got, want $1"
+  [ "$got" = "$1" ]
+}
+operator="app.kubernetes.io/name: proxmox-operator, app.kubernetes.io/instance: proxmox-operator"
+job="pvekit.dev/hostconfig: probe"
+# Without a policy both are open, so a blocked one is the policy's doing.
+reach open "e2e: none" "$cp" 6443
+reach open "e2e: none" "$address" 22
+reach open "$operator" "$cp" 6443
+reach blocked "$operator" "$address" 22
+reach open "$job" "$address" 22
+reach blocked "$job" "$cp" 6443
+k -n $NS delete pod probe --force --grace-period=0
 
 step "Create the HostConfig"
 k -n $NS create secret generic e2e-ssh --type=kubernetes.io/ssh-auth --from-file=ssh-privatekey=/dev/stdin < "$work/id"

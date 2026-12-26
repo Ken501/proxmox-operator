@@ -225,6 +225,31 @@ affinity:
             - key: pvekit.dev/vmnodepool
               operator: DoesNotExist
 
+# Limit which connections the operator and the Jobs of HostConfigs can make, with
+# NetworkPolicies. Whoever takes one of them over then can't reach the rest of your network.
+# They only have an effect when the cluster's network plugin enforces them: Calico and Cilium
+# do, Flannel doesn't. A missing address stops the operator, so try it when you have time.
+networkPolicy:
+  # -- Create them.
+  enabled: false
+  # -- Addresses of the control plane nodes (not of the "kubernetes" Service), such as
+  # [192.0.2.10/32]. Required. "kubectl get endpointslices kubernetes" shows them.
+  kubernetesCIDRs: []
+  # -- Port of the API server on those addresses.
+  kubernetesPort: 6443
+  # -- Addresses that proxmox.url leads to, such as [192.0.2.20/32]. Required. The port comes
+  # from the URL.
+  proxmoxCIDRs: []
+  # -- Networks of the hosts that HostConfigs configure, including the VMs, such as
+  # [198.51.100.0/24]. When empty, the Jobs can't reach any host.
+  hostCIDRs: []
+  # -- SSH ports of those hosts.
+  hostPorts: [22]
+  # -- More rules for the operator, as in the egress field of a NetworkPolicy.
+  extraEgress: []
+  # -- More rules for the Jobs, for example when a playbook asks another server for something.
+  extraJobEgress: []
+
 # For Prometheus, Grafana Alloy and Grafana. docs/operations.md lists the metrics.
 metrics:
   # -- Serve metrics, and create a Service for them.

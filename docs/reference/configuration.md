@@ -53,6 +53,13 @@ would change it. To see those of a published version:
 | `nodeSelector` | none | where the operator **and the Jobs of HostConfigs** must run; see [Running on the control plane](#running-on-the-control-plane) |
 | `tolerations` | the control plane's taint | taints that both accept |
 | `affinity` | prefers the control plane; not on nodes labelled `pvekit.dev/vmnodepool` | keep the second rule if you change it: the operator must not run on a VM it manages |
+| `networkPolicy.enabled` | `false` | create [NetworkPolicies](../security.md#network) for the operator and the Jobs of HostConfigs |
+| `networkPolicy.kubernetesCIDRs` | `[]` | addresses of the control plane nodes; required when enabled |
+| `networkPolicy.kubernetesPort` | `6443` | port of the API server on them |
+| `networkPolicy.proxmoxCIDRs` | `[]` | addresses `proxmox.url` leads to; required when enabled |
+| `networkPolicy.hostCIDRs` | `[]` | networks of the hosts that HostConfigs configure; when empty, the Jobs reach none |
+| `networkPolicy.hostPorts` | `[22]` | their SSH ports |
+| `networkPolicy.extraEgress`, `networkPolicy.extraJobEgress` | `[]` | more egress rules for the operator, and for the Jobs |
 | `metrics.enabled` | `true` | serve Prometheus metrics and create a Service |
 | `metrics.port` | `8080` | port the metrics are served on |
 | `metrics.serviceMonitor.enabled` | `false` | create a ServiceMonitor (Prometheus Operator) |
