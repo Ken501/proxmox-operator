@@ -253,7 +253,9 @@ rebuild them:
   cluster has a new UID, so it leaves the old VMs alone and creates new ones.
 - **HostConfigs** restored without their status run once more on every host. Hosts that
   joined are left alone, and your playbooks run again.
-- **Secrets** (the Proxmox token, SSH keys) need your own backup.
+- **Secrets** (the Proxmox token, SSH keys) need your own backup. Include
+  `proxmox-operator-hash-key` when you restore HostConfigs with their status: without it, they
+  run once more on every host.
 
 The operator doesn't back up the VMs' disks.
 

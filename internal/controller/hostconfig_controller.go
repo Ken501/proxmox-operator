@@ -1,8 +1,11 @@
 package controller
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -48,6 +51,14 @@ const (
 
 // hostConfigLabel names the HostConfig on the objects of its runs.
 const hostConfigLabel = "pvekit.dev/hostconfig"
+
+// The Secret with the key of the configuration hashes, in the operator's namespace. The
+// operator creates it once.
+const (
+	hashKeySecret = "proxmox-operator-hash-key" //nolint:gosec // a name, not a credential
+	hashKeyField  = "key"
+	hashKeySize   = 32
+)
 
 // HostConfigReconciler configures the hosts of each HostConfig by running Ansible in
 // Jobs, and joins them to the cluster.
@@ -99,7 +110,12 @@ type inputs struct {
 	pool      *v1alpha1.VMNodePool
 	playbooks []string
 	hash      string
+	// oldHash is what releases before the hash had a key recorded for this configuration.
+	oldHash string
 }
+
+// current reports whether hash is the one of this configuration.
+func (in *inputs) current(hash string) bool { return hash == in.hash || hash == in.oldHash }
 
 // Reconcile starts, follows and records the runs of one HostConfig.
 func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -167,7 +183,7 @@ func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostC
 	}
 	if run := hc.Status.CurrentRun; run != nil && !exists {
 		// The Job was recorded but never created, or was deleted by hand.
-		if run.ConfigHash == in.hash {
+		if in.current(run.ConfigHash) {
 			err = r.createRun(ctx, hc, in)
 		} else {
 			err = r.endRun(ctx, hc)
@@ -226,8 +242,8 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 	if _, err := r.secretKey(ctx, hc.Spec.SSH.PrivateKeySecretRef.Name, sshKeyOf(hc)); err != nil {
 		return nil, err
 	}
-	hash := sha256.New()
-	enc := json.NewEncoder(hash)
+	var config bytes.Buffer
+	enc := json.NewEncoder(&config)
 	if ref := hc.Spec.VariablesSecretRef; ref != nil {
 		v, err := r.secretKey(ctx, ref.Name, ref.Key)
 		if err != nil {
@@ -262,8 +278,43 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 	}
 	// What makes a host's configuration out of date: not the login or the timeout.
 	_ = enc.Encode([]any{in.playbooks, hc.Spec.Variables, hc.Spec.KubeadmJoin, hc.Annotations[v1alpha1.RerunAnnotation]})
-	in.hash = hex.EncodeToString(hash.Sum(nil))[:12]
+	key, err := r.hashKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The hash is in the status. With a key, nobody can check guesses of a Secret against it.
+	mac := hmac.New(sha256.New, key)
+	mac.Write(config.Bytes())
+	in.hash = hex.EncodeToString(mac.Sum(nil))[:12]
+	old := sha256.Sum256(config.Bytes())
+	in.oldHash = hex.EncodeToString(old[:])[:12]
 	return in, nil
+}
+
+// hashKey returns the key of the configuration hashes, and creates it when it doesn't exist.
+func (r *HostConfigReconciler) hashKey(ctx context.Context) ([]byte, error) {
+	name := types.NamespacedName{Namespace: r.Namespace, Name: hashKeySecret}
+	var s corev1.Secret
+	err := r.Reader.Get(ctx, name, &s)
+	if apierrors.IsNotFound(err) {
+		key := make([]byte, hashKeySize)
+		_, _ = rand.Read(key) // never fails
+		s = corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Namespace: r.Namespace, Name: hashKeySecret, Labels: map[string]string{"app.kubernetes.io/managed-by": "proxmox-operator"}},
+			Data:       map[string][]byte{hashKeyField: key},
+		}
+		if err = r.Create(ctx, &s); apierrors.IsAlreadyExists(err) {
+			err = r.Reader.Get(ctx, name, &s)
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the key of the configuration hashes: %w", err)
+	}
+	if len(s.Data[hashKeyField]) < hashKeySize {
+		// Not replaced: that would configure every host again.
+		return nil, problemf(v1alpha1.ReasonSecretNotFound, "Secret %s has no usable %q; restore it, or delete it to configure all hosts again with a new one", name, hashKeyField)
+	}
+	return s.Data[hashKeyField], nil
 }
 
 func sshKeyOf(hc *v1alpha1.HostConfig) string {
@@ -274,7 +325,7 @@ func sshKeyOf(hc *v1alpha1.HostConfig) string {
 }
 
 func (r *HostConfigReconciler) secretKey(ctx context.Context, name, key string) ([]byte, error) {
-	if slices.Contains(r.OwnSecrets, name) {
+	if name == hashKeySecret || slices.Contains(r.OwnSecrets, name) {
 		return nil, problemf(v1alpha1.ReasonSecretNotAllowed, "Secret %s/%s belongs to the operator itself; HostConfigs can't use it", r.Namespace, name)
 	}
 	var s corev1.Secret
@@ -315,10 +366,10 @@ func (r *HostConfigReconciler) syncHosts(hc *v1alpha1.HostConfig, in *inputs) {
 			// it. A listed host at another address may be another machine.
 			configured := old.State == v1alpha1.HostConfigured && (sameAddress || in.pool != nil)
 			waiting := old.State == v1alpha1.HostFailed && sameAddress && !r.retryDue(old)
-			if running || (old.ConfigHash == in.hash && (configured || waiting)) {
+			if running || (in.current(old.ConfigHash) && (configured || waiting)) {
 				st = old
 				if !running {
-					st.Address = h.Address
+					st.Address, st.ConfigHash = h.Address, in.hash
 				}
 			}
 		}
