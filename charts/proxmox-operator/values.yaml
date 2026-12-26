@@ -37,7 +37,8 @@ fullnameOverride: ""
 # How to reach Proxmox, and what the operator may use there.
 proxmox:
   # -- Required. URL of the Proxmox VE API, for example https://pve.example.com:8006. Any node
-  # of a Proxmox cluster will do, as each one can manage the others.
+  # of a Proxmox cluster will do, as each one can manage the others. Only https:// works, so that
+  # the API token is never sent unencrypted.
   url: ""
   # -- Required. Name of a Secret in the release namespace with the API token, in the keys
   # `tokenID` (user@realm!token) and `tokenSecret`. The chart never creates it, so that the

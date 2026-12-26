@@ -21,6 +21,8 @@ func TestNewClientValidatesConfig(t *testing.T) {
 	}{
 		{"no URL", Config{TokenID: "u@pam!t", TokenSecret: "s"}, "URL is required"},
 		{"bad scheme", Config{URL: "pve.example.com", TokenID: "u@pam!t", TokenSecret: "s"}, "must start with https://"},
+		{"unencrypted", Config{URL: "http://pve.example.com:8006", TokenID: "u@pam!t", TokenSecret: "s"}, "must start with https://"},
+		{"unencrypted to an address", Config{URL: "http://192.0.2.10:8006", TokenID: "u@pam!t", TokenSecret: "s"}, "must start with https://"},
 		{"bad token ID", Config{URL: "https://pve.example.com", TokenID: "u@pam", TokenSecret: "s"}, "user@realm!token"},
 		{"no secret", Config{URL: "https://pve.example.com", TokenID: "u@pam!t"}, "secret is required"},
 		{"missing CA file", Config{URL: "https://pve.example.com", TokenID: "u@pam!t", TokenSecret: "s", CAFile: "/nonexistent"}, "read CA file"},
@@ -32,6 +34,28 @@ func TestNewClientValidatesConfig(t *testing.T) {
 				t.Fatalf("NewClient error = %v, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// Mixing up the keys of the Secret must not put the token secret in the log.
+func TestNewClientHidesSecret(t *testing.T) {
+	const secret = "12345678-aaaa-bbbb-cccc-1234567890ab"
+	_, err := NewClient(Config{URL: "https://pve.example.com", TokenID: secret, TokenSecret: "u@pam!t"})
+	if err == nil || strings.Contains(err.Error(), secret) {
+		t.Fatalf("NewClient error = %v, want one without the secret", err)
+	}
+}
+
+// The token doesn't follow a redirect.
+func TestNoRedirect(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			t.Errorf("followed the redirect, with Authorization %q", r.Header.Get("Authorization"))
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	})
+	if _, err := c.Resources(context.Background(), ResourceVM); !IsStatus(err, http.StatusFound) {
+		t.Errorf("error = %v, want the status %d", err, http.StatusFound)
 	}
 }
 
