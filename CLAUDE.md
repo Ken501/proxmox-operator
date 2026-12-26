@@ -2,6 +2,13 @@
 
 Rules for working on this repository.
 
+## What comes first
+
+The operator is meant for production clusters. Security, stability and performance come before
+every feature. Before you write code, and again before you open the pull request, go through
+[Security, stability and performance](docs/development.md#security-stability-and-performance).
+If a change doesn't meet one of them, don't merge it: say so in the pull request.
+
 ## The API and its docs move together
 
 - Any change to `api/` runs `make generate` and commits the result (DeepCopy code,

@@ -32,5 +32,6 @@ Add one label. Merging tags a release from it (README → Versioning):
 - [ ] I have commented my code, particularly in hard-to-understand areas
 - [ ] I have made corresponding changes to the documentation
 - [ ] My changes generate no new warnings
+- [ ] It meets the rules on [security, stability and performance](https://github.com/Ken501/proxmox-operator/blob/main/docs/development.md#security-stability-and-performance)
 - [ ] I have added tests that prove my fix is effective or that my feature works
 - [ ] Any dependent changes have been merged and published in downstream modules
