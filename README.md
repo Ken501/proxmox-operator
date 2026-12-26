@@ -47,6 +47,9 @@ Scaling for pending pods is next. The
 
 ## Supported clusters
 
+**Tested with Kubernetes 1.36.** Older versions aren't tested, so parts of the operator may not
+work there, even if it installs. Newer versions are added here once they are tested.
+
 **Joining machines to a cluster currently works only with clusters made with
 [kubeadm](https://kubernetes.io/docs/reference/setup-tools/kubeadm/).** Creating VMs and
 configuring machines with Ansible works with any cluster. Whether to support other bootstrap
