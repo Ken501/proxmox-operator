@@ -166,7 +166,8 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	deleting := !nodePool.DeletionTimestamp.IsZero()
-	if !deleting && controllerutil.AddFinalizer(&nodePool, v1alpha1.Finalizer) {
+	paused := isPaused(&nodePool)
+	if !deleting && !paused && controllerutil.AddFinalizer(&nodePool, v1alpha1.Finalizer) {
 		if err := r.Update(ctx, &nodePool); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -174,6 +175,9 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 	base := nodePool.DeepCopy()
 
 	p := &pass{VMNodePoolReconciler: r, nodePool: &nodePool, deleting: deleting, vms: map[int]*observedVM{}, offline: map[int]string{}, newVMs: map[string]v1alpha1.TemplateRef{}}
+	if paused {
+		return p.watch(ctx, base)
+	}
 	configCond, problem, cic, err := r.check(ctx, &nodePool)
 	if err != nil {
 		p.setConditions(configCond, *problem)
@@ -380,6 +384,7 @@ func (r *VMNodePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// A node pool being deleted always does, so its VMs are deleted promptly.
 		For(&v1alpha1.VMNodePool{}, builder.WithPredicates(predicate.Or[client.Object](
 			predicate.GenerationChangedPredicate{},
+			predicate.AnnotationChangedPredicate{}, // PausedAnnotation
 			predicate.NewPredicateFuncs(func(o client.Object) bool { return !o.GetDeletionTimestamp().IsZero() }),
 		))).
 		// A config's status matters too: node pools wait for it to be Ready.

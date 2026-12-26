@@ -142,6 +142,8 @@ func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	if err != nil {
 		cond = unknown(v1alpha1.ReasonRunError, "%v", err)
+	} else if isPaused(&hc) {
+		cond = pausedCondition(cond)
 	}
 	cond.Type = v1alpha1.ConditionReady
 	cond.ObservedGeneration = hc.Generation
@@ -181,7 +183,7 @@ func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostC
 	if err != nil {
 		return 0, none, err
 	}
-	if run := hc.Status.CurrentRun; run != nil && !exists {
+	if run := hc.Status.CurrentRun; run != nil && !exists && !isPaused(hc) {
 		// The Job was recorded but never created, or was deleted by hand.
 		if in.current(run.ConfigHash) {
 			err = r.createRun(ctx, hc, in)
@@ -193,7 +195,7 @@ func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostC
 		}
 	}
 	r.syncHosts(hc, in)
-	if hc.Status.CurrentRun == nil {
+	if hc.Status.CurrentRun == nil && !isPaused(hc) {
 		if err := r.startRun(ctx, hc, in); err != nil {
 			return 0, none, err
 		}
@@ -365,7 +367,7 @@ func (r *HostConfigReconciler) syncHosts(hc *v1alpha1.HostConfig, in *inputs) {
 			// A pool's VM keeps its name for life, so a new DHCP lease changes nothing on
 			// it. A listed host at another address may be another machine.
 			configured := old.State == v1alpha1.HostConfigured && (sameAddress || in.pool != nil)
-			waiting := old.State == v1alpha1.HostFailed && sameAddress && !r.retryDue(old)
+			waiting := old.State == v1alpha1.HostFailed && sameAddress && (isPaused(hc) || !r.retryDue(old))
 			if running || (in.current(old.ConfigHash) && (configured || waiting)) {
 				st = old
 				if !running {
@@ -734,6 +736,8 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 		return min(hostRetry, r.ResyncPeriod), notReady(v1alpha1.ReasonHostFailed, "%s", list(failed, "; ")), nil
 	case len(hc.Status.Hosts) == 0:
 		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "the VMNodePool has no Ready VMs yet"), nil
+	case len(pending) > 0 && isPaused(hc):
+		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "not configured yet: %s", list(pending, ", ")), nil
 	case len(pending) > 0:
 		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "waiting for these VMs to be Ready: %s", list(pending, ", ")), nil
 	case len(nodes) > 0:
@@ -816,7 +820,7 @@ func (r *HostConfigReconciler) forNodePool(ctx context.Context, obj client.Objec
 // SetupWithManager registers the reconciler.
 func (r *HostConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		// The rerun annotation asks for another run.
+		// The annotations ask for another run, or for none.
 		For(&v1alpha1.HostConfig{}, builder.WithPredicates(predicate.Or[client.Object](
 			predicate.GenerationChangedPredicate{}, predicate.AnnotationChangedPredicate{},
 		))).

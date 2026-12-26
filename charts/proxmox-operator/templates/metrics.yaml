@@ -71,7 +71,7 @@ spec:
     - name: proxmox-operator
       rules:
         - alert: ProxmoxOperatorResourceNotReady
-          expr: max by (kind, name) (proxmox_operator_resource_ready) == 0
+          expr: max by (kind, name) (proxmox_operator_resource_ready{reason!="Paused"}) == 0
           for: 1h
           labels:
             severity: warning

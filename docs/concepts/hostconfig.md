@@ -265,6 +265,7 @@ status:
 | `Ready` | False | `VMNodePoolNotFound`, `SecretNotFound`, `ConfigMapNotFound` | something the HostConfig names doesn't exist |
 | `Ready` | False | `SecretNotAllowed` | it names a Secret that the operator itself runs with, such as the Proxmox token |
 | `Ready` | False | `JoinNotPossible` | the cluster has no usable `kube-public/cluster-info`, or a label or taint isn't valid |
+| `Ready` | False | `Paused` | it is [paused](../operations.md#pausing); the rest of the message says how it is otherwise |
 | `Ready` | Unknown | `RunError` | a Kubernetes API call failed; retried with backoff |
 
 Events: `RunStarted`, `RunSucceeded` and `RunFailed`.

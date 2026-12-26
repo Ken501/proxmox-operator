@@ -309,7 +309,32 @@ node that joined.
 
 ## Pausing
 
-To stop every change, for example during Proxmox maintenance:
+To work on something without the operator repairing it meanwhile, pause the resource:
+
+```bash
+kubectl annotate vmnodepool workers pvekit.dev/paused=true
+```
+
+The operator then only watches it and keeps its status up to date, with the reason `Paused` in
+the `Ready` condition. To resume, remove the annotation:
+
+```bash
+kubectl annotate vmnodepool workers pvekit.dev/paused-
+```
+
+Any value except `false` pauses. A check that has already begun is finished first, so wait for
+the reason `Paused` before you start. What pausing means for each resource:
+
+| Resource | While it is paused |
+|---|---|
+| VMNodePool | No VM is created, configured, started, drained or deleted, and no node is labelled or deleted. VMs you power off stay off. Tasks that already run in Proxmox go on. If you delete the node pool, it waits with its VMs until you resume it |
+| HostConfig | No new Job starts. One that runs goes on, and its result is recorded. If you delete the HostConfig, its Jobs are deleted at once |
+| CloudInitConfig | The node pools that use it create and configure no VMs, and don't start VMs that are powered off. They still delete VMs, and their `Ready` condition says why they wait |
+
+Pausing a VMNodePool doesn't pause its HostConfig, or the other way round. The alert
+`ProxmoxOperatorResourceNotReady` ignores paused resources.
+
+To stop every change of every resource, for example during Proxmox maintenance, stop the operator:
 
 ```bash
 kubectl -n proxmox-operator scale deploy/proxmox-operator --replicas=0
