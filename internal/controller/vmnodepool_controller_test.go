@@ -1415,3 +1415,57 @@ func TestVMNodePoolOfflineNode(t *testing.T) {
 		t.Errorf("%d VMs left behind", n)
 	}
 }
+
+// A VM that is deleted after Proxmox accepted to start it is replaced too. A task that
+// fails for a VM that still exists is a failure, whatever its error says.
+func TestVMNodePoolVMGoneDuringTask(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		gone bool
+	}{{"gone-task", true}, {"failed-task", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			pve := newFakeProxmox()
+			pve.instantClone = true
+			r := newNodePoolReconciler(pve)
+			cic := readyConfig(t, pve, tc.name, nil)
+			nodePool := validVMNodePool(tc.name, cic.Name)
+			nodePool.Spec.Replicas = ptr(int32(1))
+			create(t, nodePool)
+			for range 5 {
+				mustReconcile(t, r, tc.name)
+			}
+			old := getNodePool(t, tc.name).Status.VMs[0]
+
+			started := false
+			pve.vms[int(old.VMID)].running = false // so the operator starts it
+			pve.startExit = func(vmid int) string {
+				started = true
+				pve.startExit = nil
+				pve.vms[vmid].running = false
+				if tc.gone {
+					delete(pve.vms, vmid)
+				}
+				return fmt.Sprintf("Configuration file 'nodes/%s/qemu-server/%d.conf' does not exist", old.Node, vmid)
+			}
+			err := reconcileOnce(t, r, tc.name)
+			if !started {
+				t.Fatalf("the VM wasn't started:\n%s", strings.Join(pve.calls, "\n"))
+			}
+			e := getNodePool(t, tc.name).Status.VMs[0]
+			if failed := err != nil || e.Phase == v1alpha1.VMPhaseFailed; failed == tc.gone {
+				t.Fatalf("error %v, VM %+v; want a failure: %v", err, e, !tc.gone)
+			}
+			if !tc.gone {
+				return
+			}
+			for range 6 {
+				mustReconcile(t, r, tc.name)
+			}
+			got := getNodePool(t, tc.name)
+			expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
+			if got.Status.VMs[0].Name == old.Name {
+				t.Errorf("VM %s wasn't replaced", old.Name)
+			}
+		})
+	}
+}
