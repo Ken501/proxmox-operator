@@ -3,6 +3,11 @@
 Thank you for helping. Bug reports, documentation fixes, ideas and code are all welcome.
 Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
+Read [AGENTS.md](AGENTS.md) before you change something. It has the rules for this repository,
+and they are the same for people and for AI agents of any vendor. Above all:
+[security, stability and performance](docs/development.md#security-stability-and-performance)
+come before features. AI tools are welcome; you answer for what you submit with them.
+
 ## Report a bug or suggest a feature
 
 Search the [issues](https://github.com/Ken501/proxmox-operator/issues) first, then open a
