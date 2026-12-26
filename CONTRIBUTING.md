@@ -29,7 +29,9 @@ the problem before the solution. Report security problems [privately](SECURITY.m
    make e2e-kind   # for changes to HostConfig; needs Docker, kind and Helm
    ```
 
-5. Open a pull request and fill in the template, starting with `Closes #<issue>`. A
+5. Test it on a real Proxmox VE when it changes how the operator behaves. Unit tests aren't
+   enough: [what to test, and what to do without one](docs/development.md#before-you-open-a-pull-request).
+6. Open a pull request and fill in the template, starting with `Closes #<issue>`. A
    maintainer adds the [labels](docs/development.md#issues-and-labels).
 
 Keep a pull request to one topic. Examples use `example.com`, `pve1` and the
