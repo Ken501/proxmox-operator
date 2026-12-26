@@ -59,7 +59,7 @@ type VMNodePoolSpec struct {
 	// +optional
 	Kubernetes *KubernetesNode `json:"kubernetes,omitempty"`
 
-	// Disruption controls when the operator removes VMs it added for pending pods.
+	// Disruption controls when the operator removes VMs that aren't needed.
 	// Planned: it has no effect yet.
 	// +kubebuilder:default={}
 	// +optional
@@ -161,11 +161,11 @@ type KubernetesNode struct {
 	Taints []corev1.Taint `json:"taints,omitempty"`
 }
 
-// Disruption controls when the operator removes VMs it added for pending pods.
+// Disruption controls when the operator removes VMs that aren't needed.
 type Disruption struct {
 	// ConsolidateAfter is how long a node must run nothing but DaemonSet pods before
-	// the operator drains it and deletes its VM. The pool never shrinks below
-	// Replicas. `Never` turns scale-down off. Planned: it has no effect yet.
+	// the operator deletes its VM. It applies to pools with Scaling.PendingPods, which never
+	// shrink below Replicas this way. `Never` turns it off.
 	// +kubebuilder:default="5m"
 	// +kubebuilder:validation:Pattern=`^(([0-9]+(s|m|h))+|Never)$`
 	// +optional
@@ -229,6 +229,11 @@ type VMStatus struct {
 	// DrainStartedAt is when the operator began to drain the VM's Kubernetes node.
 	// +optional
 	DrainStartedAt *metav1.Time `json:"drainStartedAt,omitempty"`
+
+	// EmptySince is since when the VM's Kubernetes node has run nothing but DaemonSet pods,
+	// in pools whose empty nodes are removed.
+	// +optional
+	EmptySince *metav1.Time `json:"emptySince,omitempty"`
 
 	// Message explains the phase, for example why the VM failed.
 	// +optional

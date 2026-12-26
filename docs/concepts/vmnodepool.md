@@ -244,12 +244,9 @@ volumes to a zone.
 
 ### `disruption`
 
-> **Status:** planned. The field is checked and stored, but has no effect yet: the operator
-> doesn't remove VMs by itself.
-
-`consolidateAfter` (default `5m`) will be how long a node the operator added must run
-nothing but DaemonSet pods before it is drained and its VM deleted. `Never` will turn
-scale-down off. Durations combine `h`, `m` and `s`: `1h30m`, `90s`.
+`consolidateAfter` (default `5m`) is how long a node must run nothing before its VM is deleted,
+in pools with [`scaling.pendingPods`](#scaling); see [Empty nodes](#empty-nodes). `Never` turns
+that off. Durations combine `h`, `m` and `s`: `1h30m`, `90s`.
 
 ## Scaling for pending pods
 
@@ -284,9 +281,29 @@ How long it takes depends on your storage and on the HostConfig: a VM is cloned,
 configured and joins. A HostConfig has one run at a time, so VMs that boot during a run join
 with the next one.
 
-> The VMs stay when the pods are gone: removing empty ones isn't built yet. Until then, turn
-> `pendingPods` off to go back to `replicas`, or lower `limits.maxVMs`. The operator drains the
-> nodes it removes.
+### Empty nodes
+
+When the pods are gone, so are the VMs: a pool with `pendingPods` that has more VMs than
+`replicas` deletes those whose nodes have run nothing for `disruption.consolidateAfter`. With
+`replicas: 0`, an idle pool has no VMs at all.
+
+- **Nothing** means no pods except those of DaemonSets, static ones, and ones that have ended.
+  The logs of ended pods go with the node.
+- The operator first cordons the node, checks it once more some seconds later, and only then
+  deletes the VM. If a pod has landed on it or needs it, the node is uncordoned and stays.
+- `emptySince` in `status.vms` shows since when a node has been empty. The operator looks about
+  once a minute, so a VM may go up to a minute or two later than `consolidateAfter`.
+
+These nodes stay:
+
+- nodes with the annotation `pvekit.dev/do-not-disrupt`, and nodes you cordoned yourself;
+- all empty nodes of a pool while pods wait for a new VM of it;
+- nodes that are `NotReady`, and VMs that never joined: their HostConfig says what's wrong;
+- all of them with the Helm value `drainNodes: false`, or while no HostConfig joins the pool's VMs.
+
+A short `consolidateAfter` saves more, but the next pod then waits for a new VM more often.
+Choose it longer than the pauses between your jobs. Nodes that run a little stay for now:
+moving their pods together is [planned](https://github.com/Ken501/proxmox-operator/issues/84).
 
 ## How a VM is created and deleted
 

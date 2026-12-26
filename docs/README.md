@@ -86,7 +86,7 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | Joining VMs through cloud-init (`CloudInitConfig.spec.kubernetes`) | Planned |
 | Draining and deleting the Node when its VM is deleted | Done |
 | Adding VMs for pending pods (off by default) | Done |
-| Removing empty VMs | Planned |
+| Removing empty VMs, in pools that add them for pending pods | Done |
 | Notifications through a webhook, in Discord | Done |
 | High availability: two replicas by default, one active | Done |
 

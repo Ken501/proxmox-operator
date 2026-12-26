@@ -82,6 +82,7 @@ func (p *pass) demand(ctx context.Context) {
 	np := p.nodePool
 	if !scalesForPods(np) {
 		np.Status.DesiredReplicas = 0
+		p.keepAll(ctx)
 		meta.RemoveStatusCondition(&np.Status.Conditions, v1alpha1.ConditionScaling)
 		return
 	}
@@ -96,6 +97,10 @@ func (p *pass) demand(ctx context.Context) {
 		ctrl.LoggerFrom(ctx).Info("couldn't look for pending pods; trying again", "error", err.Error())
 		c = unknown(v1alpha1.ReasonReadError, "%v", err)
 		p.recheck = demandRequeue
+	} else if p.podsRead {
+		p.removeEmpty(ctx)
+	} else {
+		p.keepAll(ctx) // it can't tell whether pods need the nodes
 	}
 	c.Type, c.ObservedGeneration = v1alpha1.ConditionScaling, np.Generation
 	meta.SetStatusCondition(&np.Status.Conditions, c)
@@ -117,6 +122,7 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	if err != nil {
 		return metav1.Condition{}, err
 	}
+	p.podsRead = true
 	if len(pods) == 0 {
 		return metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonActive, Message: "no pods are waiting for a VM"}, nil
 	}
@@ -131,6 +137,10 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	left := map[*corev1.Pod]string{}
 	volumes := p.volumes(ctx)
 	for _, pod := range pods {
+		if node := p.reopened(ctx, pools, pod, volumes); node != "" {
+			left[pod] = fmt.Sprintf("node %s was about to be removed because it was empty, and stays for it", node)
+			continue
+		}
 		c, why := choose(pools, pod, volumes)
 		switch {
 		case c == nil:
@@ -144,6 +154,7 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 			return metav1.Condition{}, err
 		}
 	}
+	p.waiting = len(mine) > 0
 	p.tell(pods, left)
 	if len(mine) == 0 {
 		return metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonActive, Message: "no pods are waiting for a VM of this pool" + describeLeft(left)}, nil
@@ -200,7 +211,7 @@ func (p *pass) pendingPods(ctx context.Context) ([]*corev1.Pod, error) {
 			continue
 		}
 		if wait := podSettle - p.now().Sub(since); wait > 0 {
-			p.recheck = podSettle
+			p.recheck, p.settling = podSettle, true
 			continue
 		}
 		pods = append(pods, pod)
@@ -348,7 +359,7 @@ func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Po
 	inParallel(len(c.ready), func(i int) {
 		var on corev1.PodList
 		errs[i] = p.Reader.List(ctx, &on, client.MatchingFields{"spec.nodeName": c.ready[i].Name})
-		free[i] = fit.Free(c.ready[i], on.Items)
+		free[i] = fit.Free(open(c.ready[i]), on.Items)
 	})
 	for i, err := range errs {
 		if err != nil {

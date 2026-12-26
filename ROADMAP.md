@@ -5,7 +5,8 @@ planned, roughly in order. It isn't a promise, and there are no dates.
 
 ## Next
 
-- **Removing empty VMs** that were added for pending pods.
+- **Budgets**: how many nodes may go at once, and when.
+- **Removing nodes that run little**, by moving their pods together.
 
 ## Later
 

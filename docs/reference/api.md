@@ -101,7 +101,7 @@ _Appears in:_
 
 
 
-Disruption controls when the operator removes VMs it added for pending pods.
+Disruption controls when the operator removes VMs that aren't needed.
 
 
 
@@ -110,7 +110,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `consolidateAfter` _string_ | ConsolidateAfter is how long a node must run nothing but DaemonSet pods before<br />the operator drains it and deletes its VM. The pool never shrinks below<br />Replicas. `Never` turns scale-down off. Planned: it has no effect yet. | 5m | Pattern: `^(([0-9]+(s\|m\|h))+\|Never)$` <br />Optional: \{\} <br /> |
+| `consolidateAfter` _string_ | ConsolidateAfter is how long a node must run nothing but DaemonSet pods before<br />the operator deletes its VM. It applies to pools with Scaling.PendingPods, which never<br />shrink below Replicas this way. `Never` turns it off. | 5m | Pattern: `^(([0-9]+(s\|m\|h))+\|Never)$` <br />Optional: \{\} <br /> |
 
 
 #### Host
@@ -582,7 +582,7 @@ _Appears in:_
 | `vm` _[VMSpec](#vmspec)_ | VM is the size of every VM in the pool. |  |  |
 | `placement` _[Placement](#placement)_ | Placement chooses the Proxmox nodes the VMs run on. |  | Optional: \{\} <br /> |
 | `kubernetes` _[KubernetesNode](#kubernetesnode)_ | Kubernetes sets the labels and taints of the nodes the VMs register as. It<br />only applies when the CloudInitConfig joins VMs to Kubernetes. |  | Optional: \{\} <br /> |
-| `disruption` _[Disruption](#disruption)_ | Disruption controls when the operator removes VMs it added for pending pods.<br />Planned: it has no effect yet. | \{  \} | Optional: \{\} <br /> |
+| `disruption` _[Disruption](#disruption)_ | Disruption controls when the operator removes VMs that aren't needed.<br />Planned: it has no effect yet. | \{  \} | Optional: \{\} <br /> |
 
 
 #### VMNodePoolStatus
@@ -671,6 +671,7 @@ _Appears in:_
 | `createdAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | CreatedAt is when the operator created the VM. |  | Optional: \{\} <br /> |
 | `startedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | StartedAt is when the operator last started the VM. |  | Optional: \{\} <br /> |
 | `drainStartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | DrainStartedAt is when the operator began to drain the VM's Kubernetes node. |  | Optional: \{\} <br /> |
+| `emptySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | EmptySince is since when the VM's Kubernetes node has run nothing but DaemonSet pods,<br />in pools whose empty nodes are removed. |  | Optional: \{\} <br /> |
 | `message` _string_ | Message explains the phase, for example why the VM failed. |  | Optional: \{\} <br /> |
 
 

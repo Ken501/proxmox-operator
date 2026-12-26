@@ -56,7 +56,10 @@ type pass struct {
 	waited   time.Duration // for tasks, see taskWait
 	limit    string        // why the pool can't grow
 	retryAt  time.Time     // when VMs may be created again after a failure; zero when not waiting
-	recheck  time.Duration // when to look at pending pods again; zero when none wait
+	recheck  time.Duration // when to look at pods again; zero when there is no need
+	podsRead bool          // the pending pods are known
+	settling bool          // a pod has just begun to wait
+	waiting  bool          // pods wait for a VM of this node pool
 	failures []string      // VMs that failed in this pass
 	errs     []error       // errors that should be retried with backoff
 }
@@ -1141,6 +1144,7 @@ func (p *pass) forgetFailures() {
 	defer p.mu.Unlock()
 	delete(p.backoffs, p.nodePool.Name)
 	delete(p.failedNodes, p.nodePool.Name)
+	delete(p.emptyChecks, p.nodePool.Name)
 }
 
 // cloneNew starts the clones of the VMs this pass recorded. It reports whether any
