@@ -351,6 +351,7 @@ pushes:
 | `ghcr.io/ken501/proxmox-operator` | `vX.Y.Z`, `latest`, and on every merge `main` and `sha-<commit>` |
 | `oci://ghcr.io/ken501/charts/proxmox-operator` | `X.Y.Z` (appVersion `vX.Y.Z`) |
 
+The image and chart of a release are [signed](security.md#checking-that-a-release-is-genuine).
 A release only counts once its image and chart are there. Releases wait for each other, so
 several merges in a row are all published. `latest` always is the newest release. The
 [Published releases](../.github/workflows/published.yml) workflow checks every day that no
