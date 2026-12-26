@@ -123,11 +123,11 @@ func describeTemplate(sel v1alpha1.TemplateSelector) string {
 }
 
 func notReady(reason, format string, args ...any) metav1.Condition {
-	return metav1.Condition{Status: metav1.ConditionFalse, Reason: reason, Message: fmt.Sprintf(format, args...)}
+	return metav1.Condition{Status: metav1.ConditionFalse, Reason: reason, Message: shorten(fmt.Sprintf(format, args...), maxConditionMessage)}
 }
 
 func unknown(reason, format string, args ...any) metav1.Condition {
-	return metav1.Condition{Status: metav1.ConditionUnknown, Reason: reason, Message: fmt.Sprintf(format, args...)}
+	return metav1.Condition{Status: metav1.ConditionUnknown, Reason: reason, Message: shorten(fmt.Sprintf(format, args...), maxConditionMessage)}
 }
 
 // SetupWithManager registers the reconciler.

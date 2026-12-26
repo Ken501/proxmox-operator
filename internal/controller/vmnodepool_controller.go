@@ -253,22 +253,19 @@ func (r *VMNodePoolReconciler) patchStatus(ctx context.Context, nodePool, base *
 // eventsForFailures records events for problems that only show in the status: a VM that
 // failed, and Proxmox or one of its nodes that can't be reached.
 func (r *VMNodePoolReconciler) eventsForFailures(nodePool, base *v1alpha1.VMNodePool) {
-	if r.Recorder == nil {
-		return
-	}
 	failed := map[string]bool{}
 	for _, e := range base.Status.VMs {
 		failed[e.Name] = e.Phase == v1alpha1.VMPhaseFailed
 	}
 	for _, e := range nodePool.Status.VMs {
 		if e.Phase == v1alpha1.VMPhaseFailed && !failed[e.Name] {
-			r.Recorder.Eventf(nodePool, nil, warning, "VMFailed", "VMFailed", "VM %s (VMID %d) failed: %s", e.Name, e.VMID, e.Message)
+			record(r.Recorder, nodePool, warning, "VMFailed", fmt.Sprintf("VM %s (VMID %d) failed: %s", e.Name, e.VMID, e.Message))
 		}
 	}
 	c := meta.FindStatusCondition(nodePool.Status.Conditions, v1alpha1.ConditionReady)
 	old := meta.FindStatusCondition(base.Status.Conditions, v1alpha1.ConditionReady)
 	if c != nil && (c.Reason == v1alpha1.ReasonProxmoxError || c.Reason == v1alpha1.ReasonProxmoxNodeOffline) && (old == nil || old.Reason != c.Reason) {
-		r.Recorder.Eventf(nodePool, nil, warning, c.Reason, c.Reason, "%s", c.Message)
+		record(r.Recorder, nodePool, warning, c.Reason, c.Message)
 	}
 }
 
@@ -352,10 +349,9 @@ func (r *VMNodePoolReconciler) now() time.Time {
 
 // event records an event of a VM on the node pool, and logs it.
 func (p *pass) event(ctx context.Context, e *v1alpha1.VMStatus, eventType, reason, format string, args ...any) {
-	vmLog(ctx, e).Info(fmt.Sprintf(format, args...), "reason", reason)
-	if p.Recorder != nil {
-		p.Recorder.Eventf(p.nodePool, nil, eventType, reason, reason, format, args...)
-	}
+	text := fmt.Sprintf(format, args...)
+	vmLog(ctx, e).Info(text, "reason", reason)
+	record(p.Recorder, p.nodePool, eventType, reason, text)
 }
 
 // nodePoolsForConfig maps a CloudInitConfig to the VMNodePools that use it.
