@@ -31,6 +31,7 @@ type fakeProxmox struct {
 	err, cloneErr, agentErr error
 	guestIPs                []string // when set, what the guest agent of every VM reports
 	badNode                 string   // when set, cloneErr only fails clones to this node
+	leftover                int      // a free VMID that clones fail with: an old disk image is left
 	// agentDown makes guest agents not answer, as before they are installed.
 	agentDown bool
 	// slow leaves the tasks of configuration changes, resizes, power changes and
@@ -291,6 +292,11 @@ func (f *fakeProxmox) CloneVM(_ context.Context, node string, vmid int, opts pro
 	tpl, err := f.vm(node, vmid)
 	if err != nil {
 		return "", err
+	}
+	if f.leftover == opts.NewID && f.leftover != 0 {
+		upid := f.task("qmclone", node)
+		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: fmt.Sprintf("clone failed: disk image 'vm-%d-cloudinit.qcow2' already exists", opts.NewID)}
+		return upid, nil
 	}
 	if f.vms[opts.NewID] != nil {
 		return "", &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: fmt.Sprintf("VM %d already exists", opts.NewID)}

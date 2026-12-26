@@ -320,7 +320,7 @@ func (p *pass) scale(ctx context.Context) {
 			p.limit = err.Error()
 			return
 		}
-		vmid, err := allocateVMID(ctx, p.Proxmox, p.VMIDs, taken)
+		vmid, err := allocateVMID(ctx, p.Proxmox, p.VMIDs, taken, p.recentlyFailedVMIDs())
 		if err != nil {
 			p.errs = append(p.errs, err)
 			return
@@ -839,6 +839,7 @@ func (p *pass) fail(ctx context.Context, e v1alpha1.VMStatus, msg string) {
 		p.failedNodes[p.nodePool.Name] = map[string]time.Time{}
 	}
 	p.failedNodes[p.nodePool.Name][e.Node] = p.now()
+	p.failedVMIDs[int(e.VMID)] = p.now()
 	p.mu.Unlock()
 	p.setBackoff()
 }
@@ -852,6 +853,22 @@ func (p *pass) recentlyFailed() map[string]time.Time {
 	for node, at := range p.failedNodes[p.nodePool.Name] {
 		if p.now().Sub(at) < nodeAvoidance {
 			recent[node] = at
+		}
+	}
+	return recent
+}
+
+// recentlyFailedVMIDs returns the VMIDs with which creating a VM failed within
+// nodeAvoidance. A disk image that an old VM left behind blocks its VMID, for example.
+func (p *pass) recentlyFailedVMIDs() map[int]bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	recent := map[int]bool{}
+	for vmid, at := range p.failedVMIDs {
+		if p.now().Sub(at) < nodeAvoidance {
+			recent[vmid] = true
+		} else {
+			delete(p.failedVMIDs, vmid)
 		}
 	}
 	return recent

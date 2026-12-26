@@ -95,8 +95,8 @@ func pickTemplate(templates []v1alpha1.TemplateRef, nodes []proxmox.Resource, no
 }
 
 // allocateVMID returns a free VMID that isn't in taken. Without a range it starts at
-// the next free VMID Proxmox suggests.
-func allocateVMID(ctx context.Context, pve ProxmoxAPI, r *VMIDRange, taken map[int]bool) (int, error) {
+// the next free VMID Proxmox suggests. One in failed is only used when no other is free.
+func allocateVMID(ctx context.Context, pve ProxmoxAPI, r *VMIDRange, taken, failed map[int]bool) (int, error) {
 	if r == nil {
 		next, err := pve.NextID(ctx)
 		if err != nil {
@@ -104,17 +104,27 @@ func allocateVMID(ctx context.Context, pve ProxmoxAPI, r *VMIDRange, taken map[i
 		}
 		r = &VMIDRange{Min: next, Max: 999999999}
 	}
+	lastResort := 0
 	for id := r.Min; id <= r.Max; id++ {
 		if taken[id] {
 			continue // a VM of this pass took it; its clone hasn't started yet
+		}
+		if failed[id] && lastResort != 0 {
+			continue
 		}
 		free, err := pve.VMIDFree(ctx, id)
 		if err != nil {
 			return 0, err
 		}
-		if free {
+		if free && !failed[id] {
 			return id, nil
 		}
+		if free {
+			lastResort = id
+		}
+	}
+	if lastResort != 0 {
+		return lastResort, nil
 	}
 	return 0, fmt.Errorf("no free VMID left in %d-%d", r.Min, r.Max)
 }
