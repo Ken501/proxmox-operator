@@ -267,6 +267,9 @@ replace them: scale the VMNodePool up, move the work, and scale down. Scaling do
 the newest VMs first, so for a full replacement create a second VMNodePool and delete the
 first.
 
+Before you upgrade Kubernetes, check that the operator is
+[tested with the new version](getting-started/installation.md#kubernetes-versions).
+
 To upgrade Kubernetes on joined nodes, follow the
 [kubeadm guide](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/upgrading-linux-nodes/).
 The operator installs the control plane's minor version on new nodes, and never upgrades a

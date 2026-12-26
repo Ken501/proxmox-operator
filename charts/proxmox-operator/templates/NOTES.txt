@@ -1,4 +1,10 @@
 proxmox-operator {{ .Chart.AppVersion }} is installed in {{ .Release.Namespace }}.
+{{- if not (semverCompare "~1.36.0-0" .Capabilities.KubeVersion.Version) }}
+
+WARNING: this cluster runs Kubernetes {{ .Capabilities.KubeVersion.Version }}. The operator is only tested with 1.36, so it
+may not work as described:
+  https://github.com/Ken501/proxmox-operator/blob/main/docs/getting-started/installation.md#kubernetes-versions
+{{- end }}
 
 Check that it reached Proxmox:
   kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "proxmox-operator.fullname" . }} | grep -i proxmox

@@ -2,11 +2,25 @@
 
 ## Prerequisites
 
-- A Kubernetes cluster that can reach the Proxmox VE API (HTTPS, usually port 8006).
+- A Kubernetes cluster that can reach the Proxmox VE API (HTTPS, usually port 8006), with a
+  [version the operator is tested with](#kubernetes-versions).
 - To join machines to the cluster: a cluster made with **kubeadm**, the only bootstrap method
   supported so far. VMs and Ansible playbooks work with any cluster.
 - [Helm](https://helm.sh) 3.8 or later.
 - The API token from [Prepare Proxmox](proxmox-setup.md).
+
+### Kubernetes versions
+
+| Kubernetes | Status |
+|---|---|
+| 1.36 | tested: automated tests, and on a real cluster |
+| 1.35 and older | **not tested**: it may install and still not work as described |
+| 1.37 and newer | not tested yet: added here once it is |
+
+`kubectl version` shows yours. On a version that isn't tested, try the operator on a cluster you
+can afford to break first. If you find a problem, or that it works, please open an
+[issue](https://github.com/Ken501/proxmox-operator/issues) with your version. The chart also
+says so when it's installed on a version that isn't tested.
 
 ## 1. Create the namespace and the credentials Secret
 
