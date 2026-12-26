@@ -361,6 +361,9 @@ the pool's totals, which `limits` are checked against.
 | `Ready` | False | `Deleting` | the node pool is being deleted with its VMs |
 | `Ready` | Unknown | `ProxmoxError` | the API couldn't be reached; retried with backoff |
 
+A message names the first ten VMs at most and says how many more there are. `status.vms` has
+the `message` of each VM.
+
 ## Validation
 
 The API server rejects a VMNodePool when:

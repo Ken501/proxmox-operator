@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	eventsv1 "k8s.io/api/events/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -1573,5 +1575,48 @@ func TestVMNodePoolDestroyRefused(t *testing.T) {
 	}
 	if len(ownedVMs(pve)) != 0 || len(pve.isos) != 0 {
 		t.Errorf("left behind: VMs %v, %d ISOs", ownedVMs(pve), len(pve.isos))
+	}
+}
+
+// Kubernetes rejects events and conditions whose text is too long. With many VMs on a
+// Proxmox node that is offline, both must still be stored.
+func TestVMNodePoolManyVMsOffline(t *testing.T) {
+	for _, vms := range []int{30, 700} {
+		name := fmt.Sprintf("offline-%d", vms)
+		t.Run(name, func(t *testing.T) {
+			pve := newFakeProxmox()
+			r := newNodePoolReconciler(pve)
+			cic := readyConfig(t, pve, name, nil)
+			nodePool := validVMNodePool(name, cic.Name)
+			nodePool.Spec.Replicas = ptr(int32(vms))
+			create(t, nodePool)
+			for i := range vms {
+				e := v1alpha1.VMStatus{Name: fmt.Sprintf("%s-vm%04d", name, i), VMID: int32(1000 + i), Node: "pve1", Phase: v1alpha1.VMPhaseReady}
+				nodePool.Status.VMs = append(nodePool.Status.VMs, e)
+				pve.vms[int(e.VMID)] = &fakeVM{vmid: int(e.VMID), node: "pve1", pool: testPool, running: true, cfg: proxmox.VMConfig{"name": e.Name}}
+			}
+			if err := k8sClient.Status().Update(context.Background(), nodePool); err != nil {
+				t.Fatal(err)
+			}
+			pve.nodes[0].Status = "offline"
+			mustReconcile(t, r, nodePool.Name)
+
+			c := expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionFalse, v1alpha1.ReasonProxmoxNodeOffline)
+			if !strings.Contains(c.Message, name+"-vm0000: Proxmox node pve1 is offline") || !strings.Contains(c.Message, fmt.Sprintf("and %d more", vms-10)) {
+				t.Errorf("message = %q, want the first VMs and how many more there are", c.Message)
+			}
+			_, note, ok := strings.Cut(drainEvents(r), "Warning ProxmoxNodeOffline ")
+			if !ok {
+				t.Fatal("no event about the offline node")
+			}
+			err := k8sClient.Create(context.Background(), &eventsv1.Event{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}, EventTime: metav1.NowMicro(), Type: warning, Reason: c.Reason, Action: c.Reason,
+				Note: strings.TrimSpace(note), ReportingController: "test", ReportingInstance: "test",
+				Regarding: corev1.ObjectReference{Kind: "VMNodePool", Name: nodePool.Name},
+			})
+			if err != nil {
+				t.Errorf("Kubernetes doesn't accept the event: %.300s", err)
+			}
+		})
 	}
 }

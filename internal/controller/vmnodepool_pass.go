@@ -1160,9 +1160,9 @@ func (p *pass) readyCondition() metav1.Condition {
 	summary := fmt.Sprintf("%d/%d VMs ready", ready, desired)
 	switch {
 	case len(failed) > 0:
-		return notReady(v1alpha1.ReasonVMFailed, "%s; %s", summary, strings.Join(failed, "; "))
+		return notReady(v1alpha1.ReasonVMFailed, "%s; %s", summary, list(failed, "; "))
 	case len(offline) > 0:
-		return notReady(v1alpha1.ReasonProxmoxNodeOffline, "%s; %s", summary, strings.Join(offline, "; "))
+		return notReady(v1alpha1.ReasonProxmoxNodeOffline, "%s; %s", summary, list(offline, "; "))
 	case p.limit != "" && len(active) < desired:
 		return notReady(v1alpha1.ReasonLimitReached, "%s; %s", summary, p.limit)
 	case ready == desired && len(active) == desired && deletingCount == 0:
@@ -1170,7 +1170,7 @@ func (p *pass) readyCondition() metav1.Condition {
 	case deletingCount > 0:
 		return notReady(v1alpha1.ReasonProvisioning, "%s; deleting %d VM(s)", summary, deletingCount)
 	default:
-		return notReady(v1alpha1.ReasonProvisioning, "%s", strings.Join(append([]string{summary}, waiting...), "; "))
+		return notReady(v1alpha1.ReasonProvisioning, "%s", list(append([]string{summary}, waiting...), "; "))
 	}
 }
 
