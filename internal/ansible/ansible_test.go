@@ -53,6 +53,22 @@ func TestFilesChecksAddresses(t *testing.T) {
 	}
 }
 
+func TestFilesRefusesTemplatesInJoin(t *testing.T) {
+	for name, j := range map[string]Join{
+		"label":    {Labels: "a={{ 7 * 7 }}"},
+		"taint":    {Taints: []map[string]string{{"key": "a", "value": "{% if true %}b{% endif %}"}}},
+		"endpoint": {APIServerEndpoint: "{{7*7}}:6443"},
+		"comment":  {IgnorePreflightErrors: []string{"{# a #}"}},
+	} {
+		if _, err := Files(Run{Join: &j}); err == nil {
+			t.Errorf("%s: Files accepted a template", name)
+		}
+	}
+	if _, err := Files(Run{Join: &Join{Labels: "a=b", Taints: []map[string]string{{"key": "a"}}, APIServerEndpoint: "k8s.example.com:6443"}}); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestFilesHostFiles(t *testing.T) {
 	files, err := Files(Run{
 		HostFiles: []HostFile{{Path: "/etc/a", Owner: "root", Group: "root", Mode: "0600"}},

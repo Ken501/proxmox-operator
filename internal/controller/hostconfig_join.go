@@ -12,11 +12,13 @@ import (
 	"maps"
 	"math/big"
 	"net/url"
+	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -51,6 +53,17 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 		return nil, fmt.Errorf("the API server's version: %w", err)
 	}
 
+	labels := map[string]string{}
+	var taints []corev1.Taint
+	if in.pool != nil && in.pool.Spec.Kubernetes != nil {
+		maps.Copy(labels, in.pool.Spec.Kubernetes.Labels)
+		taints = in.pool.Spec.Kubernetes.Taints
+	}
+	maps.Copy(labels, spec.Labels)
+	if err := checkRegistration(labels, taints); err != nil {
+		return nil, problemf(v1alpha1.ReasonJoinNotPossible, "%v", err)
+	}
+
 	id, secret := hc.Status.CurrentRun.BootstrapTokenID, randomString(16)
 	token := &corev1.Secret{
 		ObjectMeta: r.runMeta(hc, metav1.NamespaceSystem, tokenSecretName(id)),
@@ -69,7 +82,6 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 		return nil, err
 	}
 
-	labels := map[string]string{}
 	j := &ansible.Join{
 		APIServerEndpoint:     endpoint,
 		Token:                 id + "." + secret,
@@ -78,17 +90,39 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 		InstallPackages:       spec.InstallPackages == nil || *spec.InstallPackages,
 		IgnorePreflightErrors: spec.IgnorePreflightErrors,
 	}
-	if in.pool != nil {
-		if k := in.pool.Spec.Kubernetes; k != nil {
-			maps.Copy(labels, k.Labels)
-			if len(k.Taints) > 0 {
-				j.Taints = k.Taints
-			}
-		}
+	if len(taints) > 0 {
+		j.Taints = taints
 	}
-	maps.Copy(labels, spec.Labels)
 	j.Labels = formatLabels(labels)
 	return j, nil
+}
+
+// checkRegistration checks the labels and taints a node registers with, as the API server
+// would. Someone who may only write VMNodePools sets them, and Ansible would evaluate
+// templates in them.
+func checkRegistration(labels map[string]string, taints []corev1.Taint) error {
+	check := func(kind, key, value string) error {
+		if errs := append(validation.IsQualifiedName(key), validation.IsValidLabelValue(value)...); len(errs) > 0 {
+			return fmt.Errorf("the %s %q with the value %q isn't valid: %s", kind, key, value, errs[0])
+		}
+		return nil
+	}
+	for _, key := range slices.Sorted(maps.Keys(labels)) {
+		if err := check("label", key, labels[key]); err != nil {
+			return err
+		}
+	}
+	for _, t := range taints {
+		if err := check("taint", t.Key, t.Value); err != nil {
+			return err
+		}
+		switch t.Effect {
+		case corev1.TaintEffectNoSchedule, corev1.TaintEffectPreferNoSchedule, corev1.TaintEffectNoExecute:
+		default:
+			return fmt.Errorf("the taint %q has the effect %q; it must be NoSchedule, PreferNoSchedule or NoExecute", t.Key, t.Effect)
+		}
+	}
+	return nil
 }
 
 // clusterInfo reads the API server's host:port and the hashes that pin the cluster's
