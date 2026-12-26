@@ -2,6 +2,7 @@ package proxmox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -26,7 +27,18 @@ func (t TaskStatus) Err() error {
 	if !t.Done() || t.ExitStatus == "OK" || strings.HasPrefix(t.ExitStatus, "WARNINGS") {
 		return nil
 	}
-	return fmt.Errorf("proxmox task failed: %s", t.ExitStatus)
+	return &TaskError{ExitStatus: t.ExitStatus}
+}
+
+// TaskError is the error of a task that started and then failed.
+type TaskError struct{ ExitStatus string }
+
+func (e *TaskError) Error() string { return "proxmox task failed: " + e.ExitStatus }
+
+// IsTaskError reports whether err is the error of a task.
+func IsTaskError(err error) bool {
+	var taskErr *TaskError
+	return errors.As(err, &taskErr)
 }
 
 // TaskStatus reads the status of the task upid.

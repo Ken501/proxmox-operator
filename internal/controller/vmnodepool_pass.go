@@ -163,10 +163,11 @@ func (p *pass) read(ctx context.Context, found []*observedVM) error {
 	return nil
 }
 
-// gone reports whether err, of a request about a VM, means that the VM was deleted since
-// the listing. Its VMID is free then, which tells it from a missing permission.
+// gone reports whether err, of a request about a VM or of its task, means that the VM was
+// deleted since the listing. Its VMID is free then, which tells it from a missing
+// permission and from a task that failed for another reason.
 func (p *pass) gone(ctx context.Context, vmid int, err error) bool {
-	if !proxmox.IsForbidden(err) {
+	if !proxmox.IsForbidden(err) && !proxmox.IsTaskError(err) {
 		return proxmox.IsNotFound(err)
 	}
 	free, freeErr := p.Proxmox.VMIDFree(ctx, vmid)

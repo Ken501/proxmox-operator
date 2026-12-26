@@ -43,6 +43,8 @@ type fakeProxmox struct {
 	onStop  func(vmid int) // called before a VM is stopped
 	oldList bool           // Resources shows running VMs as stopped
 	slow    bool
+	// startExit, when set, runs with the task that starts a VM and returns its exit status.
+	startExit func(vmid int) string
 	// updateErr fails configuration changes after making them, like a request that
 	// timed out.
 	updateErr error
@@ -390,7 +392,11 @@ func (f *fakeProxmox) power(node string, vmid int, on bool) (string, error) {
 		return "", err
 	}
 	v.running = on
-	return f.task("qmstart", node), nil
+	upid := f.task("qmstart", node)
+	if on && f.startExit != nil {
+		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: f.startExit(vmid)}
+	}
+	return upid, nil
 }
 
 func (f *fakeProxmox) DeleteVM(_ context.Context, node string, vmid int) (string, error) {
