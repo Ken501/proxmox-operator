@@ -89,7 +89,7 @@ func (p *pass) observe(ctx context.Context) error {
 			continue
 		}
 		cfg, err := p.Proxmox.VMConfig(ctx, res.Node, int(res.VMID))
-		if proxmox.IsNotFound(err) {
+		if p.gone(ctx, int(res.VMID), err) {
 			continue // deleted since the listing
 		}
 		if proxmox.IsTransient(err) {
@@ -112,6 +112,16 @@ func (p *pass) observe(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// gone reports whether err, of a request about a VM, means that the VM was deleted since
+// the listing. Its VMID is free then, which tells it from a missing permission.
+func (p *pass) gone(ctx context.Context, vmid int, err error) bool {
+	if !proxmox.IsForbidden(err) {
+		return proxmox.IsNotFound(err)
+	}
+	free, freeErr := p.Proxmox.VMIDFree(ctx, vmid)
+	return freeErr == nil && free
 }
 
 // sync matches status.vms with what observe found: it adopts VMs missing from the
@@ -486,6 +496,12 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 			p.busy = true
 			return
 		}
+		if p.gone(ctx, vmid, err) {
+			// Deleted during this pass. The next one no longer finds it and replaces it.
+			e.Message = "no longer in Proxmox"
+			p.busy = true
+			return
+		}
 		e.Phase = v1alpha1.VMPhaseFailed
 		e.Message = fmt.Sprintf("%s: %v", step, err)
 		p.errs = append(p.errs, fmt.Errorf("VM %s: %s", e.Name, e.Message))
@@ -809,7 +825,7 @@ func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observed
 			working, err = p.follow(ctx, vmid, step, upid)
 		}
 		e.Message = step
-		if err != nil {
+		if err != nil && !p.gone(ctx, vmid, err) {
 			e.Message = fmt.Sprintf("%s: %v", step, err)
 			if !proxmox.IsTransient(err) {
 				p.errs = append(p.errs, fmt.Errorf("VM %s: %s", e.Name, e.Message))

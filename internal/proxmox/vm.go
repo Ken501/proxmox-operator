@@ -24,6 +24,13 @@ func IsNotFound(err error) bool {
 		(apiErr.StatusCode == http.StatusInternalServerError && strings.Contains(apiErr.Message, "does not exist"))
 }
 
+// IsForbidden reports whether err says that the token lacks a permission. With rights that
+// come from a resource pool, Proxmox also answers so for a VM that no longer exists.
+func IsForbidden(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden
+}
+
 // IsTransient reports whether err only says that Proxmox was too busy or couldn't be
 // reached: a request or a storage command timed out, the connection failed, or another
 // task held a lock. The operation may still have happened.

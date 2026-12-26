@@ -19,7 +19,9 @@ import (
 // operator depends on it: clones run until completeClones, a clone joins its pool
 // only when it finishes, and VMs outside a pool are invisible to the token.
 type fakeProxmox struct {
-	mu       sync.Mutex
+	mu sync.Mutex
+	// before runs before each call is answered, with mu held.
+	before   func(call string)
 	nodes    []proxmox.Resource
 	storages []proxmox.Storage
 	vms      map[int]*fakeVM
@@ -104,7 +106,11 @@ func newFakeProxmox() *fakeProxmox {
 }
 
 func (f *fakeProxmox) call(format string, args ...any) error {
-	f.calls = append(f.calls, fmt.Sprintf(format, args...))
+	c := fmt.Sprintf(format, args...)
+	f.calls = append(f.calls, c)
+	if f.before != nil {
+		f.before(c)
+	}
 	return f.err
 }
 
@@ -150,7 +156,11 @@ func notFound(what string) error {
 // vm returns a VM the token may act on.
 func (f *fakeProxmox) vm(node string, vmid int) (*fakeVM, error) {
 	v, ok := f.vms[vmid]
-	if !ok || v.node != node {
+	if !ok {
+		// The token's rights come from the pool, which a deleted VM is no longer in.
+		return nil, &proxmox.APIError{StatusCode: http.StatusForbidden, Message: fmt.Sprintf("Permission check failed (/vms/%d, VM.Audit)", vmid)}
+	}
+	if v.node != node {
 		return nil, notFound(fmt.Sprintf("Configuration file 'nodes/%s/qemu-server/%d.conf'", node, vmid))
 	}
 	if !v.visible() {
