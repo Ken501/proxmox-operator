@@ -410,6 +410,37 @@ func TestVMNodePoolLeftoverDisk(t *testing.T) {
 	}
 }
 
+// The time to try again can come at any moment of a pass. It's never missed: that would
+// leave the pool a VM short until the next resync.
+func TestVMNodePoolRetryTimeDuringPass(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.cloneErr = errors.New("clone failed")
+	r := newNodePoolReconciler(pve)
+	r.ResyncPeriod = 24 * time.Hour
+	now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
+	r.Now = func() time.Time {
+		now = now.Add(100 * time.Millisecond) // each look at the clock takes a while
+		return now
+	}
+	cic := readyConfig(t, pve, "retry-time-config", nil)
+	nodePool := validVMNodePool("retry-time", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+	for range 2 {
+		_, _ = r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: nodePool.Name}})
+	}
+	if r.backoffs[nodePool.Name].until.IsZero() {
+		t.Fatal("no wait after a failed clone")
+	}
+	for looks := range 30 {
+		now = r.backoffs[nodePool.Name].until.Add(-time.Duration(looks)*100*time.Millisecond - 50*time.Millisecond)
+		res, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: nodePool.Name}})
+		if err == nil && (res.RequeueAfter <= 0 || res.RequeueAfter > maxBackoff) {
+			t.Errorf("the time comes after %d looks at the clock: checked again after %s, want at most %s", looks, res.RequeueAfter, maxBackoff)
+		}
+	}
+}
+
 // Nothing is changed on a new VM before its node sees its disks.
 func TestVMNodePoolWaitsForDisks(t *testing.T) {
 	for name, tc := range map[string]struct {

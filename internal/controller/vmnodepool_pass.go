@@ -48,10 +48,11 @@ type pass struct {
 	// they are cloned once the status that records them is stored.
 	newVMs map[string]v1alpha1.TemplateRef
 
-	busy     bool     // something is in flight: check again soon
-	limit    string   // why the pool can't grow
-	failures []string // VMs that failed in this pass
-	errs     []error  // errors that should be retried with backoff
+	busy     bool      // something is in flight: check again soon
+	limit    string    // why the pool can't grow
+	retryAt  time.Time // when VMs may be created again after a failure; zero when not waiting
+	failures []string  // VMs that failed in this pass
+	errs     []error   // errors that should be retried with backoff
 }
 
 // unanswering is the status a pass gives a node that is online but doesn't answer.
@@ -286,6 +287,7 @@ func (p *pass) scale(ctx context.Context) {
 	}
 	if b, ok := p.backoff(); ok {
 		p.limit = fmt.Sprintf("waiting until %s to create VMs after a failure", b.until.Format(time.RFC3339))
+		p.retryAt = b.until
 		return
 	}
 	maxNew := p.MaxNewVMs
@@ -1035,8 +1037,9 @@ func (p *pass) result() ctrl.Result {
 	if p.busy || len(p.errs) > 0 {
 		return ctrl.Result{RequeueAfter: busyRequeue}
 	}
-	if b, ok := p.backoff(); ok {
-		return ctrl.Result{RequeueAfter: b.until.Sub(p.now())}
+	if !p.retryAt.IsZero() {
+		// The time may have come during this pass, so it isn't compared with the clock again.
+		return ctrl.Result{RequeueAfter: max(p.retryAt.Sub(p.now()), time.Second)}
 	}
 	for _, e := range p.nodePool.Status.VMs {
 		if _, ok := p.offline[int(e.VMID)]; ok {
@@ -1068,6 +1071,7 @@ func (p *pass) setBackoff() {
 	b.delay = min(max(2*b.delay, minBackoff), maxBackoff)
 	b.until = p.now().Add(b.delay)
 	p.backoffs[p.nodePool.Name] = b
+	p.retryAt = b.until
 }
 
 func (p *pass) resetBackoff() {
