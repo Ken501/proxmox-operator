@@ -136,9 +136,25 @@ jobs:
           fi
           docker buildx build "$@" .
 
+      # With the image of the same commit, to try changes to the chart on a real cluster.
+      # Helm never picks a version like this one unless it is named
+      - name: Push the test chart
+        if: env.PUSH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk add -q helm
+          charts="oci://ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/charts"
+          tag="pr-$PR-$(echo "$HEAD_SHA" | cut -c1-7)"
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          helm package charts/proxmox-operator --version "0.0.0-$tag" --app-version "$tag" --destination "$RUNNER_TEMP/chart"
+          helm push "$RUNNER_TEMP/chart/proxmox-operator-0.0.0-$tag.tgz" "$charts"
+          echo "Pushed \`$charts/proxmox-operator\`, version \`0.0.0-$tag\`" | tee -a "$GITHUB_STEP_SUMMARY"
+
       # A self-hosted runner keeps its Docker state between jobs
       - name: Clean up
         if: always()
         run: |
           docker buildx rm "ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true
           docker logout ghcr.io || true
+          rm -rf "$RUNNER_TEMP/chart"
