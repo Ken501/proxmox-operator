@@ -725,7 +725,7 @@ func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string)
 	}
 	iso, err := cloudinit.ISO(map[string][]byte{
 		"user-data": userData,
-		"meta-data": cloudinit.MetaData(e.Name, e.Name),
+		"meta-data": cloudinit.MetaData(e.Name, e.Name), // HostConfig runs check the instance ID
 	})
 	if err != nil {
 		return err

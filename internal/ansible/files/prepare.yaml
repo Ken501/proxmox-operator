@@ -11,3 +11,11 @@
       ansible.builtin.shell: if command -v cloud-init >/dev/null; then cloud-init status --wait; fi
       changed_when: false
       failed_when: false
+
+    # A VM reports its own address, and addresses are given to other machines later
+    - name: Check that the address belongs to this VM
+      ansible.builtin.command: cat /var/lib/cloud/data/instance-id
+      register: pvekit_instance
+      changed_when: false
+      failed_when: pvekit_instance.stdout | default('') | trim != pvekit_instance_id
+      when: pvekit_instance_id | length > 0

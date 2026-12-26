@@ -459,6 +459,9 @@ clusters:
 	if want := "pvekit.dev/proxmox-node=pve1,pvekit.dev/vmid=100,pvekit.dev/vmnodepool=workers"; !bytes.Contains(files.Data["inventory.json"], []byte(want)) {
 		t.Errorf("inventory.json lacks %s: %s", want, files.Data["inventory.json"])
 	}
+	if want := `"pvekit_instance_id":"workers-aaaaa"`; !bytes.Contains(files.Data["inventory.json"], []byte(want)) {
+		t.Errorf("inventory.json lacks %s: %s", want, files.Data["inventory.json"])
+	}
 
 	// Joined, but the node isn't Ready until the kubelet says so.
 	finishJob(t, run.JobName, "workers-aaaaa ok\n", true)
