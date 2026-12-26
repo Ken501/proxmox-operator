@@ -255,8 +255,12 @@ func (r *VMNodePoolReconciler) patchStatus(ctx context.Context, nodePool, base *
 }
 
 // eventsForFailures records events for problems that only show in the status: a VM that
-// failed, and Proxmox or one of its nodes that can't be reached.
+// failed, and Proxmox or one of its nodes that can't be reached. Someone works on a paused
+// node pool, so its problems are no news.
 func (r *VMNodePoolReconciler) eventsForFailures(nodePool, base *v1alpha1.VMNodePool) {
+	if isPaused(nodePool) {
+		return
+	}
 	failed := map[string]bool{}
 	for _, e := range base.Status.VMs {
 		failed[e.Name] = e.Phase == v1alpha1.VMPhaseFailed
