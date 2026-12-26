@@ -423,8 +423,8 @@ func (p *pass) resources() v1alpha1.PoolResources {
 func (p *pass) size(obs *observedVM) (int32, int64) {
 	cores, memory := p.nodePool.Spec.VM.Cores, mib(p.nodePool.Spec.VM.Memory)
 	if obs != nil && managed(obs.cfg) {
-		if v, err := strconv.Atoi(obs.cfg["cores"]); err == nil {
-			cores = int32(v) //nolint:gosec // small
+		if v, err := strconv.ParseInt(obs.cfg["cores"], 10, 32); err == nil {
+			cores = int32(v)
 		}
 		if v, err := strconv.ParseInt(obs.cfg["memory"], 10, 64); err == nil {
 			memory = v
