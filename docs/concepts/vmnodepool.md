@@ -160,6 +160,31 @@ corrects them later, for example when a VM moves to another Proxmox node. It doe
 [`resyncPeriod`](../reference/configuration.md#helm-values), and not at all with
 `labelNodes: false`. Don't set these labels yourself: the operator's values win.
 
+Annotations show what a node's VM was built from. They are for people and tools; pods can't be
+placed by them:
+
+| Annotation | Value | Example |
+|---|---|---|
+| `pvekit.dev/template` | the name and VMID of the template it was cloned from | `ubuntu-2404 (9000)` |
+| `pvekit.dev/config-hash` | a hash of the configuration it was created with | `3f9a1c07be52` |
+| `pvekit.dev/created-by` | the version of the operator that created it | `v1.2.3` |
+
+Nodes of one pool with different hashes were built from different configurations: `vm` of the
+VMNodePool, or the template, storage, network, user, SSH keys, `userData` or
+`installGuestAgent` of the CloudInitConfig changed in between. `replicas`, `placement`, Proxmox
+tags and the ISO storage don't count. A template that was changed in place, with the same name
+and VMID, doesn't show. To list them:
+
+```bash
+kubectl get nodes -l pvekit.dev/vmnodepool=workers -o custom-columns='NAME:.metadata.name,CONFIG:.metadata.annotations.pvekit\.dev/config-hash,TEMPLATE:.metadata.annotations.pvekit\.dev/template'
+```
+
+The annotations appear within the `resyncPeriod` after a node has joined. The operator records
+the values in the VM's description in Proxmox when it creates the VM, so VMs of earlier versions
+don't have them. The hash is keyed with the
+[Secret `proxmox-operator-hash-key`](hostconfig.md#how-a-run-works): with a new key, new VMs get
+another hash for the same configuration.
+
 To spread an application over the Proxmox nodes, so that it survives the loss of one:
 
 ```yaml

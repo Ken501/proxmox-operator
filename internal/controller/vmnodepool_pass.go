@@ -46,6 +46,8 @@ type pass struct {
 	// all VMIDs and VM names the token sees, so new VMs don't reuse them.
 	seen      map[int]bool
 	seenNames map[string]bool
+	// templateNames are the names of the templates the token sees, by VMID.
+	templateNames map[int32]string
 	// newVMs are entries added in this pass, by name, with the template to clone;
 	// they are cloned once the status that records them is stored.
 	newVMs map[string]v1alpha1.TemplateRef
@@ -83,7 +85,7 @@ func (p *pass) observe(ctx context.Context) error {
 		return fmt.Errorf("listing nodes: %w", err)
 	}
 	p.nodes = slices.Clone(p.nodes)
-	p.seen, p.seenNames = map[int]bool{}, map[string]bool{}
+	p.seen, p.seenNames, p.templateNames = map[int]bool{}, map[string]bool{}, map[int32]string{}
 	others, err := p.otherPools(ctx)
 	if err != nil {
 		return err
@@ -92,6 +94,9 @@ func (p *pass) observe(ctx context.Context) error {
 	for _, res := range resources {
 		p.seen[int(res.VMID)] = true
 		p.seenNames[res.Name] = true
+		if res.IsTemplate() {
+			p.templateNames[int32(res.VMID)] = res.Name //nolint:gosec // VMIDs fit
+		}
 		if res.Type != "qemu" || res.IsTemplate() || res.Pool != p.Pool {
 			continue
 		}
@@ -1134,7 +1139,7 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 		upid, err := p.Proxmox.CloneVM(ctx, tpl.Node, int(tpl.VMID), proxmox.CloneOptions{
 			NewID:       int(e.VMID),
 			Name:        e.Name,
-			Description: description(p.ClusterID, p.nodePool.Name),
+			Description: description(p.ClusterID, p.nodePool.Name, p.origin(ctx, tpl)),
 			Pool:        p.Pool,
 			Storage:     p.cic.Spec.Storage,
 			Target:      e.Node,

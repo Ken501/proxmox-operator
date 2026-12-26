@@ -55,3 +55,13 @@ const PausedAnnotation = "pvekit.dev/paused"
 // DoNotDisruptAnnotation on a Kubernetes node, or on a pod on it, makes the operator remove
 // other nodes first when it chooses which ones go.
 const DoNotDisruptAnnotation = "pvekit.dev/do-not-disrupt"
+
+// Annotations on the Kubernetes nodes of a VMNodePool's VMs: what the VM was built from.
+const (
+	// ConfigHashAnnotation is a hash of the configuration the VM was created with.
+	ConfigHashAnnotation = "pvekit.dev/config-hash"
+	// CreatedByAnnotation is the version of the operator that created the VM.
+	CreatedByAnnotation = "pvekit.dev/created-by"
+	// TemplateAnnotation is the name and VMID of the template the VM was cloned from.
+	TemplateAnnotation = "pvekit.dev/template"
+)

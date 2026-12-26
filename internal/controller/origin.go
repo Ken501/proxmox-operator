@@ -1,0 +1,74 @@
+package controller
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+
+	ctrl "sigs.k8s.io/controller-runtime"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+)
+
+// What a VM was built from is recorded in its Proxmox description when it is cloned, and
+// shown as annotations of its Kubernetes node. Unlike the status, the description is still
+// there when a VMNodePool is restored without its status.
+
+// originKeys are the annotations, which are also the keys in the description.
+var originKeys = []string{v1alpha1.ConfigHashAnnotation, v1alpha1.CreatedByAnnotation, v1alpha1.TemplateAnnotation}
+
+// maxOriginValue bounds what is copied from a description, which people can edit in Proxmox.
+const maxOriginValue = 253
+
+// origin returns what a VM cloned from tpl now is built from.
+func (p *pass) origin(ctx context.Context, tpl v1alpha1.TemplateRef) map[string]string {
+	origin := map[string]string{
+		v1alpha1.CreatedByAnnotation: p.Version,
+		v1alpha1.TemplateAnnotation:  fmt.Sprintf("%s (%d)", p.templateNames[tpl.VMID], tpl.VMID),
+	}
+	key, err := hashKey(ctx, p.Reader, p.Client, p.Namespace)
+	if err != nil {
+		// Only information: no reason to create no VMs.
+		ctrl.LoggerFrom(ctx).Info("couldn't work out the configuration's hash; new VMs don't get the annotation "+v1alpha1.ConfigHashAnnotation, "error", err.Error())
+		return origin
+	}
+	origin[v1alpha1.ConfigHashAnnotation] = configHash(key, p.nodePool, p.cic)
+	return origin
+}
+
+// configHash is the hash of what the VMs of a node pool are built from. It leaves out what
+// makes no other VM: Proxmox tags, the ISO storage, and where VMs are placed. The key keeps
+// people who can read nodes from testing guesses of a password in the user data against it.
+//
+// Another hash means that a VM is out of date. So a new field may only be added in a way that
+// keeps the hash of configurations that don't use it.
+func configHash(key []byte, nodePool *v1alpha1.VMNodePool, cic *v1alpha1.CloudInitConfig) string {
+	vm, c := nodePool.Spec.VM, cic.Spec
+	var disk int64
+	if vm.DiskSize != nil {
+		disk = vm.DiskSize.Value()
+	}
+	mac := hmac.New(sha256.New, key)
+	// Written to a hash, and made of plain values: this can't fail.
+	_ = json.NewEncoder(mac).Encode([]any{
+		vm.Cores, mib(vm.Memory), disk, vm.CPUType, ptrValue(vm.StartOnBoot),
+		c.Template, c.Storage, c.Network, c.User, append([]string{}, c.SSHAuthorizedKeys...), c.UserData, ptrValue(c.InstallGuestAgent),
+	})
+	return hex.EncodeToString(mac.Sum(nil))[:12]
+}
+
+// originOf returns the annotations for a VM's Kubernetes node from the VM's description. VMs
+// created by an earlier version of the operator have none.
+func originOf(desc string) map[string]string {
+	values := descriptionValues(desc)
+	origin := map[string]string{}
+	for _, key := range originKeys {
+		if v := values[key]; v != "" && len(v) <= maxOriginValue {
+			origin[key] = v
+		}
+	}
+	return origin
+}
