@@ -48,6 +48,9 @@ func TestHostConfigOwnSecrets(t *testing.T) {
 		"own-file": func(s *v1alpha1.HostConfigSpec) {
 			s.Files = []v1alpha1.HostFile{{Path: "/tmp/x", SecretRef: &v1alpha1.KeyReference{Name: own, Key: "tokenSecret"}}}
 		},
+		"own-hash-key": func(s *v1alpha1.HostConfigSpec) {
+			s.VariablesSecretRef = &v1alpha1.KeyReference{Name: hashKeySecret, Key: hashKeyField}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := hostConfigReconciler()
@@ -717,5 +720,73 @@ func TestHostConfigWaitingPod(t *testing.T) {
 		if got, err := r.waiting(ctx, "waiting-job"); err != nil || got != want {
 			t.Errorf("waiting = %q, %v; want %q", got, err, want)
 		}
+	}
+}
+
+// The hash in the status can't be computed without the operator's key, and a release that
+// recorded it without one doesn't make hosts run again.
+func TestHostConfigHashKey(t *testing.T) {
+	r := hostConfigReconciler()
+	hc := newHostConfig("hash", nil)
+	createSSHSecret(t, hc)
+	create(t, hc)
+	ctx := context.Background()
+	in, err := r.resolve(ctx, hc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What v0.10.3 recorded for this HostConfig.
+	if in.oldHash != "e1c28be21b0c" || in.hash == in.oldHash {
+		t.Fatalf("hash = %s, old hash = %s", in.hash, in.oldHash)
+	}
+
+	// The update happens during a run whose Job wasn't created yet.
+	got := runHostConfig(t, r, "hash")
+	got.Status.CurrentRun.ConfigHash = in.oldHash
+	if err := k8sClient.Status().Update(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "hostconfig-hash-1"}}
+	if err := k8sClient.Delete(ctx, job, client.PropagationPolicy(metav1.DeletePropagationBackground)); err != nil {
+		t.Fatal(err)
+	}
+	if got = runHostConfig(t, r, "hash"); got.Status.Runs != 1 || got.Status.CurrentRun == nil {
+		t.Fatalf("status = %+v, want the same run", got.Status)
+	}
+
+	// Its hosts end up with the new hash, without another run.
+	finishJob(t, "hostconfig-hash-1", "a ok\nb ok\n", true)
+	for range 3 {
+		got = runHostConfig(t, r, "hash")
+	}
+	if hostStates(got) != "a=Configured b=Configured" || got.Status.Runs != 1 {
+		t.Fatalf("status = %+v", got.Status)
+	}
+	for _, h := range got.Status.Hosts {
+		if h.ConfigHash != in.hash {
+			t.Errorf("host %s has the hash %s, want %s", h.Name, h.ConfigHash, in.hash)
+		}
+	}
+
+	// A real change still runs.
+	got.Spec.Variables = map[string]string{"x": "1"}
+	if err := k8sClient.Update(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	if got = runHostConfig(t, r, "hash"); got.Status.Runs != 2 {
+		t.Errorf("runs = %d after a change, want 2", got.Status.Runs)
+	}
+}
+
+// A damaged key is reported. It isn't replaced, since that would configure every host again.
+func TestHostConfigDamagedHashKey(t *testing.T) {
+	r := hostConfigReconciler()
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "damaged-key"}}
+	create(t, ns)
+	r.Namespace = ns.Name
+	key := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: hashKeySecret}, StringData: map[string]string{hashKeyField: "short"}}
+	create(t, key)
+	if _, err := r.hashKey(context.Background()); err == nil || !strings.Contains(err.Error(), "restore it") {
+		t.Errorf("err = %v", err)
 	}
 }
