@@ -15,6 +15,7 @@ const (
 // Condition reasons.
 const (
 	ReasonReady                   = "Ready"
+	ReasonPaused                  = "Paused"
 	ReasonTemplateNotFound        = "TemplateNotFound"
 	ReasonStorageNotFound         = "StorageNotFound"
 	ReasonStorageContentMissing   = "StorageContentMissing"
@@ -46,3 +47,7 @@ const Finalizer = "pvekit.dev/vms"
 
 // RerunAnnotation on a HostConfig configures all its hosts again when its value changes.
 const RerunAnnotation = "pvekit.dev/rerun"
+
+// PausedAnnotation on any of the resources makes the operator only report on it and change
+// nothing, until the annotation is removed or "false".
+const PausedAnnotation = "pvekit.dev/paused"

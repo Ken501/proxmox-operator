@@ -224,6 +224,7 @@ status:
 | `Ready` | False | `StorageNotFound` | a storage doesn't exist, is disabled or the token has no grant on it |
 | `Ready` | False | `StorageContentMissing` | `storage` doesn't allow `images`, or `isoStorage` doesn't allow `iso` |
 | `Ready` | False | `InvalidUserData` | `userData` isn't a valid YAML mapping, or sets the user that `user` also sets |
+| `Ready` | False | `Paused` | it is [paused](../operations.md#pausing); the rest of the message says how it is otherwise |
 | `Ready` | Unknown | `ProxmoxError` | the API couldn't be reached; retried with backoff |
 
 The controller checks each config again every `resyncPeriod`, so fixing something on

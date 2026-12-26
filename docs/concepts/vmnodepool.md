@@ -359,6 +359,7 @@ the pool's totals, which `limits` are checked against.
 | `Ready` | False | `LimitReached` | a limit, no online node, or the backoff after a failure keeps the pool below `replicas` |
 | `Ready` | False | `VMFailed` | a VM couldn't be created or a step failed; the message has the error |
 | `Ready` | False | `Deleting` | the node pool is being deleted with its VMs |
+| `Ready` | False | `Paused` | it is [paused](../operations.md#pausing); the rest of the message says how it is otherwise |
 | `Ready` | Unknown | `ProxmoxError` | the API couldn't be reached; retried with backoff |
 
 A message names the first ten VMs at most and says how many more there are. `status.vms` has
@@ -383,4 +384,5 @@ nodes are drained at the same time. VMs with disks on the same storage are destr
 another, because Ceph can't list its disks while it removes one. If Proxmox refuses to destroy a
 VM, the operator tries again, and logs an error once that has gone on for ten minutes; `message`
 in `status.vms` says why. If Proxmox can't be reached, the node pool waits; to
-give up on its VMs, delete them in Proxmox and remove the finalizer by hand.
+give up on its VMs, delete them in Proxmox and remove the finalizer by hand. A
+[paused](../operations.md#pausing) node pool keeps its VMs, and waits until it is resumed.

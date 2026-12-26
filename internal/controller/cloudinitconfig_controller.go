@@ -38,6 +38,11 @@ func (r *CloudInitConfigReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	base := cic.DeepCopy()
 
 	cond, templates, checkErr := r.check(ctx, &cic)
+	paused := isPaused(&cic)
+	if paused {
+		// Not Ready, so no node pool creates VMs with it.
+		cond = pausedCondition(cond)
+	}
 	cond.Type = v1alpha1.ConditionReady
 	cond.ObservedGeneration = cic.Generation
 	meta.SetStatusCondition(&cic.Status.Conditions, cond)
@@ -51,7 +56,7 @@ func (r *CloudInitConfigReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, client.IgnoreNotFound(err) // deleted meanwhile
 	}
 	logConditions(ctx, base.Status.Conditions, cic.Status.Conditions)
-	if checkErr != nil {
+	if checkErr != nil && !paused {
 		return ctrl.Result{}, checkErr
 	}
 	return ctrl.Result{RequeueAfter: r.ResyncPeriod}, nil
@@ -134,7 +139,10 @@ func unknown(reason, format string, args ...any) metav1.Condition {
 func (r *CloudInitConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		// Status updates don't change the generation, so they don't trigger a check.
-		For(&v1alpha1.CloudInitConfig{}, builder.WithPredicates(predicate.GenerationChangedPredicate{})).
+		For(&v1alpha1.CloudInitConfig{}, builder.WithPredicates(predicate.Or[client.Object](
+			predicate.GenerationChangedPredicate{},
+			predicate.AnnotationChangedPredicate{}, // PausedAnnotation
+		))).
 		Named("cloudinitconfig").
 		Complete(quietShutdown(r))
 }
