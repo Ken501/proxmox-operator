@@ -249,6 +249,19 @@ type PoolResources struct {
 	Memory resource.Quantity `json:"memory"`
 }
 
+// NodeOffer is what nodes of one VM size offer to pods.
+type NodeOffer struct {
+	// Cores, Memory and DiskSize are the VM size it is about, as in the spec.
+	Cores int32 `json:"cores"`
+	// Memory of the VM.
+	Memory resource.Quantity `json:"memory"`
+	// DiskSize of the VM.
+	// +optional
+	DiskSize *resource.Quantity `json:"diskSize,omitempty"`
+	// Allocatable is the least that a node of this size offered.
+	Allocatable corev1.ResourceList `json:"allocatable"`
+}
+
 // VMNodePoolStatus is the observed state of a VMNodePool.
 type VMNodePoolStatus struct {
 	// Replicas is the number of VMs in the pool, in any phase.
@@ -268,6 +281,11 @@ type VMNodePoolStatus struct {
 	// against them.
 	// +optional
 	Resources *PoolResources `json:"resources,omitempty"`
+
+	// NodeOffer is what the pool's Kubernetes nodes have offered to pods. With Scaling, it tells
+	// what a new VM will offer, also while the pool has none.
+	// +optional
+	NodeOffer *NodeOffer `json:"nodeOffer,omitempty"`
 
 	// VMs are the pool's VMs.
 	// +listType=map

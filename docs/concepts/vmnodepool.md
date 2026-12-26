@@ -256,11 +256,12 @@ whether a new VM of a pool would take it:
 
 - the pod tolerates the pool's taints;
 - its node selector and required node affinity match the labels of the pool's nodes, their role
-  included. This also works while the pool has no node yet;
+  included. This also works while the pool has no node yet. Labels that somebody else puts on
+  the nodes don't count, because a new one doesn't have them: set them in `kubernetes.labels`;
 - its volumes aren't tied to another node;
-- its requests fit on one VM, next to the DaemonSets that run there. What a VM offers is read
-  from a node of the pool with the same size. Before there is one, it's estimated on the low
-  side: about 10% and 100 MiB of the memory are left out.
+- its requests fit on one VM, next to the DaemonSets that run there. What a VM offers is known
+  from the pool's nodes, and kept in `status.nodeOffer` when they are gone. Before the first
+  one, it's estimated on the low side: about 10% and 100 MiB of the memory are left out.
 
 Then it packs the pods onto as few VMs as possible, counts the VMs that are still on their way,
 and adds the rest within `limits`. When several pools fit, the one with the smallest VMs
@@ -273,6 +274,10 @@ gets the pod.
 - when it selects nodes by host name, `pvekit.dev/proxmox-node` or `pvekit.dev/vmid`;
 - when there is room for it on a node of the pool already: the scheduler then has another
   reason, and one more VM of the same kind wouldn't change it.
+
+When a VM was added for a pod, and the pod still has no place, the next one for it comes after 5
+minutes at the earliest, then 10, 20, and so on up to 4 hours. So a reason the operator doesn't
+know, such as a taint that something else puts on the nodes, doesn't fill your Proxmox.
 
 An event on the pod says why (`kubectl describe pod`), and so does the condition
 `ScalingForPendingPods` of the VMNodePool.

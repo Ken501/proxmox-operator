@@ -115,6 +115,7 @@ type VMNodePoolReconciler struct {
 	// node pool → Proxmox node → when creating a VM there last failed
 	failedNodes map[string]map[string]time.Time
 	told        map[types.UID]told // pending pod → the last event about it
+	tried       map[types.UID]try  // pending pod → the VMs added for it
 	failedVMIDs map[int]time.Time  // VMID → when creating a VM with it last failed
 	unseen      map[int]unseenDisks
 	emptyChecks map[string]time.Time // node pool → when to look for empty nodes again
