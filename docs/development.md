@@ -142,6 +142,24 @@ make docker-build IMG=ghcr.io/<you>/proxmox-operator:dev
 The Dockerfile cross-compiles, so `docker buildx build --platform linux/amd64,linux/arm64 .`
 needs no emulation.
 
+## Testing a new Kubernetes version
+
+The docs only call a version tested after all of this passed with it:
+
+1. `make test`, with `ENVTEST_K8S_VERSION` in the Makefile set to it.
+2. The HostConfig test in kind, with `NODE_IMAGE` in `test/kind/run.sh` set to it.
+3. On a real cluster: create VMs, join them, replace one, and delete them, many times in a row.
+
+Do it in one pull request for each version, soon after its release and before the tested
+versions go out of support. It also updates:
+
+- [Kubernetes versions](getting-started/installation.md#kubernetes-versions) and the README's
+  "Supported clusters";
+- the version in the chart's `templates/NOTES.txt`, which warns on versions that aren't tested;
+- `hack/crd-ref-docs.yaml`.
+
+Never write that a version works, or should work, without having tested it.
+
 ## Pull requests
 
 - One topic per pull request, with tests and docs.

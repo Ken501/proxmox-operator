@@ -29,6 +29,14 @@ Rules for working on this repository.
   in `docs/security.md`.
 - Every UID/GID stays configurable, including `null` (platform-assigned).
 
+## Kubernetes versions
+
+- The operator is tested with Kubernetes 1.36. Never claim support for a version that hasn't
+  passed [Testing a new Kubernetes version](docs/development.md#testing-a-new-kubernetes-version).
+- When Kubernetes 1.37, 1.38 and so on come out, testing them and updating the docs is part of
+  the work: open an issue for each.
+- A feature that needs a newer version than the oldest one tested says so in its docs.
+
 ## Workflows
 
 - Bash only in workflow steps: no JavaScript or TypeScript actions of our own and no
