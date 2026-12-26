@@ -43,8 +43,8 @@ const (
 	busyRequeue = 5 * time.Second
 	// shortTask bounds waits for a cloud-init ISO's upload or deletion.
 	shortTask = 2 * time.Minute
-	// taskWait is how long a pass waits for a VM's task before it moves on and lets a
-	// later pass follow the task.
+	// taskWait is how long a pass waits for the tasks of its VMs, all together, before it
+	// moves on and lets a later pass follow them. Other node pools wait meanwhile.
 	taskWait = 10 * time.Second
 	// DefaultVMReadyTimeout is the default of VMReadyTimeout.
 	DefaultVMReadyTimeout = 30 * time.Minute

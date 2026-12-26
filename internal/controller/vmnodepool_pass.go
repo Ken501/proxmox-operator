@@ -49,11 +49,12 @@ type pass struct {
 	// they are cloned once the status that records them is stored.
 	newVMs map[string]v1alpha1.TemplateRef
 
-	busy     bool      // something is in flight: check again soon
-	limit    string    // why the pool can't grow
-	retryAt  time.Time // when VMs may be created again after a failure; zero when not waiting
-	failures []string  // VMs that failed in this pass
-	errs     []error   // errors that should be retried with backoff
+	busy     bool          // something is in flight: check again soon
+	waited   time.Duration // for tasks, see taskWait
+	limit    string        // why the pool can't grow
+	retryAt  time.Time     // when VMs may be created again after a failure; zero when not waiting
+	failures []string      // VMs that failed in this pass
+	errs     []error       // errors that should be retried with backoff
 }
 
 // unanswering is the status a pass gives a node that is online but doesn't answer.
@@ -325,8 +326,8 @@ func (p *pass) pending(ctx context.Context, vmid int) (step string, working bool
 	return t.step, false, ts.Err()
 }
 
-// follow gives a VM's new task a moment to finish. When working is true it still runs,
-// and a later pass picks it up with pending.
+// follow gives a VM's new task a moment to finish, unless this pass has waited for long
+// enough. When working is true it still runs, and a later pass picks it up with pending.
 func (p *pass) follow(ctx context.Context, vmid int, step, upid string) (working bool, err error) {
 	if upid == "" {
 		return false, nil
@@ -334,7 +335,11 @@ func (p *pass) follow(ctx context.Context, vmid int, step, upid string) (working
 	p.mu.Lock()
 	p.tasks[vmid] = vmTask{upid: upid, step: step}
 	p.mu.Unlock()
-	_ = p.Proxmox.WaitTask(ctx, upid, taskWait) // pending tells a failure from a timeout
+	if left := taskWait - p.waited; left > 0 {
+		start := p.now()
+		_ = p.Proxmox.WaitTask(ctx, upid, left) // pending tells a failure from a timeout
+		p.waited += p.now().Sub(start)
+	}
 	_, working, err = p.pending(ctx, vmid)
 	return working, err
 }
