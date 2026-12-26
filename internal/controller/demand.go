@@ -35,6 +35,9 @@ const (
 	// nodeSettle is how long a node must have been Ready before its VM no longer counts as
 	// on its way: the scheduler needs a moment to place the waiting pods on it.
 	nodeSettle = time.Minute
+	// nodeLost is how long a node must have been away before its VM no longer counts as on its
+	// way. By default, Kubernetes gives up on the node's pods after that time too.
+	nodeLost = 5 * time.Minute
 	// demandRequeue is how often pods that keep waiting are looked at again.
 	demandRequeue = 30 * time.Second
 	// maxPodEvents bounds the events about pods in one check, and podEventPause how often
@@ -68,7 +71,7 @@ type candidate struct {
 	node  *corev1.Node // what a new VM will be
 	// ready are the nodes of its VMs that have been Ready for nodeSettle.
 	ready  []*corev1.Node
-	coming int // VMs without such a node, also the ones not created yet
+	coming int // VMs that will have such a node, also the ones not created yet
 	room   int // how many more VMs the limits allow
 }
 
@@ -295,24 +298,32 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 	if o := np.Status.NodeOffer; o != nil && sameSize(o, &vm) {
 		c.shape.Offer = o.Allocatable
 	}
+	lost := 0
 	for _, i := range activeVMs(np.Status.VMs) {
 		at := slices.IndexFunc(nodes, func(n corev1.Node) bool {
 			return n.Name == np.Status.VMs[i].Name && n.Labels[nodePoolLabel] == np.Name
 		})
-		if at < 0 || !isNodeReady(&nodes[at]) {
+		if at < 0 {
 			continue
 		}
 		node := &nodes[at]
+		if !isNodeReady(node) {
+			if since := readySince(node); !since.IsZero() && p.now().Sub(since) >= nodeLost {
+				lost++
+			}
+			continue
+		}
 		if p.now().Sub(readySince(node)) >= nodeSettle {
 			c.ready = append(c.ready, node)
 		}
 	}
 	c.node = c.shape.Node()
-	c.coming = max(0, target(np)-len(c.ready))
+	c.coming = max(0, target(np)-len(c.ready)-lost)
 	c.room = room(np)
 	return c
 }
 
+// readySince returns since when a node has been Ready, or hasn't.
 func readySince(node *corev1.Node) time.Time {
 	for _, c := range node.Status.Conditions {
 		if c.Type == corev1.NodeReady {

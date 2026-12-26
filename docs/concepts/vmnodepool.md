@@ -264,7 +264,8 @@ whether a new VM of a pool would take it:
   one, it's estimated on the low side: about 10% and 100 MiB of the memory are left out.
 
 Then it packs the pods onto as few VMs as possible, counts the VMs that are still on their way,
-and adds the rest within `limits`. When several pools fit, the one with the smallest VMs
+and adds the rest within `limits`. A VM whose node has been `NotReady` for 5 minutes no longer
+counts as on its way, so that its pods get another one. When several pools fit, the one with the smallest VMs
 gets the pod.
 
 **No VM is added** for a pod when the operator can't tell that it would help:
