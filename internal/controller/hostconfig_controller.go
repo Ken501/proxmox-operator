@@ -452,7 +452,7 @@ func (r *HostConfigReconciler) createRun(ctx context.Context, hc *v1alpha1.HostC
 	} else if err != nil {
 		return fmt.Errorf("creating Job %s: %w", job.Name, err)
 	}
-	r.event(ctx, hc, normal, "RunStarted", "Job %s configures %s", job.Name, strings.Join(run.Hosts, ", "))
+	r.event(ctx, hc, normal, "RunStarted", "Job %s configures %s", job.Name, list(run.Hosts, ", "))
 	return nil
 }
 
@@ -645,9 +645,9 @@ func (r *HostConfigReconciler) follow(ctx context.Context, hc *v1alpha1.HostConf
 		ctrl.LoggerFrom(ctx).Info("host failed: "+h.Message, "host", h.Name, "address", h.Address, "job", run.JobName)
 	}
 	if len(failed) > 0 {
-		r.event(ctx, hc, warning, "RunFailed", "Job %s failed on %s", run.JobName, strings.Join(failed, ", "))
+		r.event(ctx, hc, warning, "RunFailed", "Job %s failed on %s", run.JobName, list(failed, ", "))
 	} else {
-		r.event(ctx, hc, normal, "RunSucceeded", "Job %s configured %s", run.JobName, strings.Join(run.Hosts, ", "))
+		r.event(ctx, hc, normal, "RunSucceeded", "Job %s configured %s", run.JobName, list(run.Hosts, ", "))
 	}
 	return true, r.endRun(ctx, hc)
 }
@@ -729,15 +729,15 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 			return podRequeue, notReady(v1alpha1.ReasonRunning, "Job %s hasn't started yet: %s", run.JobName, waiting), nil
 		}
 		// The Job is watched; this only covers a missed event.
-		return time.Minute, notReady(v1alpha1.ReasonRunning, "Job %s is configuring %s", run.JobName, strings.Join(run.Hosts, ", ")), nil
+		return time.Minute, notReady(v1alpha1.ReasonRunning, "Job %s is configuring %s", run.JobName, list(run.Hosts, ", ")), nil
 	case len(failed) > 0:
-		return min(hostRetry, r.ResyncPeriod), notReady(v1alpha1.ReasonHostFailed, "%s", strings.Join(failed, "; ")), nil
+		return min(hostRetry, r.ResyncPeriod), notReady(v1alpha1.ReasonHostFailed, "%s", list(failed, "; ")), nil
 	case len(hc.Status.Hosts) == 0:
 		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "the VMNodePool has no Ready VMs yet"), nil
 	case len(pending) > 0:
-		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "waiting for these VMs to be Ready: %s", strings.Join(pending, ", ")), nil
+		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "waiting for these VMs to be Ready: %s", list(pending, ", ")), nil
 	case len(nodes) > 0:
-		return nodeRequeue, notReady(v1alpha1.ReasonNodesNotReady, "joined, but these nodes aren't Ready: %s", strings.Join(nodes, ", ")), nil
+		return nodeRequeue, notReady(v1alpha1.ReasonNodesNotReady, "joined, but these nodes aren't Ready: %s", list(nodes, ", ")), nil
 	}
 	return r.ResyncPeriod, metav1.Condition{
 		Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonReady,
@@ -792,10 +792,9 @@ func (r *HostConfigReconciler) event(ctx context.Context, hc *v1alpha1.HostConfi
 	if run := hc.Status.CurrentRun; run != nil {
 		log = log.WithValues("job", run.JobName)
 	}
-	log.Info(fmt.Sprintf(format, args...), "reason", reason)
-	if r.Recorder != nil {
-		r.Recorder.Eventf(hc, nil, eventType, reason, reason, format, args...)
-	}
+	text := fmt.Sprintf(format, args...)
+	log.Info(text, "reason", reason)
+	record(r.Recorder, hc, eventType, reason, text)
 }
 
 // forNodePool maps a VMNodePool to the HostConfigs that configure its VMs.

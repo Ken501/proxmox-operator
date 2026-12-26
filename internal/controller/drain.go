@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -63,7 +62,7 @@ func (p *pass) drain(ctx context.Context, e *v1alpha1.VMStatus) bool {
 	case left == 0:
 		return true
 	case len(blocked) > 0:
-		e.Message = fmt.Sprintf("draining the Kubernetes node: %d pods left; a PodDisruptionBudget holds %s", left, strings.Join(blocked, ", "))
+		e.Message = fmt.Sprintf("draining the Kubernetes node: %d pods left; a PodDisruptionBudget holds %s", left, list(blocked, ", "))
 	default:
 		e.Message = fmt.Sprintf("draining the Kubernetes node: %d pods left", left)
 	}
