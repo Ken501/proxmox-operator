@@ -12,7 +12,7 @@ would change it. To see those of a published version:
 | `proxmox.url` | required | URL of the Proxmox VE API, for example `https://pve.example.com:8006` |
 | `proxmox.existingSecret` | required | Secret in the release namespace with the keys `tokenID` and `tokenSecret` |
 | `proxmox.caConfigMap` | `""` | ConfigMap whose `ca.crt` key holds the CA of the API's certificate |
-| `proxmox.insecureSkipVerify` | `false` | turn off TLS verification |
+| `proxmox.insecureSkipVerify` | `false` | turn off TLS verification; the operator says so in its log at every start |
 | `proxmox.pool` | `proxmox-operator` | resource pool the operator creates its VMs in, and the only place it looks for them |
 | `proxmox.vmidRange` | `""` | VMIDs for new VMs, `MIN-MAX` (for example `8000-8999`); empty uses Proxmox's next free VMID |
 | `hostConfigs.image` | `docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15` | Ansible image of the Jobs that run [HostConfigs](../concepts/hostconfig.md); it needs `ansible-playbook`, an OpenSSH client and a POSIX shell |
