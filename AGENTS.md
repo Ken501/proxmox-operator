@@ -76,8 +76,9 @@ If a change doesn't meet one of them, don't merge it: say so in the pull request
   the issue. Docs, CI and dependency updates don't need an issue.
 - One topic per pull request. Fixes and features are never in the same one: they get
   different releases.
-- Label both as [docs/development.md](docs/development.md#issues-and-labels) says: the type,
-  each area it touches and, on the pull request, exactly one `release:*` label.
+- Label both as [docs/development.md](docs/development.md#issues-and-labels) says: one type,
+  each area it touches and, on the pull request, exactly one `release:*` label. Don't make up
+  labels.
 - A bug found while working on something else gets its own issue, even if it isn't fixed now.
 - Work so that another agent can go on at any moment, as
   [Planning and handing over](docs/development.md#planning-and-handing-over) says: start from
