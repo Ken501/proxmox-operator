@@ -65,6 +65,7 @@ Read the VMNodePool's `Ready` condition and events.
 | `CloudInitConfigNotReady` | fix the CloudInitConfig first |
 | `LimitReached` | `limits`, no online node, or a wait after a failed clone; the message says which |
 | `NodeNotFound` | a name in `placement.nodes` is wrong |
+| a VM is `Creating` with `waiting for ... to see the disk` | another Proxmox node wrote the disks, and the shared storage doesn't show them yet. It goes on by itself, after two minutes at the latest |
 | `CreateFailed` event | the clone failed. The message is Proxmox's: often a full storage, or a missing `SDN.Use` on the VLAN |
 | `CreateFailed` event with `disk image ... already exists` | an old VM left a disk behind. The operator goes on with another VMID. To free the old one, check that no VM or backup uses the disk, and delete it from the storage |
 
