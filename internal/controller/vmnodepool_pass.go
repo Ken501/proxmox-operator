@@ -310,7 +310,7 @@ func (p *pass) scale(ctx context.Context) {
 			p.limit = msg
 			return
 		}
-		node, err := pickNode(p.nodes, p.nodePool.Spec.Placement.Nodes, p.nodePool.Status.VMs)
+		node, err := pickNode(p.nodes, p.nodePool.Spec.Placement.Nodes, p.nodePool.Status.VMs, p.recentlyFailed())
 		if err != nil {
 			p.limit = err.Error()
 			return
@@ -834,8 +834,33 @@ func (p *pass) fail(ctx context.Context, e v1alpha1.VMStatus, msg string) {
 	p.event(ctx, &e, warning, "CreateFailed", "%s", msg)
 	p.mu.Lock()
 	delete(p.tasks, int(e.VMID))
+	if p.failedNodes[p.nodePool.Name] == nil {
+		p.failedNodes[p.nodePool.Name] = map[string]time.Time{}
+	}
+	p.failedNodes[p.nodePool.Name][e.Node] = p.now()
 	p.mu.Unlock()
 	p.setBackoff()
+}
+
+// recentlyFailed returns the Proxmox nodes where creating a VM of the pool failed within
+// nodeAvoidance, and when.
+func (p *pass) recentlyFailed() map[string]time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	recent := map[string]time.Time{}
+	for node, at := range p.failedNodes[p.nodePool.Name] {
+		if p.now().Sub(at) < nodeAvoidance {
+			recent[node] = at
+		}
+	}
+	return recent
+}
+
+func (p *pass) forgetFailures() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.backoffs, p.nodePool.Name)
+	delete(p.failedNodes, p.nodePool.Name)
 }
 
 // cloneNew starts the clones of the VMs this pass recorded. It reports whether any
