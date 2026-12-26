@@ -103,6 +103,9 @@ A [HostConfig](concepts/hostconfig.md) runs commands as root on other machines.
 - **Host keys.** Without `ssh.knownHosts` any host key is accepted. An attacker who can
   redirect the connection could then receive the playbooks, their variables and the
   bootstrap token. Set `knownHosts` on networks you don't trust.
+- **The right VM.** A VM reports its own address. Before a run changes a VM of a VMNodePool, it
+  checks that the machine at that address has the VM's cloud-init instance ID, so it never
+  configures another machine. This doesn't replace `knownHosts` for machines you list yourself.
 - **Bootstrap tokens.** Each run gets its own. It expires five minutes after the run's
   `timeout` and is deleted when the run ends. The hosts check the cluster's CA by its hash.
 - **Logs.** Ansible's output stays in the Job's log for a day. Set `no_log: true` on tasks
