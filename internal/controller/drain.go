@@ -2,7 +2,10 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -85,9 +88,7 @@ func (p *pass) evictPods(ctx context.Context, node *corev1.Node) (left int, bloc
 	}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		owner := metav1.GetControllerOf(pod)
-		_, static := pod.Annotations[corev1.MirrorPodAnnotationKey]
-		if static || (owner != nil && owner.Kind == "DaemonSet") || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+		if !movable(pod) {
 			continue
 		}
 		left++
@@ -105,6 +106,52 @@ func (p *pass) evictPods(ctx context.Context, node *corev1.Node) (left int, bloc
 		}
 	}
 	return left, blocked, nil
+}
+
+// movable reports whether a pod must leave its node before the node goes: not a DaemonSet's or
+// a static pod, and not one that has ended.
+func movable(pod *corev1.Pod) bool {
+	owner := metav1.GetControllerOf(pod)
+	_, static := pod.Annotations[corev1.MirrorPodAnnotationKey]
+	return !static && (owner == nil || owner.Kind != "DaemonSet") && pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed
+}
+
+// protected returns which of the VMs have DoNotDisruptAnnotation on their Kubernetes node or
+// on a pod that would have to leave it.
+func (p *pass) protected(ctx context.Context, vms []v1alpha1.VMStatus) (map[string]bool, error) {
+	found := map[string]bool{}
+	if p.DrainTimeout <= 0 {
+		return found, nil // the operator has nothing to do with the nodes
+	}
+	var mu sync.Mutex
+	var errs []error
+	inParallel(len(vms), func(i int) {
+		yes, err := p.isProtected(ctx, vms[i].Name)
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			errs = append(errs, err)
+		}
+		found[vms[i].Name] = yes
+	})
+	return found, errors.Join(errs...)
+}
+
+func (p *pass) isProtected(ctx context.Context, name string) (bool, error) {
+	node, err := p.kubeNode(ctx, name)
+	if err != nil || node == nil {
+		return false, err
+	}
+	if isSet(node, v1alpha1.DoNotDisruptAnnotation) {
+		return true, nil
+	}
+	var pods corev1.PodList
+	if err := p.Reader.List(ctx, &pods, client.MatchingFields{"spec.nodeName": name}); err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool {
+		return movable(&pod) && isSet(&pod, v1alpha1.DoNotDisruptAnnotation)
+	}), nil
 }
 
 // deleteNode deletes the Kubernetes node of a VM that is gone, best effort.

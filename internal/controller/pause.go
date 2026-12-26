@@ -20,10 +20,13 @@ const (
 	halfGone   = "being deleted; it goes on when the node pool isn't paused anymore"
 )
 
-// isPaused reports whether the operator only watches obj. Any value but "false" pauses it: a
-// misspelt one must not let the operator go on.
-func isPaused(obj client.Object) bool {
-	v, ok := obj.GetAnnotations()[v1alpha1.PausedAnnotation]
+// isPaused reports whether the operator only watches obj.
+func isPaused(obj client.Object) bool { return isSet(obj, v1alpha1.PausedAnnotation) }
+
+// isSet reports whether obj has an annotation that holds the operator back. Any value but
+// "false" sets it: a misspelt one must not let the operator go on.
+func isSet(obj client.Object, annotation string) bool {
+	v, ok := obj.GetAnnotations()[annotation]
 	return ok && v != "false"
 }
 

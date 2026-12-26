@@ -13,6 +13,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 )
 
 // drainSetup returns a node pool with one Ready VM and the VM's Ready Kubernetes node.
@@ -186,4 +188,89 @@ func TestNodeOfDisappearedVM(t *testing.T) {
 	if !nodeGone(t, node.Name) {
 		t.Error("the node is still there")
 	}
+}
+
+// Scaling down removes nodes with DoNotDisruptAnnotation last, but does remove them.
+func TestScaleDownKeepsProtectedNodes(t *testing.T) {
+	ctx := context.Background()
+	const name = "protect"
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	r.MaxNewVMs, r.Reader = 5, k8sClient
+	cic := readyConfig(t, pve, name+"-config", nil)
+	nodePool := validVMNodePool(name, cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(5))
+	create(t, nodePool)
+	for range 4 {
+		mustReconcile(t, r, name)
+	}
+	r.DrainTimeout = DefaultDrainTimeout
+	np := getNodePool(t, name)
+	protect := map[string]string{v1alpha1.DoNotDisruptAnnotation: "true"}
+	for i := range np.Status.VMs {
+		e := &np.Status.VMs[i]
+		// The last ones are the newest, which go first otherwise.
+		e.CreatedAt = &metav1.Time{Time: time.Now().Add(time.Duration(i-10) * time.Minute)}
+		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: e.Name, Labels: map[string]string{nodePoolLabel: name}}}
+		if i == 4 {
+			node.Annotations = protect
+		}
+		create(t, node)
+	}
+	if err := k8sClient.Status().Update(ctx, &np); err != nil {
+		t.Fatal(err)
+	}
+	vms := np.Status.VMs
+	podOn(t, vms[3].Name, "protect-app", func(p *corev1.Pod) { p.Annotations = protect })
+	podOn(t, vms[2].Name, "protect-daemon", func(p *corev1.Pod) {
+		p.Annotations = protect
+		p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "d", UID: "1", Controller: ptr(true)}}
+	})
+	podOn(t, vms[1].Name, "protect-not", func(p *corev1.Pod) { p.Annotations = map[string]string{v1alpha1.DoNotDisruptAnnotation: "false"} })
+
+	// Without knowing which nodes to keep, nothing is deleted.
+	drainEvents(r)
+	scaleTo(t, name, 2)
+	r.Reader = failingReader{k8sClient}
+	if err := reconcileOnce(t, r, name); err == nil || !strings.Contains(err.Error(), "nodes to keep") {
+		t.Errorf("reconcile = %v, want an error about the nodes to keep", err)
+	}
+	if n := len(ownedVMs(pve)); n != 5 {
+		t.Fatalf("%d VMs, want all 5", n)
+	}
+	r.Reader = k8sClient
+
+	names := func() (out []string) {
+		for _, e := range getNodePool(t, name).Status.VMs {
+			if e.Phase != v1alpha1.VMPhaseDeleting {
+				out = append(out, e.Name)
+			}
+		}
+		return out
+	}
+	for range 3 {
+		mustReconcile(t, r, name)
+	}
+	if got := names(); len(got) != 2 || got[0] != vms[3].Name || got[1] != vms[4].Name {
+		t.Errorf("left: %v, want the protected %s and %s", got, vms[3].Name, vms[4].Name)
+	}
+	if ev := drainEvents(r); strings.Contains(ev, "in spite of") {
+		t.Errorf("events = %s", ev)
+	}
+	scaleTo(t, name, 1)
+	mustReconcile(t, r, name)
+	if got := names(); len(got) != 1 {
+		t.Errorf("left: %v, want one", got)
+	}
+	if ev := drainEvents(r); !strings.Contains(ev, "in spite of "+v1alpha1.DoNotDisruptAnnotation) {
+		t.Errorf("events = %s", ev)
+	}
+}
+
+// failingReader can't list pods.
+type failingReader struct{ client.Reader }
+
+func (failingReader) List(context.Context, client.ObjectList, ...client.ListOption) error {
+	return errProxmoxDown
 }

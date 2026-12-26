@@ -270,7 +270,18 @@ Evicting a pod deletes its `emptyDir` data, as `kubectl drain --delete-emptydir-
 a pod without a controller, such as a Deployment, isn't created again. Set `drainNodes: false`
 to do all this yourself.
 
-When scaling down it removes failed VMs first, then VMs not ready yet, then the newest.
+When scaling down it removes failed VMs first, then VMs not ready yet, then the newest. To keep
+a node for as long as there is another one to remove, for example while a long job runs on it,
+annotate the node, or the pod:
+
+```bash
+kubectl annotate node workers-2hs8c pvekit.dev/do-not-disrupt=true
+```
+
+Any value except `false` counts. It only changes which VMs go: `replicas` is still met, and
+deleting the node pool or draining isn't held up. It needs the Helm value `drainNodes`, which
+gives the operator the permission to look at pods. Pods of DaemonSets, static pods and pods
+that have ended don't protect a node.
 
 A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replaced.
 

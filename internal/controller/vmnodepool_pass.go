@@ -359,9 +359,24 @@ func (p *pass) scale(ctx context.Context) {
 	active := activeVMs(vms)
 
 	if extra := len(active) - desired; extra > 0 {
+		var protected map[string]bool
+		if desired > 0 {
+			var err error
+			if protected, err = p.protected(ctx, vms); err != nil {
+				// Rather no VM is deleted for now than the wrong one.
+				p.errs = append(p.errs, fmt.Errorf("looking for nodes to keep while scaling down: %w", err))
+				return
+			}
+		}
+		rank := func(e v1alpha1.VMStatus) int {
+			if protected[e.Name] {
+				return deletionRank(e) + 3 // after all others
+			}
+			return deletionRank(e)
+		}
 		victims := slices.Clone(active)
 		slices.SortStableFunc(victims, func(a, b int) int {
-			if d := deletionRank(vms[a]) - deletionRank(vms[b]); d != 0 {
+			if d := rank(vms[a]) - rank(vms[b]); d != 0 {
 				return d
 			}
 			return createdAt(vms[b], p.now()).Compare(createdAt(vms[a], p.now())) // newest first
@@ -369,7 +384,11 @@ func (p *pass) scale(ctx context.Context) {
 		for _, i := range victims[:extra] {
 			vms[i].Phase = v1alpha1.VMPhaseDeleting
 			vms[i].Message = "scaling down"
-			p.event(ctx, &vms[i], normal, "ScalingDown", "deleting VM %s (VMID %d)", vms[i].Name, vms[i].VMID)
+			note := ""
+			if protected[vms[i].Name] {
+				note = fmt.Sprintf(" in spite of %s: only protected VMs are left, and replicas is %d", v1alpha1.DoNotDisruptAnnotation, desired)
+			}
+			p.event(ctx, &vms[i], normal, "ScalingDown", "deleting VM %s (VMID %d)%s", vms[i].Name, vms[i].VMID, note)
 		}
 		return
 	}

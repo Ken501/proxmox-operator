@@ -51,3 +51,7 @@ const RerunAnnotation = "pvekit.dev/rerun"
 // PausedAnnotation on any of the resources makes the operator only report on it and change
 // nothing, until the annotation is removed or "false".
 const PausedAnnotation = "pvekit.dev/paused"
+
+// DoNotDisruptAnnotation on a Kubernetes node, or on a pod on it, makes the operator remove
+// other nodes first when it chooses which ones go.
+const DoNotDisruptAnnotation = "pvekit.dev/do-not-disrupt"
