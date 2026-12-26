@@ -1208,6 +1208,16 @@ func TestVMNodePoolLeavesNoISOs(t *testing.T) {
 		t.Errorf("VM = %s, before %s; ISOs = %v", e.Name, old.Name, slices.Collect(maps.Keys(pve.isos)))
 	}
 
+	// Also while the config isn't Ready, for example without its template.
+	setReady(t, cic, false)
+	delete(pve.vms, int(e.VMID))
+	reconcile()
+	if len(pve.isos) != 0 {
+		t.Errorf("ISOs = %v while the config isn't Ready, want none", slices.Collect(maps.Keys(pve.isos)))
+	}
+	setReady(t, cic, true)
+	reconcile()
+
 	// The status says that a VM is being deleted before anything happens to it.
 	var phase v1alpha1.VMPhase
 	pve.onStop = func(int) { phase = getNodePool(t, nodePool.Name).Status.VMs[0].Phase }
