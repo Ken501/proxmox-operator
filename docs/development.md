@@ -63,6 +63,20 @@ make lint        # golangci-lint
 make helm-lint   # lint and render the chart
 ```
 
+## Known vulnerabilities
+
+`make vulncheck` looks for known vulnerabilities in functions that the code really calls. It
+runs on every pull request, and every week together with a scan of the operator's image and the
+default Ansible image, which fails on high and critical ones that an update fixes.
+
+- **It fails:** update the dependency or the image in a pull request of its own.
+- **There is no update, and we aren't affected:** add the vulnerability to `.trivyignore`, with
+  the reason and an end date a few weeks away.
+- **It can be used against a running installation:** [report it privately](../SECURITY.md).
+
+It isn't a required check, so a vulnerability that became known today doesn't hold up an
+unrelated fix. Don't ignore it: it is the next thing to fix.
+
 ## End-to-end tests
 
 There are two. One needs only Docker and runs on every pull request; the other needs a
