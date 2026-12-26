@@ -326,6 +326,84 @@ func TestVMNodePoolCloneFailureBacksOff(t *testing.T) {
 	expectReady(t, getNodePool(t, nodePool.Name), metav1.ConditionTrue, v1alpha1.ReasonReady)
 }
 
+// One Proxmox node where every clone fails doesn't keep the pool from its size.
+func TestVMNodePoolAvoidsFailingNode(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	pve.cloneErr = errors.New("no space left on device")
+	r := newNodePoolReconciler(pve)
+	now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
+	r.Now = func() time.Time { return now }
+	cic := readyConfig(t, pve, "avoid-config", nil)
+	nodePool := validVMNodePool("avoid", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+
+	first, err := pickNode(pveNodes(t, pve), nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pve.badNode = first
+	mustReconcile(t, r, nodePool.Name)
+	if vms := getNodePool(t, nodePool.Name).Status.VMs; len(vms) != 0 {
+		t.Fatalf("status.vms = %+v, want the clone to %s to fail", vms, first)
+	}
+	now = now.Add(minBackoff + time.Second)
+	for range 3 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	got := getNodePool(t, nodePool.Name)
+	if len(got.Status.VMs) != 1 || got.Status.VMs[0].Node == first {
+		t.Fatalf("status.vms = %+v, want one VM on another node than %s", got.Status.VMs, first)
+	}
+	expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
+
+	// Every node failed: the one that failed first is next.
+	nodes := pveNodes(t, pve)
+	failed := map[string]time.Time{}
+	for i, n := range nodes {
+		failed[n.Node] = now.Add(-time.Duration(i) * time.Minute)
+	}
+	last := nodes[len(nodes)-1].Node
+	if n, err := pickNode(nodes, nil, nil, failed); err != nil || n != last {
+		t.Errorf("pickNode = %s, %v; want %s", n, err, last)
+	}
+}
+
+// A node pool that is created again doesn't wait because of the failures of the old one.
+func TestVMNodePoolRecreatedAfterFailure(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	pve.cloneErr = errors.New("no space left on device")
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "recreated-config", nil)
+	for _, want := range []int{1, 2} {
+		nodePool := validVMNodePool("recreated", cic.Name)
+		nodePool.Spec.Replicas = ptr(int32(1))
+		if err := k8sClient.Create(context.Background(), nodePool); err != nil {
+			t.Fatal(err)
+		}
+		mustReconcile(t, r, nodePool.Name)
+		if n := pve.clones(); n != want {
+			t.Errorf("clones = %d, want %d", n, want)
+		}
+		if err := k8sClient.Delete(context.Background(), nodePool); err != nil {
+			t.Fatal(err)
+		}
+		mustReconcile(t, r, nodePool.Name)
+	}
+}
+
+// pveNodes returns the online Proxmox nodes.
+func pveNodes(t *testing.T, pve *fakeProxmox) []proxmox.Resource {
+	t.Helper()
+	nodes, err := pve.Resources(context.Background(), proxmox.ResourceNode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.DeleteFunc(nodes, func(n proxmox.Resource) bool { return n.Status != "online" })
+}
+
 func TestVMNodePoolAdoptsItsVMsOnly(t *testing.T) {
 	pve := newFakeProxmox()
 	r := newNodePoolReconciler(pve)

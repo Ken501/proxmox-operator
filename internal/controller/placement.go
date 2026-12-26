@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
@@ -32,8 +33,9 @@ func ParseVMIDRange(s string) (*VMIDRange, error) {
 }
 
 // pickNode chooses the Proxmox node for a new VM: among the online nodes the node pool
-// allows, the one with the fewest of the node pool's VMs, then the most free memory.
-func pickNode(nodes []proxmox.Resource, allowed []string, vms []v1alpha1.VMStatus) (string, error) {
+// allows, the one with the fewest of the node pool's VMs, then the most free memory. Nodes
+// in failed, where creating a VM failed recently, come last, the oldest failure first.
+func pickNode(nodes []proxmox.Resource, allowed []string, vms []v1alpha1.VMStatus, failed map[string]time.Time) (string, error) {
 	perNode := map[string]int{}
 	for _, vm := range vms {
 		if vm.Phase != v1alpha1.VMPhaseDeleting {
@@ -50,6 +52,10 @@ func pickNode(nodes []proxmox.Resource, allowed []string, vms []v1alpha1.VMStatu
 		return "", errors.New("no allowed Proxmox node is online")
 	}
 	slices.SortFunc(candidates, func(a, b proxmox.Resource) int {
+		// A node that didn't fail has the zero time, which is before any other.
+		if d := failed[a.Node].Compare(failed[b.Node]); d != 0 {
+			return d
+		}
 		if d := perNode[a.Node] - perNode[b.Node]; d != 0 {
 			return d
 		}
