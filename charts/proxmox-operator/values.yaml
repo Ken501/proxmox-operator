@@ -65,7 +65,9 @@ hostConfigs:
   # -- Image of those Jobs, which decides the version of Ansible and its collections. Use your
   # own when your playbooks need more. It needs ansible-playbook, an OpenSSH client and a POSIX
   # shell.
-  image: docker.io/alpine/ansible:2.22.1
+  # The Jobs have your SSH key, so the default names one exact image by its digest. For another
+  # version, set the whole value, for example docker.io/alpine/ansible:2.21.0.
+  image: docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15
   # -- Allow HostConfigs to join machines to this Kubernetes cluster (kubeadmJoin). For that
   # the operator may create and delete, but not read, Secrets in kube-system, where kubeadm
   # keeps its bootstrap tokens. Set it to false when you don't join nodes, to take away that
