@@ -332,7 +332,8 @@ the reason `Paused` before you start. What pausing means for each resource:
 | CloudInitConfig | The node pools that use it create and configure no VMs, and don't start VMs that are powered off. They still delete VMs, and their `Ready` condition says why they wait |
 
 Pausing a VMNodePool doesn't pause its HostConfig, or the other way round. The alert
-`ProxmoxOperatorResourceNotReady` ignores paused resources.
+`ProxmoxOperatorResourceNotReady` ignores paused resources, and a paused VMNodePool sends no
+warnings about VMs that fail or are deleted.
 
 To stop every change of every resource, for example during Proxmox maintenance, stop the operator:
 

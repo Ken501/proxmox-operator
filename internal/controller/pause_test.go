@@ -81,6 +81,9 @@ func TestVMNodePoolPaused(t *testing.T) {
 	if w := writes(pve); len(w) > 0 {
 		t.Fatalf("a paused node pool changed Proxmox: %v", w)
 	}
+	if ev := drainEvents(r); ev != "" {
+		t.Errorf("events of a paused node pool = %s", ev)
+	}
 	c := expectReady(t, got, metav1.ConditionFalse, v1alpha1.ReasonPaused)
 	if !strings.Contains(c.Message, "1/5 VMs ready") || !strings.Contains(c.Message, v1alpha1.PausedAnnotation) {
 		t.Errorf("message = %q", c.Message)
