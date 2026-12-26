@@ -20,7 +20,7 @@ would change it. To see those of a published version:
 | `resyncPeriod` | `5m` | how often objects are checked against Proxmox again when nothing changed in Kubernetes |
 | `maxNewVMs` | `3` | how many VMs of a VMNodePool are created and booted at the same time; use `1` on slow storage |
 | `vmReadyTimeout` | `30m` | how long a VM may take, from its start, to report an address before it counts as `Failed` |
-| `labelNodes` | `true` | keep the [labels](../concepts/vmnodepool.md#kubernetes) of VMs' Kubernetes nodes up to date, such as the Proxmox node a VM runs on, and annotate the nodes with what their VMs were built from |
+| `labelNodes` | `true` | keep the [labels](../concepts/vmnodepool.md#kubernetes) of VMs' Kubernetes nodes up to date, such as the Proxmox node a VM runs on, give the nodes a role, and annotate them with what their VMs were built from |
 | `drainNodes` | `true` | drain a VM's Kubernetes node before the VM is deleted, and delete the Node afterwards; `false` also removes the permissions for it |
 | `drainTimeout` | `10m` | how long the pods may take to leave; then the VM is deleted anyway |
 | `logLevel` | `info` | `error`, `info`, `debug` or `trace`; see [Logs](../operations.md#logs) |
@@ -134,7 +134,7 @@ The chart's ClusterRole lets the operator:
 | `vmnodepools` | get, list, watch, update, patch | read node pools, add and remove the `pvekit.dev/vms` finalizer |
 | `vmnodepools/finalizers`, `hostconfigs/finalizers` | update | the same, and owning Jobs, where the API server checks it |
 | `nodes` | get | whether a joined host's node is Ready |
-| `nodes` | patch | with `labelNodes` or `drainNodes`: the labels and annotations of the VMs' nodes, and cordoning them |
+| `nodes` | patch | with `labelNodes` or `drainNodes`: the labels, role and annotations of the VMs' nodes, and cordoning them |
 | `nodes` | delete | with `drainNodes`: delete the nodes of VMs that are gone |
 | `pods` | list | with `drainNodes`: the pods on those nodes |
 | `pods/eviction` | create | with `drainNodes`: evict them |

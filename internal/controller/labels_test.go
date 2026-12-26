@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 )
@@ -48,7 +50,10 @@ func TestLabelNodes(t *testing.T) {
 	if got[proxmoxNodeLabel] != e.Node || got[configLabel] != "labels-config" || got[cpuLabel] == "" || got[memoryLabel] == "" || got[vmidLabel] == "" {
 		t.Errorf("labels = %v", got)
 	}
-	if want := before + 5; len(got) != want {
+	if _, ok := got[rolePrefix+defaultRole]; !ok {
+		t.Errorf("the node has no role: %v", got)
+	}
+	if want := before + 6; len(got) != want {
 		t.Errorf("%d labels, want %d: %v", len(got), want, got)
 	}
 
@@ -79,5 +84,91 @@ func TestLabelNodes(t *testing.T) {
 	}
 	if got := labels(other.Name); len(got) != 1 {
 		t.Errorf("labels of another node = %v", got)
+	}
+}
+
+// A node gets the pool's role as soon as it exists, and a new one when the pool's role
+// changes. Roles that others gave it stay.
+func TestNodeRole(t *testing.T) {
+	_, r, node := drainSetup(t, "role")
+	r.LabelNodes = true
+	r.ResyncPeriod = 10 * time.Minute
+	now := time.Now()
+	r.Now = func() time.Time { return now }
+	node.Labels[rolePrefix+"storage"] = ""
+	if err := k8sClient.Update(context.Background(), node); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		role *string
+		want string
+	}{
+		{nil, "storage worker"},
+		{ptr("gpu"), "gpu storage"},
+		{ptr(""), "storage"},
+		{ptr("worker"), "storage worker"},
+	} {
+		np := getNodePool(t, "role")
+		np.Spec.Kubernetes = &v1alpha1.KubernetesNode{Role: tc.role}
+		if err := k8sClient.Update(context.Background(), &np); err != nil {
+			t.Fatal(err)
+		}
+		mustReconcile(t, r, "role")
+		var n corev1.Node
+		if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: node.Name}, &n); err != nil {
+			t.Fatal(err)
+		}
+		var roles []string
+		for k := range n.Labels {
+			if role, ok := strings.CutPrefix(k, rolePrefix); ok {
+				roles = append(roles, role)
+			}
+		}
+		slices.Sort(roles)
+		if got := strings.Join(roles, " "); got != tc.want {
+			t.Errorf("role %v: roles = %q, want %q", ptrValue(tc.role), got, tc.want)
+		}
+	}
+}
+
+// A VM without a node is looked at again in the next pass, not only after the resync period.
+func TestNodeRoleAfterJoin(t *testing.T) {
+	_, r, node := drainSetup(t, "role-join")
+	r.LabelNodes = true
+	r.ResyncPeriod = 10 * time.Minute
+	if err := k8sClient.Delete(context.Background(), node); err != nil {
+		t.Fatal(err)
+	}
+	mustReconcile(t, r, "role-join")
+	create(t, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: node.Name, Labels: map[string]string{nodePoolLabel: "role-join"}}})
+	mustReconcile(t, r, "role-join")
+	var n corev1.Node
+	if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: node.Name}, &n); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := n.Labels[rolePrefix+defaultRole]; !ok {
+		t.Errorf("labels = %v, want a role", n.Labels)
+	}
+}
+
+// The kubelet doesn't start when it's told to give itself a role.
+func TestKubeletGetsNoRole(t *testing.T) {
+	got := formatLabels(vmLabels(validVMNodePool("workers", "c"), v1alpha1.VMStatus{Name: "a", Node: "pve1"}, 4, 8192))
+	if strings.Contains(got, rolePrefix) {
+		t.Errorf("labels for the kubelet = %s", got)
+	}
+}
+
+func TestNodeJoined(t *testing.T) {
+	hc := func(ready *bool) *v1alpha1.HostConfig {
+		return &v1alpha1.HostConfig{Status: v1alpha1.HostConfigStatus{Hosts: []v1alpha1.HostStatus{{Name: "a", NodeReady: ready}}}}
+	}
+	for _, tc := range []struct {
+		before, after *bool
+		want          bool
+	}{{nil, nil, false}, {nil, ptr(false), false}, {nil, ptr(true), true}, {ptr(false), ptr(true), true}, {ptr(true), ptr(true), false}, {ptr(true), ptr(false), false}} {
+		if got := nodeJoined.Update(event.UpdateEvent{ObjectOld: hc(tc.before), ObjectNew: hc(tc.after)}); got != tc.want {
+			t.Errorf("from %v to %v = %v", ptrValue(tc.before), ptrValue(tc.after), got)
+		}
 	}
 }

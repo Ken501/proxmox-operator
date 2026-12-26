@@ -99,9 +99,10 @@ drainNodes: true
 drainTimeout: 10m
 
 # -- Keep the operator's labels on the VMs' Kubernetes nodes up to date, such as the Proxmox
-# node a VM runs on, so that you can place pods by them, and annotate the nodes with what their
-# VMs were built from. For that the operator may change nodes. With false, a node keeps the
-# labels it got when it joined, and gets no annotations.
+# node a VM runs on, so that you can place pods by them. Also give the nodes a role (worker, or
+# the VMNodePool's kubernetes.role), and annotate them with what their VMs were built from. For
+# that the operator may change nodes. With false, a node keeps the labels it got when it joined,
+# and gets no role and no annotations.
 labelNodes: true
 
 # -- How much is logged: error (problems only), info (also what the operator does), debug (also

@@ -128,6 +128,16 @@ type Placement struct {
 
 // KubernetesNode sets the labels and taints of the nodes VMs register as.
 type KubernetesNode struct {
+	// Role is the nodes' role, which `kubectl get nodes` shows: `gpu` gives them the
+	// label `node-role.kubernetes.io/gpu`. Defaults to `worker`; `""` gives them none.
+	// Changing it changes the role of the nodes the pool has. `control-plane` and
+	// `master` aren't allowed: they attract pods meant for control plane nodes.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$`
+	// +kubebuilder:validation:XValidation:rule="!(self in ['control-plane', 'master'])",message="control-plane and master are for control plane nodes"
+	// +optional
+	Role *string `json:"role,omitempty"`
+
 	// Labels are added to every node.
 	// +optional
 	Labels map[string]string `json:"labels,omitempty"`

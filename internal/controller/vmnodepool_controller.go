@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -386,6 +387,32 @@ func (r *VMNodePoolReconciler) nodePoolsForConfig(ctx context.Context, obj clien
 	return reqs
 }
 
+// nodePoolOfHostConfig returns the node pool whose VMs a HostConfig configures.
+func nodePoolOfHostConfig(_ context.Context, obj client.Object) []reconcile.Request {
+	ref := obj.(*v1alpha1.HostConfig).Spec.VMNodePoolRef
+	if ref == nil {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: ref.Name}}}
+}
+
+// nodeJoined lets the updates of a HostConfig through that show a host's Kubernetes node
+// Ready for the first time, or again.
+var nodeJoined = predicate.Funcs{
+	CreateFunc:  func(event.CreateEvent) bool { return false },
+	DeleteFunc:  func(event.DeleteEvent) bool { return false },
+	GenericFunc: func(event.GenericEvent) bool { return false },
+	UpdateFunc: func(e event.UpdateEvent) bool {
+		before := map[string]bool{}
+		for _, h := range e.ObjectOld.(*v1alpha1.HostConfig).Status.Hosts {
+			before[h.Name] = ptrValue(h.NodeReady)
+		}
+		return slices.ContainsFunc(e.ObjectNew.(*v1alpha1.HostConfig).Status.Hosts, func(h v1alpha1.HostStatus) bool {
+			return ptrValue(h.NodeReady) && !before[h.Name]
+		})
+	},
+}
+
 // SetupWithManager registers the reconciler.
 func (r *VMNodePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if err := mgr.GetFieldIndexer().IndexField(context.Background(), &v1alpha1.VMNodePool{}, configRefIndex, func(obj client.Object) []string {
@@ -403,6 +430,8 @@ func (r *VMNodePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		))).
 		// A config's status matters too: node pools wait for it to be Ready.
 		Watches(&v1alpha1.CloudInitConfig{}, handler.EnqueueRequestsFromMapFunc(r.nodePoolsForConfig)).
+		// A node that has just joined gets its role and annotations.
+		Watches(&v1alpha1.HostConfig{}, handler.EnqueueRequestsFromMapFunc(nodePoolOfHostConfig), builder.WithPredicates(nodeJoined)).
 		Named("vmnodepool").
 		Complete(quietShutdown(r))
 }
