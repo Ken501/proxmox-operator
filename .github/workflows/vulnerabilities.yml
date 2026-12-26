@@ -25,7 +25,7 @@ jobs:
       image: mirror.gcr.io/library/golang:1.27
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Only fails for vulnerable functions that the code really calls
       - name: govulncheck
@@ -50,7 +50,7 @@ jobs:
     env:
       IMAGE: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Only high and critical ones that an update fixes
       - name: Trivy

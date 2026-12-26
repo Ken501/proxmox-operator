@@ -67,6 +67,11 @@ If a change doesn't meet one of them, don't merge it: say so in the pull request
   `actions/github-script`.
 - `.github/workflows/release.yml` is shared with other repositories and stays
   byte-for-byte identical; don't edit it here.
+- Pin actions to a commit, with the version behind it (`uses: owner/name@<commit> # v1.2.3`).
+  Dependabot updates both.
+- Pin images to a digest (`name:tag@sha256:...`) in the `Dockerfile`, and in jobs that can
+  publish or have secrets. Dependabot doesn't update images in workflows: when you change such
+  a job, look the digest up again with `docker buildx imagetools inspect name:tag`.
 
 ## Issues and pull requests
 
