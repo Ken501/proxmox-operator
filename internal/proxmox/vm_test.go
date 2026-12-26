@@ -112,6 +112,9 @@ func TestVMCalls(t *testing.T) {
 			t.Errorf("power call = %q, %v", task, err)
 		}
 	}
+	if task, err := c.ShutdownVM(ctx, "pve1", 8001, time.Minute); err != nil || task != upid {
+		t.Errorf("ShutdownVM = %q, %v", task, err)
+	}
 
 	want := []string{
 		"GET /api2/json/nodes/pve1/qemu/8001/config",
@@ -120,6 +123,7 @@ func TestVMCalls(t *testing.T) {
 		"POST /api2/json/nodes/pve1/qemu/8001/status/start",
 		"POST /api2/json/nodes/pve1/qemu/8001/status/stop",
 		"DELETE /api2/json/nodes/pve1/qemu/8001 destroy-unreferenced-disks=1",
+		"POST /api2/json/nodes/pve1/qemu/8001/status/shutdown forceStop=1&timeout=60",
 	}
 	for i, r := range *reqs {
 		params := r.form

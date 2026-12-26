@@ -24,6 +24,7 @@ type ProxmoxAPI interface {
 	ResizeDisk(ctx context.Context, node string, vmid int, disk, size string) (string, error)
 	StartVM(ctx context.Context, node string, vmid int) (string, error)
 	StopVM(ctx context.Context, node string, vmid int) (string, error)
+	ShutdownVM(ctx context.Context, node string, vmid int, timeout time.Duration) (string, error)
 	DeleteVM(ctx context.Context, node string, vmid int) (string, error)
 	GuestNetworkInterfaces(ctx context.Context, node string, vmid int) ([]proxmox.GuestInterface, error)
 

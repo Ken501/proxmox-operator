@@ -78,7 +78,9 @@ the Helm value `vmReadyTimeout` if your VMs need longer. Otherwise open the VM's
 Proxmox and check, in this order:
 
 1. **Did it boot?** If not, the template is broken.
-2. **Does it have an address?** `ip addr`. If not, there is no DHCP on that bridge or VLAN.
+2. **Does it have an address?** `ip addr`. If not, there is no DHCP on that bridge or VLAN, or
+   the DHCP server has no free address left. VMs that were powered off, not shut down, keep
+   theirs until the lease expires.
 3. **Did cloud-init finish?** `cloud-init status --long`, and
    `/var/log/cloud-init-output.log`.
 4. **Is the agent running?** `systemctl status qemu-guest-agent`. Installing it needs

@@ -808,6 +808,13 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 		e.Message = fmt.Sprintf("the API token can't read the QEMU guest agent (%v): grant VM.Monitor (Proxmox VE 8) or VM.GuestAgent.Audit (9) on the operator's pool", err)
 	case errors.As(err, &apiErr) && strings.Contains(apiErr.Message, "guest agent is not running"):
 		e.Message = "waiting for the QEMU guest agent to start"
+		since := createdAt(*e, p.now())
+		if e.StartedAt != nil {
+			since = e.StartedAt.Time
+		}
+		if p.now().Sub(since) > addressPatience {
+			e.Message += "; if the VM has booted, check that the DHCP server has a free address for it and that it can install the agent"
+		}
 	case err != nil:
 		e.Message = fmt.Sprintf("waiting for the QEMU guest agent: %v", err)
 	default:
@@ -962,7 +969,7 @@ func (p *pass) refused(vmid int) bool {
 	return p.now().Sub(d.refusals) >= destroyPatience
 }
 
-// deleteVM drains a VM's Kubernetes node, powers the VM off and destroys it. Its ISO is deleted once the VM is gone.
+// deleteVM drains a VM's Kubernetes node, shuts the VM down and destroys it. Its ISO is deleted once the VM is gone.
 func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observedVM) {
 	node, vmid, cfg := obs.res.Node, int(e.VMID), obs.cfg
 	p.busy = true
@@ -1015,7 +1022,14 @@ func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observed
 		if !p.drain(ctx, e) {
 			return
 		}
-		upid, err := p.Proxmox.StopVM(ctx, node, vmid)
+		// Only a guest that shuts down gives its address back to the DHCP server. Without
+		// an address there is nothing to give back.
+		var upid string
+		if len(e.Addresses) > 0 {
+			upid, err = p.Proxmox.ShutdownVM(ctx, node, vmid, shutdownTimeout)
+		} else {
+			upid, err = p.Proxmox.StopVM(ctx, node, vmid)
+		}
 		if !run("stopping the VM", upid, err) {
 			return
 		}

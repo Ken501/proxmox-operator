@@ -39,7 +39,7 @@ and placement, and then keeps the pool's VMs in line with the spec:
    disk, upload a cloud-init ISO and attach it, start the VM, and wait for its QEMU
    guest agent to report its addresses.
 2. **Follow** each VM through its [phases](vmnodepool.md#vm-phases) until it is Ready.
-3. **Delete** VMs above the wanted number: drain their Kubernetes nodes, power them off,
+3. **Delete** VMs above the wanted number: drain their Kubernetes nodes, shut them down,
    destroy them with their disks, and delete their ISOs and Nodes.
 4. **Scale for pending pods** (planned; VMNodePools whose CloudInitConfig joins
    Kubernetes): add VMs for pods that can't be scheduled anywhere, within `limits`, and

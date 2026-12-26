@@ -51,6 +51,12 @@ const (
 	// destroyPatience is how long Proxmox may refuse to destroy a VM before that is an error.
 	// It refuses for a while when Ceph is still removing another disk, for example.
 	destroyPatience = 10 * time.Minute
+	// shutdownTimeout is how long a VM being deleted may take to shut down before it's
+	// powered off.
+	shutdownTimeout = time.Minute
+	// addressPatience is how long the first boot may take before a VM's message names a
+	// missing address as a possible cause.
+	addressPatience = 5 * time.Minute
 	// failedRequeue is how often a node pool with failed VMs is checked again.
 	failedRequeue = 30 * time.Second
 	// minBackoff and maxBackoff bound the wait after a VM couldn't be created.

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // IsNotFound reports whether err says the VM or volume doesn't exist. Proxmox
@@ -179,6 +180,15 @@ func (c *Client) StartVM(ctx context.Context, node string, vmid int) (string, er
 func (c *Client) StopVM(ctx context.Context, node string, vmid int) (string, error) {
 	var upid string
 	err := c.do(ctx, http.MethodPost, vmPath(node, vmid, "/status/stop"), nil, &upid)
+	return upid, err
+}
+
+// ShutdownVM asks the guest to shut down and returns the task. A VM that still runs after
+// timeout is powered off.
+func (c *Client) ShutdownVM(ctx context.Context, node string, vmid int, timeout time.Duration) (string, error) {
+	var upid string
+	params := url.Values{"timeout": {strconv.Itoa(int(timeout.Seconds()))}, "forceStop": {"1"}}
+	err := c.do(ctx, http.MethodPost, vmPath(node, vmid, "/status/shutdown"), params, &upid)
 	return upid, err
 }
 
