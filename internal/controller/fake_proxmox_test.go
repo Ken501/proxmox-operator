@@ -379,6 +379,16 @@ func (f *fakeProxmox) StartVM(_ context.Context, node string, vmid int) (string,
 	return f.power(node, vmid, true)
 }
 
+func (f *fakeProxmox) ShutdownVM(ctx context.Context, node string, vmid int, _ time.Duration) (string, error) {
+	f.mu.Lock()
+	err := f.call("Shutdown %d", vmid)
+	f.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	return f.StopVM(ctx, node, vmid)
+}
+
 func (f *fakeProxmox) StopVM(_ context.Context, node string, vmid int) (string, error) {
 	if f.onStop != nil {
 		f.onStop(vmid)

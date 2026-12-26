@@ -74,7 +74,7 @@ The operator doesn't run a DHCP server or reserve addresses. Your network must p
 | Requirement | Why |
 |---|---|
 | A DHCP server on the workers' VLAN | VMs have no address otherwise, and stay in `Starting` |
-| More free addresses than workers | leave room for VMs that are being replaced: a deleted VM's lease lasts until it expires |
+| More free addresses than workers | leave room for VMs that are being replaced. A VM that shuts down cleanly gives its address back; one that was powered off keeps it until the lease expires |
 | A DHCP range that leaves out every static address | or a worker may take the address of a control plane node or load balancer |
 | Routes and firewall rules from the pods to that VLAN, port 22 | the Jobs log in over SSH |
 | Routes and firewall rules from that VLAN to the API server | the workers join there |

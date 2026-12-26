@@ -288,7 +288,8 @@ To remove a VM the operator:
    pods, except those of DaemonSets, respecting PodDisruptionBudgets. After 10 minutes (Helm
    value `drainTimeout`) it goes on with pods left. It doesn't wait for a node that is
    `NotReady`;
-2. powers the VM off and destroys it with its disks;
+2. shuts the VM down, so that it gives its address back to the DHCP server, and destroys it
+   with its disks. A VM that still runs after a minute is powered off;
 3. deletes its ISO and its Node.
 
 Evicting a pod deletes its `emptyDir` data, as `kubectl drain --delete-emptydir-data` does, and

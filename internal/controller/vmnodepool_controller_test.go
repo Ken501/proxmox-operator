@@ -425,6 +425,7 @@ func TestVMNodePoolVMDeletedDuringPass(t *testing.T) {
 		{"gone-status", "VMStatus %d", false},
 		{"gone-deleting-config", "VMConfig %d", true},
 		{"gone-deleting-status", "VMStatus %d", true},
+		{"gone-deleting-shutdown", "Shutdown %d", true},
 		{"gone-deleting-stop", "Power %d false", true},
 		{"gone-deleting-delete", "DeleteVM %d", true},
 	} {
@@ -1672,5 +1673,69 @@ func TestVMNodePoolBoundedWaits(t *testing.T) {
 	}
 	if len(ownedVMs(pve)) != 0 || len(pve.isos) != 0 {
 		t.Errorf("left behind: VMs %v, %d ISOs", ownedVMs(pve), len(pve.isos))
+	}
+}
+
+// A VM that has an address is shut down before it's destroyed, so that it gives the address
+// back. One that never reported an address is powered off at once.
+func TestVMNodePoolShutsDownVMs(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		agentDown bool
+		shutdowns int
+	}{{"shutdown-ready", false, 1}, {"shutdown-starting", true, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			pve := newFakeProxmox()
+			pve.instantClone, pve.agentDown = true, tc.agentDown
+			r := newNodePoolReconciler(pve)
+			cic := readyConfig(t, pve, tc.name, nil)
+			nodePool := validVMNodePool(tc.name, cic.Name)
+			nodePool.Spec.Replicas = ptr(int32(1))
+			create(t, nodePool)
+			for range 5 {
+				mustReconcile(t, r, tc.name)
+			}
+			got := getNodePool(t, tc.name)
+			if has := len(got.Status.VMs[0].Addresses) > 0; has == tc.agentDown {
+				t.Fatalf("addresses = %v", got.Status.VMs[0].Addresses)
+			}
+			if err := k8sClient.Delete(context.Background(), &got); err != nil {
+				t.Fatal(err)
+			}
+			for range 4 {
+				mustReconcile(t, r, tc.name)
+			}
+			if n := pve.count("Shutdown"); n != tc.shutdowns {
+				t.Errorf("%d shutdowns, want %d", n, tc.shutdowns)
+			}
+			if left := ownedVMs(pve); len(left) != 0 {
+				t.Errorf("left behind: %v", left)
+			}
+		})
+	}
+}
+
+// When a VM stays without an answer for long, its message names a missing address.
+func TestVMNodePoolNamesMissingAddress(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone, pve.agentDown = true, true
+	r := newNodePoolReconciler(pve)
+	now := time.Now()
+	r.Now = func() time.Time { return now }
+	cic := readyConfig(t, pve, "no-address-config", nil)
+	nodePool := validVMNodePool("no-address", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+	for range 5 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	message := func() string { return getNodePool(t, nodePool.Name).Status.VMs[0].Message }
+	if got := message(); got != "waiting for the QEMU guest agent to start" {
+		t.Errorf("message at first = %q", got)
+	}
+	now = now.Add(addressPatience + time.Minute)
+	mustReconcile(t, r, nodePool.Name)
+	if got := message(); !strings.Contains(got, "DHCP") {
+		t.Errorf("message later = %q, want it to name DHCP", got)
 	}
 }
