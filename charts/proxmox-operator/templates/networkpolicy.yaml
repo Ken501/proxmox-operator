@@ -1,0 +1,99 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+{{- if not $np.kubernetesCIDRs }}
+{{- fail "networkPolicy.kubernetesCIDRs is required: the addresses of the control plane nodes, such as 192.0.2.10/32" }}
+{{- end }}
+{{- if not $np.proxmoxCIDRs }}
+{{- fail "networkPolicy.proxmoxCIDRs is required: the addresses that proxmox.url leads to, such as 192.0.2.20/32" }}
+{{- end }}
+{{- $proxmoxPort := regexFind ":[0-9]+$" (urlParse .Values.proxmox.url).host | trimPrefix ":" | default "443" }}
+# The operator: Kubernetes, Proxmox and DNS, and nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "proxmox-operator.selectorLabels" . | nindent 6 }}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    # Health checks and metrics
+    - ports:
+        - port: 8081
+          protocol: TCP
+        {{- if .Values.metrics.enabled }}
+        - port: {{ .Values.metrics.port }}
+          protocol: TCP
+        {{- end }}
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        {{- range $np.kubernetesCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $np.kubernetesPort }}
+          protocol: TCP
+    - to:
+        {{- range $np.proxmoxCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $proxmoxPort }}
+          protocol: TCP
+    {{- if .Values.notifications.enabled }}
+    # The service of the webhook has no fixed addresses.
+    - ports:
+        - port: 443
+          protocol: TCP
+    {{- end }}
+    {{- with $np.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+# The Jobs of HostConfigs: the hosts over SSH, and DNS. Nothing may connect to them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "proxmox-operator.fullname" . }}-hostconfigs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: pvekit.dev/hostconfig
+        operator: Exists
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    {{- if $np.hostCIDRs }}
+    - to:
+        {{- range $np.hostCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        {{- range $np.hostPorts }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- with $np.extraJobEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}

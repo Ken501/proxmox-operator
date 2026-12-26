@@ -111,6 +111,31 @@ A [HostConfig](concepts/hostconfig.md) runs commands as root on other machines.
 - **Logs.** Ansible's output stays in the Job's log for a day. Set `no_log: true` on tasks
   that handle secrets.
 
+## Network
+
+The operator only needs the Kubernetes API, Proxmox and DNS, plus the webhook when notifications
+are on. The Jobs of HostConfigs only need DNS and the hosts over SSH. The chart can enforce that
+with NetworkPolicies:
+
+```yaml
+networkPolicy:
+  enabled: true
+  kubernetesCIDRs: [192.0.2.10/32, 192.0.2.11/32]
+  proxmoxCIDRs: [192.0.2.20/32]
+  hostCIDRs: [198.51.100.0/24]
+```
+
+- **They are off by default**, since only you know the addresses. Without the right ones the
+  operator can't work.
+- **Your network plugin must enforce them.** Calico and Cilium do. Flannel doesn't: there the
+  policies exist, but have no effect, and nothing warns you.
+- **Use the control plane nodes' own addresses**, not the one of the `kubernetes` Service.
+  `kubectl get endpointslices kubernetes` shows them.
+- **DNS is allowed to any address**, since clusters answer it in different places. With
+  notifications on, so is HTTPS, because the service has no fixed addresses.
+- **Incoming:** only health checks and metrics, from anywhere in the cluster. Nothing can connect
+  to the Jobs.
+
 ## The Proxmox token
 
 - **Least privilege.** [Prepare Proxmox](getting-started/proxmox-setup.md) gives the
