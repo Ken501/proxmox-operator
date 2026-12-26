@@ -277,7 +277,8 @@ rebuild them:
   joined are left alone, and your playbooks run again.
 - **Secrets** (the Proxmox token, SSH keys) need your own backup. Include
   `proxmox-operator-hash-key` when you restore HostConfigs with their status: without it, they
-  run once more on every host.
+  run once more on every host. It is also the key of the
+  [hashes that show which VMs are built alike](concepts/vmnodepool.md#kubernetes).
 
 The operator doesn't back up the VMs' disks.
 

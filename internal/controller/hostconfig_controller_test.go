@@ -786,7 +786,7 @@ func TestHostConfigDamagedHashKey(t *testing.T) {
 	r.Namespace = ns.Name
 	key := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: hashKeySecret}, StringData: map[string]string{hashKeyField: "short"}}
 	create(t, key)
-	if _, err := r.hashKey(context.Background()); err == nil || !strings.Contains(err.Error(), "restore it") {
+	if _, err := hashKey(context.Background(), r.Reader, r.Client, r.Namespace); err == nil || !strings.Contains(err.Error(), "restore it") {
 		t.Errorf("err = %v", err)
 	}
 }

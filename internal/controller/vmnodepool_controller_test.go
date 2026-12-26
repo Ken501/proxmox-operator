@@ -674,11 +674,11 @@ func TestVMNodePoolAdoptsItsVMsOnly(t *testing.T) {
 	// A configured, running VM of this node pool whose status was lost, and a look-alike
 	// owned by another cluster.
 	pve.vms[500] = &fakeVM{vmid: 500, node: "pve1", pool: testPool, running: true, cfg: proxmox.VMConfig{
-		"name": "adopt-b2c4d", "tags": "pvekit;adopt", "cores": "2", "memory": "2048", "description": description(testCluster, "adopt"),
+		"name": "adopt-b2c4d", "tags": "pvekit;adopt", "cores": "2", "memory": "2048", "description": description(testCluster, "adopt", nil),
 		"net0": "virtio=BC:24:11:00:01:F4,bridge=vmbr0",
 	}}
 	pve.vms[501] = &fakeVM{vmid: 501, node: "pve2", pool: testPool, running: true, cfg: proxmox.VMConfig{
-		"name": "adopt-x7k2p", "tags": "pvekit;adopt", "description": description("other-cluster", "adopt"),
+		"name": "adopt-x7k2p", "tags": "pvekit;adopt", "description": description("other-cluster", "adopt", nil),
 	}}
 
 	mustReconcile(t, r, nodePool.Name)
@@ -772,6 +772,9 @@ func TestBootDiskAndSizes(t *testing.T) {
 func newNodePoolReconciler(pve *fakeProxmox) *VMNodePoolReconciler {
 	return &VMNodePoolReconciler{
 		Client:    k8sClient,
+		Reader:    k8sClient,
+		Namespace: testNamespace,
+		Version:   "v0.0.0-test",
 		Proxmox:   pve,
 		Recorder:  events.NewFakeRecorder(100),
 		Pool:      testPool,

@@ -29,7 +29,7 @@ rules:
     resources: ["nodes"]
     verbs: ["get"]
   {{- if or .Values.drainNodes .Values.labelNodes }}
-  # Labels of the VMs' nodes, and cordoning them
+  # Labels and annotations of the VMs' nodes, and cordoning them
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["patch"]

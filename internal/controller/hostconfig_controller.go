@@ -280,7 +280,7 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 	}
 	// What makes a host's configuration out of date: not the login or the timeout.
 	_ = enc.Encode([]any{in.playbooks, hc.Spec.Variables, hc.Spec.KubeadmJoin, hc.Annotations[v1alpha1.RerunAnnotation]})
-	key, err := r.hashKey(ctx)
+	key, err := hashKey(ctx, r.Reader, r.Client, r.Namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -294,19 +294,19 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 }
 
 // hashKey returns the key of the configuration hashes, and creates it when it doesn't exist.
-func (r *HostConfigReconciler) hashKey(ctx context.Context) ([]byte, error) {
-	name := types.NamespacedName{Namespace: r.Namespace, Name: hashKeySecret}
+func hashKey(ctx context.Context, reader client.Reader, writer client.Writer, namespace string) ([]byte, error) {
+	name := types.NamespacedName{Namespace: namespace, Name: hashKeySecret}
 	var s corev1.Secret
-	err := r.Reader.Get(ctx, name, &s)
+	err := reader.Get(ctx, name, &s)
 	if apierrors.IsNotFound(err) {
 		key := make([]byte, hashKeySize)
 		_, _ = rand.Read(key) // never fails
 		s = corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: r.Namespace, Name: hashKeySecret, Labels: map[string]string{"app.kubernetes.io/managed-by": "proxmox-operator"}},
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: hashKeySecret, Labels: map[string]string{"app.kubernetes.io/managed-by": "proxmox-operator"}},
 			Data:       map[string][]byte{hashKeyField: key},
 		}
-		if err = r.Create(ctx, &s); apierrors.IsAlreadyExists(err) {
-			err = r.Reader.Get(ctx, name, &s)
+		if err = writer.Create(ctx, &s); apierrors.IsAlreadyExists(err) {
+			err = reader.Get(ctx, name, &s)
 		}
 	}
 	if err != nil {

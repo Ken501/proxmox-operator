@@ -64,7 +64,7 @@ var minMemory = resource.MustParse("16Mi")
 // VMNodePoolReconciler keeps the VMs of each VMNodePool in line with its spec.
 type VMNodePoolReconciler struct {
 	client.Client
-	// Reader reads Kubernetes nodes and their pods past the cache.
+	// Reader reads Kubernetes nodes, their pods and the key of the hashes past the cache.
 	Reader   client.Reader
 	Proxmox  ProxmoxAPI
 	Recorder events.EventRecorder
@@ -87,8 +87,12 @@ type VMNodePoolReconciler struct {
 	// DrainTimeout is how long the pods of a VM's Kubernetes node may take to leave before
 	// the VM is powered off. Zero neither drains nor deletes nodes.
 	DrainTimeout time.Duration
-	// LabelNodes keeps the labels of the VMs' Kubernetes nodes up to date.
+	// LabelNodes keeps the labels and annotations of the VMs' Kubernetes nodes up to date.
 	LabelNodes bool
+	// Namespace is the operator's, with the key of the configuration hashes.
+	Namespace string
+	// Version is the operator's version, which new VMs record.
+	Version string
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
 
@@ -96,7 +100,7 @@ type VMNodePoolReconciler struct {
 	tasks    map[int]vmTask     // VMID → its last task, until it is known to be done
 	isos     map[int]string     // VMID → cloud-init ISO volume, read before deletion
 	destroys map[int]destroy    // VMID → its destruction, until the VM is gone
-	labelled map[int]labelled   // VMID → the last check of its node's labels
+	labelled map[int]labelled   // VMID → the last check of its node's labels and annotations
 	backoffs map[string]backoff // node pool → when creating VMs may be retried
 	// node pool → Proxmox node → when creating a VM there last failed
 	failedNodes map[string]map[string]time.Time

@@ -45,29 +45,36 @@ func vmName(prefix string) string {
 	return prefix + "-" + string(b)
 }
 
-// description is the Proxmox description of a VM the operator creates. The last two
-// lines are how the operator recognises its VMs.
-func description(clusterID, nodePool string) string {
-	return fmt.Sprintf("Managed by proxmox-operator. Don't edit or delete this VM by hand: change or delete the VMNodePool.\n\n%s: %s\n%s: %s\n",
+// description is the Proxmox description of a VM the operator creates. The lines with the
+// cluster and the node pool are how the operator recognises its VMs. The ones of origin,
+// see originKeys, say what the VM was built from.
+func description(clusterID, nodePool string, origin map[string]string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Managed by proxmox-operator. Don't edit or delete this VM by hand: change or delete the VMNodePool.\n\n%s: %s\n%s: %s\n",
 		descCluster, clusterID, descNodePool, nodePool)
+	for _, key := range originKeys {
+		if v := origin[key]; v != "" {
+			fmt.Fprintf(&b, "%s: %s\n", key, v)
+		}
+	}
+	return b.String()
+}
+
+// descriptionValues returns the "key: value" lines of a VM's description.
+func descriptionValues(desc string) map[string]string {
+	values := map[string]string{}
+	for line := range strings.SplitSeq(desc, "\n") {
+		if key, value, ok := strings.Cut(line, ":"); ok {
+			values[strings.TrimSpace(key)] = strings.TrimSpace(value)
+		}
+	}
+	return values
 }
 
 // ownedBy reports whether a VM's description says this cluster's node pool owns it.
 func ownedBy(desc, clusterID, nodePool string) bool {
-	var gotCluster, gotNodePool string
-	for _, line := range strings.Split(desc, "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
-		if !ok {
-			continue
-		}
-		switch strings.TrimSpace(key) {
-		case descCluster:
-			gotCluster = strings.TrimSpace(value)
-		case descNodePool:
-			gotNodePool = strings.TrimSpace(value)
-		}
-	}
-	return gotCluster == clusterID && gotNodePool == nodePool
+	values := descriptionValues(desc)
+	return values[descCluster] == clusterID && values[descNodePool] == nodePool
 }
 
 // isoFile is the file name of a VM's cloud-init ISO.
