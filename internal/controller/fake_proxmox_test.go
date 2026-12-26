@@ -43,6 +43,10 @@ type fakeProxmox struct {
 	onStop  func(vmid int) // called before a VM is stopped
 	oldList bool           // Resources shows running VMs as stopped
 	slow    bool
+	// slowDisks keeps VMs until completeDestroys, and fails to destroy a second one
+	// meanwhile, like Ceph. busyDisks fails destroying VMs in any case.
+	slowDisks, busyDisks bool
+	destroying           map[int]string // VMID → task
 	// startExit, when set, runs with the task that starts a VM and returns its exit status.
 	startExit func(vmid int) string
 	// updateErr fails configuration changes after making them, like a request that
@@ -412,8 +416,28 @@ func (f *fakeProxmox) DeleteVM(_ context.Context, node string, vmid int) (string
 	if v.running {
 		return "", errors.New("VM is running")
 	}
-	delete(f.vms, vmid)
-	return f.task("qmdestroy", node), nil
+	upid := f.task("qmdestroy", node)
+	switch {
+	case f.busyDisks || len(f.destroying) > 0:
+		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: "rbd error: rbd: listing images failed: (2) No such file or directory"}
+	case f.slowDisks:
+		f.tasks[upid] = proxmox.TaskStatus{Status: "running"}
+		f.destroying = map[int]string{vmid: upid}
+	default:
+		delete(f.vms, vmid)
+	}
+	return upid, nil
+}
+
+// completeDestroys finishes destroying a VM on slow disks.
+func (f *fakeProxmox) completeDestroys() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for vmid, upid := range f.destroying {
+		delete(f.vms, vmid)
+		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: "OK"}
+	}
+	f.destroying = nil
 }
 
 func (f *fakeProxmox) GuestNetworkInterfaces(_ context.Context, node string, vmid int) ([]proxmox.GuestInterface, error) {

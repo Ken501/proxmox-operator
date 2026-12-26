@@ -48,6 +48,9 @@ const (
 	taskWait = 10 * time.Second
 	// DefaultVMReadyTimeout is the default of VMReadyTimeout.
 	DefaultVMReadyTimeout = 30 * time.Minute
+	// destroyPatience is how long Proxmox may refuse to destroy a VM before that is an error.
+	// It refuses for a while when Ceph is still removing another disk, for example.
+	destroyPatience = 10 * time.Minute
 	// failedRequeue is how often a node pool with failed VMs is checked again.
 	failedRequeue = 30 * time.Second
 	// minBackoff and maxBackoff bound the wait after a VM couldn't be created.
@@ -92,6 +95,7 @@ type VMNodePoolReconciler struct {
 	mu       sync.Mutex
 	tasks    map[int]vmTask     // VMID → its last task, until it is known to be done
 	isos     map[int]string     // VMID → cloud-init ISO volume, read before deletion
+	destroys map[int]destroy    // VMID → its destruction, until the VM is gone
 	labelled map[int]labelled   // VMID → the last check of its node's labels
 	backoffs map[string]backoff // node pool → when creating VMs may be retried
 	// node pool → Proxmox node → when creating a VM there last failed
@@ -105,6 +109,13 @@ type vmTask struct {
 	upid string
 	// step says what the task does, for messages: "growing the boot disk".
 	step string
+}
+
+// destroy is the destruction of a VM.
+type destroy struct {
+	upid     string              // the last task
+	disks    map[string][]string // the VM's disks by storage
+	refusals time.Time           // when Proxmox first refused it; zero when it didn't
 }
 
 type backoff struct {
@@ -146,6 +157,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		r.failedNodes = map[string]map[string]time.Time{}
 		r.failedVMIDs = map[int]time.Time{}
 		r.unseen = map[int]unseenDisks{}
+		r.destroys = map[int]destroy{}
 	}
 	r.mu.Unlock()
 
