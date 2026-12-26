@@ -407,6 +407,51 @@ func TestVMNodePoolLeftoverDisk(t *testing.T) {
 	}
 }
 
+// Nothing is changed on a new VM before its node sees its disks.
+func TestVMNodePoolWaitsForDisks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(pve *fakeProxmox, now *time.Time)
+		at     string // a message while waiting, or "" for not waiting at all
+		err    error
+	}{
+		"they show up":     {change: func(pve *fakeProxmox, _ *time.Time) { pve.staleStorage = false }, at: "to see the disk local-lvm:vm-"},
+		"they never do":    {change: func(_ *fakeProxmox, now *time.Time) { *now = now.Add(diskWait) }, at: "to see the disk local-lvm:vm-"},
+		"no right to list": {err: &proxmox.APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pve := newFakeProxmox()
+			pve.instantClone, pve.staleStorage, pve.disksErr = true, true, tc.err
+			r := newNodePoolReconciler(pve)
+			now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
+			r.Now = func() time.Time { return now }
+			id := "disks-" + strings.ReplaceAll(name, " ", "-")
+			cic := readyConfig(t, pve, id+"-config", nil)
+			nodePool := validVMNodePool(id, cic.Name)
+			nodePool.Spec.Replicas = ptr(int32(1))
+			create(t, nodePool)
+			for range 3 {
+				mustReconcile(t, r, id)
+			}
+			if tc.at != "" {
+				vms := getNodePool(t, id).Status.VMs
+				if len(vms) != 1 || vms[0].Phase != v1alpha1.VMPhaseCreating || !strings.Contains(vms[0].Message, tc.at) {
+					t.Fatalf("status.vms = %+v, want one waiting for its disks", vms)
+				}
+				for _, c := range pve.calls {
+					if strings.HasPrefix(c, "UpdateVMConfig") || strings.HasPrefix(c, "ResizeDisk") {
+						t.Errorf("%s before the disks were seen", c)
+					}
+				}
+				tc.change(pve, &now)
+			}
+			for range 4 {
+				mustReconcile(t, r, id)
+			}
+			expectReady(t, getNodePool(t, id), metav1.ConditionTrue, v1alpha1.ReasonReady)
+		})
+	}
+}
+
 // A node pool that is created again doesn't wait because of the failures of the old one.
 func TestVMNodePoolRecreatedAfterFailure(t *testing.T) {
 	pve := newFakeProxmox()

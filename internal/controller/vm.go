@@ -105,6 +105,23 @@ func isDiskKey(k string) bool {
 	return false
 }
 
+// ownDisks returns the volumes of a VM's own disks by storage, without CD-ROMs that are
+// ISO images and disks of other VMs.
+func ownDisks(cfg proxmox.VMConfig, vmid int) map[string][]string {
+	disks := map[string][]string{}
+	for k, v := range cfg {
+		if !isDiskKey(k) && k != "efidisk0" && k != "tpmstate0" {
+			continue
+		}
+		volume := volumeOf(v)
+		storage, name, ok := strings.Cut(volume, ":")
+		if ok && strings.Contains(name, fmt.Sprintf("vm-%d-", vmid)) {
+			disks[storage] = append(disks[storage], volume)
+		}
+	}
+	return disks
+}
+
 // bootDisk returns the key and size in bytes of a VM's boot disk.
 func bootDisk(cfg proxmox.VMConfig) (string, int64, error) {
 	var candidates []string
