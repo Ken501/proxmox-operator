@@ -139,6 +139,15 @@ real Proxmox VE, and say in the pull request what you ran and what it showed.
 | VMs, CloudInitConfigs, the Proxmox client | `make e2e` on a real Proxmox VE |
 | draining, labels, replicas, permissions, the chart | an installation in a test cluster, with VMs that join it |
 
+- **Install the pull request's own build.** CI pushes its image and chart, unless it comes from a
+  fork. The chart has the image of the same commit:
+
+  ```sh
+  helm upgrade --install proxmox-operator oci://ghcr.io/ken501/charts/proxmox-operator \
+    --version 0.0.0-pr-<number>-<commit> -n proxmox-operator -f values.yaml
+  ```
+
+  `<commit>` is the first 7 characters. Go back to a released version afterwards.
 - **One small Proxmox is enough,** also one in a VM, if it can run VMs itself. Name its version
   and the kind of storage, but never addresses or host names.
 - **Use a test cluster and a token with
@@ -349,6 +358,7 @@ pushes:
 |---|---|
 | `ghcr.io/ken501/proxmox-operator` | from CI, on every push to a pull request: `pr-<number>` and `pr-<number>-<commit>` |
 | `ghcr.io/ken501/proxmox-operator` | `vX.Y.Z`, `latest`, and on every merge `main` and `sha-<commit>` |
+| `oci://ghcr.io/ken501/charts/proxmox-operator` | from CI, on every push to a pull request: `0.0.0-pr-<number>-<commit>` |
 | `oci://ghcr.io/ken501/charts/proxmox-operator` | `X.Y.Z` (appVersion `vX.Y.Z`) |
 
 The image and chart of a release are [signed](security.md#checking-that-a-release-is-genuine).
