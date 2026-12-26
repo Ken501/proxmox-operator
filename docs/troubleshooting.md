@@ -66,6 +66,7 @@ Read the VMNodePool's `Ready` condition and events.
 | `LimitReached` | `limits`, no online node, or a wait after a failed clone; the message says which |
 | `NodeNotFound` | a name in `placement.nodes` is wrong |
 | `CreateFailed` event | the clone failed. The message is Proxmox's: often a full storage, or a missing `SDN.Use` on the VLAN |
+| `CreateFailed` event with `disk image ... already exists` | an old VM left a disk behind. The operator goes on with another VMID. To free the old one, check that no VM or backup uses the disk, and delete it from the storage |
 
 ## VMs stay in Starting
 

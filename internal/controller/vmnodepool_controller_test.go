@@ -370,6 +370,43 @@ func TestVMNodePoolAvoidsFailingNode(t *testing.T) {
 	}
 }
 
+// A disk image that an old VM left behind blocks its VMID; the pool uses another one.
+func TestVMNodePoolLeftoverDisk(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	next, err := pve.NextID(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pve.leftover = next
+	r := newNodePoolReconciler(pve)
+	now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
+	r.Now = func() time.Time { return now }
+	cic := readyConfig(t, pve, "leftover-config", nil)
+	nodePool := validVMNodePool("leftover", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+	for range 3 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	now = now.Add(minBackoff + time.Second)
+	for range 4 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	got := getNodePool(t, nodePool.Name)
+	if len(got.Status.VMs) != 1 || int(got.Status.VMs[0].VMID) == next {
+		t.Fatalf("status.vms = %+v, want one VM with another VMID than %d", got.Status.VMs, next)
+	}
+	expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
+
+	// It is used again when no other is free.
+	r2 := &VMIDRange{Min: next, Max: next + 1}
+	taken, failed := map[int]bool{next + 1: true}, map[int]bool{next: true}
+	if id, err := allocateVMID(context.Background(), pve, r2, taken, failed); err != nil || id != next {
+		t.Errorf("allocateVMID = %d, %v; want %d", id, err, next)
+	}
+}
+
 // A node pool that is created again doesn't wait because of the failures of the old one.
 func TestVMNodePoolRecreatedAfterFailure(t *testing.T) {
 	pve := newFakeProxmox()
