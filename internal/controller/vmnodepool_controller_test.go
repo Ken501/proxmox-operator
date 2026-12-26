@@ -1620,3 +1620,44 @@ func TestVMNodePoolManyVMsOffline(t *testing.T) {
 		})
 	}
 }
+
+// On slow storage, a node pool with many VMs doesn't hold up the others for each of its tasks.
+func TestVMNodePoolBoundedWaits(t *testing.T) {
+	const vms = 8
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	r.MaxNewVMs = vms
+	now := time.Now()
+	r.Now = func() time.Time { return now }
+	cic := readyConfig(t, pve, "bounded", nil)
+	nodePool := validVMNodePool("bounded", cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(vms))
+	create(t, nodePool)
+	for range 5 {
+		mustReconcile(t, r, nodePool.Name)
+	}
+	got := getNodePool(t, nodePool.Name)
+	expectReady(t, got, metav1.ConditionTrue, v1alpha1.ReasonReady)
+
+	pve.slow = true
+	pve.onWait = func(d time.Duration) { now = now.Add(d) }
+	if err := k8sClient.Delete(context.Background(), &got); err != nil {
+		t.Fatal(err)
+	}
+	start := now
+	mustReconcile(t, r, nodePool.Name)
+	if took := now.Sub(start); took != taskWait {
+		t.Errorf("a pass over %d VMs waited %s for tasks, want %s", vms, took, taskWait)
+	}
+	if n := pve.count("Power"); n != 2*vms {
+		t.Errorf("%d starts and stops, want %d: every VM is stopped in the first pass", n, 2*vms)
+	}
+	for range 2 + vms {
+		pve.completeTasks("OK")
+		mustReconcile(t, r, nodePool.Name)
+	}
+	if len(ownedVMs(pve)) != 0 || len(pve.isos) != 0 {
+		t.Errorf("left behind: VMs %v, %d ISOs", ownedVMs(pve), len(pve.isos))
+	}
+}

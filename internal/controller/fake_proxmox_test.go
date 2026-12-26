@@ -46,7 +46,8 @@ type fakeProxmox struct {
 	// slowDisks keeps VMs until completeDestroys, and fails to destroy a second one
 	// meanwhile, like Ceph. busyDisks fails destroying VMs in any case.
 	slowDisks, busyDisks bool
-	destroying           map[int]string // VMID → task
+	destroying           map[int]string        // VMID → task
+	onWait               func(d time.Duration) // called when a task still runs after waiting for d
 	// startExit, when set, runs with the task that starts a VM and returns its exit status.
 	startExit func(vmid int) string
 	// updateErr fails configuration changes after making them, like a request that
@@ -526,7 +527,7 @@ func (f *fakeProxmox) TaskStatus(_ context.Context, upid string) (proxmox.TaskSt
 	return ts, nil
 }
 
-func (f *fakeProxmox) WaitTask(ctx context.Context, upid string, _ time.Duration) error {
+func (f *fakeProxmox) WaitTask(ctx context.Context, upid string, d time.Duration) error {
 	if upid == "" {
 		return nil
 	}
@@ -535,6 +536,9 @@ func (f *fakeProxmox) WaitTask(ctx context.Context, upid string, _ time.Duration
 		return err
 	}
 	if !ts.Done() {
+		if f.onWait != nil {
+			f.onWait(d)
+		}
 		return fmt.Errorf("waiting for task %s: %w", upid, context.DeadlineExceeded)
 	}
 	return ts.Err()
