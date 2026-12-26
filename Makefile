@@ -2,6 +2,14 @@
 IMG ?= ghcr.io/ken501/proxmox-operator:dev
 # Kubernetes version of the API server the tests run against.
 ENVTEST_K8S_VERSION ?= 1.36
+# Sets KUBEBUILDER_ASSETS to the directory of that API server, which is downloaded when
+# needed. A failed download is tried again.
+ENVTEST_ASSETS = for wait in 5 15 30 60 0; do \
+		KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" && break; \
+		KUBEBUILDER_ASSETS=; sleep $$wait; \
+	done; \
+	[ -n "$$KUBEBUILDER_ASSETS" ] || { echo "The API server for the tests can't be downloaded; see the errors above."; exit 1; }; \
+	export KUBEBUILDER_ASSETS
 
 # Tools are installed into ./bin at these versions.
 LOCALBIN ?= $(CURDIR)/bin
@@ -57,11 +65,11 @@ vulncheck: ## Look for known vulnerabilities that the code is affected by.
 
 .PHONY: test
 test: setup-envtest ## Run the tests against a local API server.
-	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test ./... -coverprofile cover.out
+	@$(ENVTEST_ASSETS); set -x; go test ./... -coverprofile cover.out
 
 .PHONY: e2e
 e2e: setup-envtest ## Run the end-to-end test against a real Proxmox (creates VMs; see docs/development.md).
-	KUBEBUILDER_ASSETS="$$($(SETUP_ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -tags e2e ./test/e2e/ -v -count=1 -timeout 180m
+	@$(ENVTEST_ASSETS); set -x; go test -tags e2e ./test/e2e/ -v -count=1 -timeout 180m
 
 .PHONY: e2e-kind
 e2e-kind: ## Run the HostConfig end-to-end test in kind (needs Docker, kind and Helm).
