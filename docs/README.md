@@ -3,7 +3,8 @@
 proxmox-operator is a Kubernetes operator that creates and manages Proxmox VE virtual
 machines from custom resources. You describe *how* VMs are built once, describe pools of VMs,
 and the operator keeps those pools at their size. It can also configure the VMs with Ansible
-and join them to your cluster. Adding nodes when pods can't be scheduled is planned.
+and join them to your cluster. On request, it adds
+VMs when pods can't be scheduled.
 
 ## Where to start
 
@@ -84,7 +85,8 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | Joining clusters made with other tools, such as kOps | Under consideration |
 | Joining VMs through cloud-init (`CloudInitConfig.spec.kubernetes`) | Planned |
 | Draining and deleting the Node when its VM is deleted | Done |
-| Adding VMs for pending pods, removing empty ones | Planned |
+| Adding VMs for pending pods (off by default) | Done |
+| Removing empty VMs | Planned |
 | Notifications through a webhook, in Discord | Done |
 | High availability: two replicas by default, one active | Done |
 

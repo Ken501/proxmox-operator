@@ -184,11 +184,21 @@ spec:
                 default: 0
                 description: |-
                   Replicas is the number of VMs in the pool: the operator creates and deletes VMs
-                  until it has exactly this many. Planned: adding VMs above this number for pods
-                  that can't be scheduled, up to Limits, and removing them again once they are empty.
+                  until it has exactly this many. With Scaling, it is the smallest number.
                 format: int32
                 minimum: 0
                 type: integer
+              scaling:
+                description: Scaling adds VMs beyond Replicas, up to Limits.
+                properties:
+                  pendingPods:
+                    description: |-
+                      PendingPods adds VMs for pods that the scheduler finds no node for, when they would
+                      fit on a VM of this pool. It needs Limits.MaxVMs, a HostConfig that joins the VMs to
+                      Kubernetes, and the Helm value `scaleForPendingPods`. The VMs stay until PendingPods
+                      is turned off or Limits.MaxVMs is lowered: removing empty ones is planned.
+                    type: boolean
+                type: object
               vm:
                 description: VM is the size of every VM in the pool.
                 properties:
@@ -258,13 +268,17 @@ spec:
             - message: replicas must not exceed limits.maxVMs
               rule: '!has(self.limits) || !has(self.limits.maxVMs) || !has(self.replicas)
                 || self.replicas <= self.limits.maxVMs'
+            - message: scaling.pendingPods needs limits.maxVMs
+              rule: '!has(self.scaling) || !has(self.scaling.pendingPods) || !self.scaling.pendingPods
+                || (has(self.limits) && has(self.limits.maxVMs))'
           status:
             description: VMNodePoolStatus is the observed state of a VMNodePool.
             properties:
               conditions:
                 description: |-
                   Conditions describe the pool's state. `Ready` is true when every VM is Ready
-                  and the pool has at least Replicas VMs.
+                  and the pool has all the VMs it should have. `ScalingForPendingPods` says what
+                  Scaling does.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -323,6 +337,12 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              desiredReplicas:
+                description: |-
+                  DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or
+                  more when pending pods needed them.
+                format: int32
+                type: integer
               observedGeneration:
                 description: ObservedGeneration is the generation the status was computed
                   for.

@@ -138,7 +138,7 @@ func (c *resourceCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	for _, o := range pools.Items {
 		ready("VMNodePool", o.Name, o.Status.Conditions)
-		gauge(desiredDesc, float64(ptrValue(o.Spec.Replicas)), o.Name)
+		gauge(desiredDesc, float64(target(&o)), o.Name)
 		phases := map[v1alpha1.VMPhase]int{
 			v1alpha1.VMPhaseCreating: 0, v1alpha1.VMPhaseStarting: 0, v1alpha1.VMPhaseReady: 0,
 			v1alpha1.VMPhaseFailed: 0, v1alpha1.VMPhaseDeleting: 0,

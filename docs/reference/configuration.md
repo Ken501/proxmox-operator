@@ -21,6 +21,7 @@ would change it. To see those of a published version:
 | `maxNewVMs` | `3` | how many VMs of a VMNodePool are created and booted at the same time; use `1` on slow storage |
 | `vmReadyTimeout` | `30m` | how long a VM may take, from its start, to report an address before it counts as `Failed` |
 | `labelNodes` | `true` | keep the [labels](../concepts/vmnodepool.md#kubernetes) of VMs' Kubernetes nodes up to date, such as the Proxmox node a VM runs on, give the nodes a role, and annotate them with what their VMs were built from |
+| `scaleForPendingPods` | `false` | allow VMNodePools with [`scaling.pendingPods`](../concepts/vmnodepool.md#scaling) to add VMs for pods that can't be scheduled; grants reading the pods of all namespaces |
 | `drainNodes` | `true` | drain a VM's Kubernetes node before the VM is deleted, and delete the Node afterwards; `false` also removes the permissions for it |
 | `drainTimeout` | `10m` | how long the pods may take to leave; then the VM is deleted anyway |
 | `logLevel` | `info` | `error`, `info`, `debug` or `trace`; see [Logs](../operations.md#logs) |
@@ -97,6 +98,7 @@ nodeSelector:
 | `--proxmox-resync-period` | `5m` | see `resyncPeriod` |
 | `--max-new-vms` | `3` | see `maxNewVMs` |
 | `--label-nodes` | `true` | see `labelNodes` |
+| `--scale-for-pending-pods` | `false` | see `scaleForPendingPods` |
 | `--drain-timeout` | `10m` | see `drainTimeout`; `0` is `drainNodes: false` |
 | `--vm-ready-timeout` | `30m` | see `vmReadyTimeout` |
 | `--proxmox-pool` | `proxmox-operator` | see `proxmox.pool` |
@@ -137,6 +139,9 @@ The chart's ClusterRole lets the operator:
 | `nodes` | patch | with `labelNodes` or `drainNodes`: the labels, role and annotations of the VMs' nodes, and cordoning them |
 | `nodes` | delete | with `drainNodes`: delete the nodes of VMs that are gone |
 | `pods` | list | with `drainNodes`: the pods on those nodes |
+| `pods` | list, watch | with `scaleForPendingPods`: the pods that wait for a node, and what the pods on a pool's nodes leave free |
+| `nodes`, `daemonsets` | list | with `scaleForPendingPods`: what a new VM would offer |
+| `persistentvolumeclaims`, `persistentvolumes` | get | with `scaleForPendingPods`: whether a waiting pod's volumes are tied to a node |
 | `pods/eviction` | create | with `drainNodes`: evict them |
 | `cloudinitconfigs/status`, `vmnodepools/status`, `hostconfigs/status` | get, patch, update | report status |
 | `events` (core and `events.k8s.io`) | create, patch | the node pool's events |

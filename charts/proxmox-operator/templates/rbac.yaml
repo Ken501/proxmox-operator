@@ -46,6 +46,21 @@ rules:
     resources: ["pods/eviction"]
     verbs: ["create"]
   {{- end }}
+  {{- if .Values.scaleForPendingPods }}
+  # Which pods wait for a node, and whether they would fit on a new VM
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims", "persistentvolumes"]
+    verbs: ["get"]
+  {{- end }}
   - apiGroups: ["", "events.k8s.io"]
     resources: ["events"]
     verbs: ["create", "patch"]

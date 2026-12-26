@@ -52,6 +52,7 @@ spec:
             - --proxmox-resync-period={{ .Values.resyncPeriod }}
             - --vm-ready-timeout={{ .Values.vmReadyTimeout }}
             - --label-nodes={{ .Values.labelNodes }}
+            - --scale-for-pending-pods={{ .Values.scaleForPendingPods }}
             - --drain-timeout={{ if .Values.drainNodes }}{{ .Values.drainTimeout }}{{ else }}0s{{ end }}
             - --max-new-vms={{ .Values.maxNewVMs }}
             - --proxmox-pool={{ .Values.proxmox.pool }}

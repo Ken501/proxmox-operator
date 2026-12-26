@@ -1,0 +1,460 @@
+package controller
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/workqueue"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/fit"
+)
+
+// Adding VMs for pods that the scheduler can't place.
+
+const (
+	// podSettle is how long a pod must have been unschedulable before it counts. Many find
+	// their place within seconds, for example when a rollout ends. It also bounds how often
+	// new pods start a check.
+	podSettle = 10 * time.Second
+	// nodeSettle is how long a node must have been Ready before its VM no longer counts as
+	// on its way: the scheduler needs a moment to place the waiting pods on it.
+	nodeSettle = time.Minute
+	// demandRequeue is how often pods that keep waiting are looked at again.
+	demandRequeue = 30 * time.Second
+	// maxPodEvents bounds the events about pods in one check, and podEventPause how often
+	// there is one about the same pod.
+	maxPodEvents  = 10
+	podEventPause = 10 * time.Minute
+)
+
+// told is what the last event on a pod that no VM is added for said, and when.
+type told struct {
+	why string
+	at  time.Time
+}
+
+// perVMLabels are the operator's labels that differ between the VMs of a pool.
+var perVMLabels = []string{proxmoxNodeLabel, vmidLabel}
+
+func scalesForPods(np *v1alpha1.VMNodePool) bool {
+	return np.Spec.Scaling != nil && np.Spec.Scaling.PendingPods
+}
+
+// target is how many VMs a node pool should have: its replicas, and what pending pods needed.
+func target(np *v1alpha1.VMNodePool) int {
+	return max(int(ptrValue(np.Spec.Replicas)), int(np.Status.DesiredReplicas))
+}
+
+// candidate is a node pool that can take pending pods.
+type candidate struct {
+	pool  *v1alpha1.VMNodePool
+	shape fit.Shape
+	node  *corev1.Node // what a new VM will be
+	// ready are the nodes of its VMs that have been Ready for nodeSettle.
+	ready  []*corev1.Node
+	coming int // VMs without such a node, also the ones not created yet
+	room   int // how many more VMs the limits allow
+}
+
+// demand raises the number of VMs the node pool should have when pending pods need more. The
+// number is part of the status, which is stored before anything is created: a replica that
+// takes over then doesn't add the VMs a second time.
+func (p *pass) demand(ctx context.Context) {
+	if p.deleting {
+		return
+	}
+	np := p.nodePool
+	if !scalesForPods(np) {
+		np.Status.DesiredReplicas = 0
+		meta.RemoveStatusCondition(&np.Status.Conditions, v1alpha1.ConditionScaling)
+		return
+	}
+	want := target(np)
+	if l := np.Spec.Limits; l != nil && l.MaxVMs != nil {
+		want = min(want, int(*l.MaxVMs))
+	}
+	np.Status.DesiredReplicas = int32(want) //nolint:gosec // at most maxVMs
+	c, err := p.addForPods(ctx)
+	if err != nil {
+		// Without a full picture, the number stays as it is.
+		ctrl.LoggerFrom(ctx).Info("couldn't look for pending pods; trying again", "error", err.Error())
+		c = unknown(v1alpha1.ReasonReadError, "%v", err)
+		p.recheck = demandRequeue
+	}
+	c.Type, c.ObservedGeneration = v1alpha1.ConditionScaling, np.Generation
+	meta.SetStatusCondition(&np.Status.Conditions, c)
+}
+
+func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
+	np := p.nodePool
+	if !p.ScaleForPods {
+		return notReady(v1alpha1.ReasonNotAllowed, "the operator may not read pods: set the Helm value scaleForPendingPods to true"), nil
+	}
+	var configs v1alpha1.HostConfigList
+	if err := p.List(ctx, &configs); err != nil {
+		return metav1.Condition{}, fmt.Errorf("listing HostConfigs: %w", err)
+	}
+	if joinOf(np, configs.Items) == nil {
+		return notReady(v1alpha1.ReasonNotJoined, "no HostConfig joins the VMs to Kubernetes, or it is paused, so new ones couldn't run pods"), nil
+	}
+	pods, err := p.pendingPods(ctx)
+	if err != nil {
+		return metav1.Condition{}, err
+	}
+	if len(pods) == 0 {
+		return metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonActive, Message: "no pods are waiting for a VM"}, nil
+	}
+	p.recheck = demandRequeue
+
+	pools, err := p.candidates(ctx, configs.Items)
+	if err != nil {
+		return metav1.Condition{}, err
+	}
+	var own *candidate
+	var mine []*corev1.Pod
+	left := map[*corev1.Pod]string{}
+	volumes := p.volumes(ctx)
+	for _, pod := range pods {
+		c, why := choose(pools, pod, volumes)
+		switch {
+		case c == nil:
+			left[pod] = why
+		case c.pool.Name == np.Name:
+			own, mine = c, append(mine, pod)
+		}
+	}
+	if len(mine) > 0 {
+		if mine, err = p.withoutPlace(ctx, own, mine, volumes, left); err != nil {
+			return metav1.Condition{}, err
+		}
+	}
+	p.tell(pods, left)
+	if len(mine) == 0 {
+		return metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonActive, Message: "no pods are waiting for a VM of this pool" + describeLeft(left)}, nil
+	}
+
+	vms, without := fit.Pack(own.node, mine, own.coming, own.room)
+	if vms > 0 {
+		np.Status.DesiredReplicas += int32(vms) //nolint:gosec // at most maxVMs
+		text := fmt.Sprintf("adding %d VM(s) for %d pending pod(s), such as %s/%s", vms, len(mine), mine[0].Namespace, mine[0].Name)
+		ctrl.LoggerFrom(ctx).Info(text, "reason", "ScalingUp", "desiredReplicas", np.Status.DesiredReplicas)
+		record(p.Recorder, np, normal, "ScalingUp", text)
+	}
+	if without > 0 {
+		return notReady(v1alpha1.ReasonLimitReached, "%d of %d pending pod(s) need more VMs than the limits allow%s", without, len(mine), describeLeft(left)), nil
+	}
+	return metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonActive, Message: fmt.Sprintf("%d pending pod(s) wait for %d VM(s) that are on their way%s", len(mine), own.coming+vms, describeLeft(left))}, nil
+}
+
+// joinOf returns the HostConfig that joins a node pool's VMs to Kubernetes, nil when none does.
+func joinOf(np *v1alpha1.VMNodePool, configs []v1alpha1.HostConfig) *v1alpha1.HostConfig {
+	for i := range configs {
+		hc := &configs[i]
+		if ref := hc.Spec.VMNodePoolRef; ref != nil && ref.Name == np.Name && hc.Spec.KubeadmJoin != nil && hc.DeletionTimestamp.IsZero() && !isPaused(hc) {
+			return hc
+		}
+	}
+	return nil
+}
+
+// unschedulable returns since when the scheduler has had no place for a pod.
+func unschedulable(pod *corev1.Pod) (since time.Time, ok bool) {
+	if pod.Spec.NodeName != "" || !pod.DeletionTimestamp.IsZero() || pod.Status.Phase != corev1.PodPending {
+		return since, false
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable {
+			return c.LastTransitionTime.Time, true
+		}
+	}
+	return since, false
+}
+
+// pendingPods returns the pods that have been unschedulable for a while.
+func (p *pass) pendingPods(ctx context.Context) ([]*corev1.Pod, error) {
+	var list corev1.PodList
+	if err := p.List(ctx, &list); err != nil {
+		return nil, fmt.Errorf("listing pods: %w", err)
+	}
+	var pods []*corev1.Pod
+	for i := range list.Items {
+		pod := &list.Items[i]
+		since, ok := unschedulable(pod)
+		if !ok {
+			continue
+		}
+		if wait := podSettle - p.now().Sub(since); wait > 0 {
+			p.recheck = podSettle
+			continue
+		}
+		pods = append(pods, pod)
+	}
+	slices.SortFunc(pods, func(a, b *corev1.Pod) int {
+		return cmp.Or(strings.Compare(a.Namespace, b.Namespace), strings.Compare(a.Name, b.Name))
+	})
+	return pods, nil
+}
+
+// candidates returns the node pools that can take pending pods, the ones with the smallest
+// VMs first.
+func (p *pass) candidates(ctx context.Context, configs []v1alpha1.HostConfig) ([]*candidate, error) {
+	var list v1alpha1.VMNodePoolList
+	if err := p.List(ctx, &list); err != nil {
+		return nil, fmt.Errorf("listing VMNodePools: %w", err)
+	}
+	var nodes corev1.NodeList
+	if err := p.Reader.List(ctx, &nodes, client.HasLabels{nodePoolLabel}); err != nil {
+		return nil, fmt.Errorf("listing nodes: %w", err)
+	}
+	var daemons appsv1.DaemonSetList
+	if err := p.Reader.List(ctx, &daemons); err != nil {
+		return nil, fmt.Errorf("listing DaemonSets: %w", err)
+	}
+	var pools []*candidate
+	for i := range list.Items {
+		np := &list.Items[i]
+		usable := usableByStatus(np)
+		if np.Name == p.nodePool.Name {
+			np, usable = p.nodePool, p.problem == nil // newer than the cache
+		}
+		hc := joinOf(np, configs)
+		if !usable || hc == nil || !scalesForPods(np) || isPaused(np) || !np.DeletionTimestamp.IsZero() {
+			continue
+		}
+		pools = append(pools, p.candidate(np, hc, nodes.Items, daemons.Items))
+	}
+	slices.SortFunc(pools, func(a, b *candidate) int {
+		return cmp.Or(cmp.Compare(a.shape.Cores, b.shape.Cores), a.shape.Memory.Cmp(b.shape.Memory), strings.Compare(a.pool.Name, b.pool.Name))
+	})
+	return pools, nil
+}
+
+// usableByStatus reports whether VMs could be created for a node pool when it was last checked.
+func usableByStatus(np *v1alpha1.VMNodePool) bool {
+	if !meta.IsStatusConditionTrue(np.Status.Conditions, v1alpha1.ConditionCloudInitConfigReady) {
+		return false
+	}
+	c := meta.FindStatusCondition(np.Status.Conditions, v1alpha1.ConditionReady)
+	return c != nil && c.Reason != v1alpha1.ReasonInvalidSpec && c.Reason != v1alpha1.ReasonNodeNotFound
+}
+
+func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes []corev1.Node, daemons []appsv1.DaemonSet) *candidate {
+	vm := np.Spec.VM
+	c := &candidate{pool: np, shape: fit.Shape{Cores: vm.Cores, Memory: vm.Memory, Disk: vm.DiskSize, Labels: map[string]string{}, PerVM: perVMLabels, DaemonSets: daemons}}
+	if k := np.Spec.Kubernetes; k != nil {
+		maps.Copy(c.shape.Labels, k.Labels)
+		c.shape.Taints = k.Taints
+	}
+	maps.Copy(c.shape.Labels, hc.Spec.KubeadmJoin.Labels)
+	size := vmLabels(np, v1alpha1.VMStatus{}, vm.Cores, mib(vm.Memory))
+	maps.Copy(c.shape.Labels, size)
+
+	for _, i := range activeVMs(np.Status.VMs) {
+		at := slices.IndexFunc(nodes, func(n corev1.Node) bool {
+			return n.Name == np.Status.VMs[i].Name && n.Labels[nodePoolLabel] == np.Name
+		})
+		if at < 0 || !isNodeReady(&nodes[at]) {
+			continue
+		}
+		node := &nodes[at]
+		if c.shape.Sample == nil && node.Labels[cpuLabel] == size[cpuLabel] && node.Labels[memoryLabel] == size[memoryLabel] {
+			c.shape.Sample = node
+		}
+		if p.now().Sub(readySince(node)) >= nodeSettle {
+			c.ready = append(c.ready, node)
+		}
+	}
+	c.node = c.shape.Node()
+	c.coming = max(0, target(np)-len(c.ready))
+	c.room = room(np)
+	return c
+}
+
+func readySince(node *corev1.Node) time.Time {
+	for _, c := range node.Status.Conditions {
+		if c.Type == corev1.NodeReady {
+			return c.LastTransitionTime.Time
+		}
+	}
+	return time.Time{}
+}
+
+// room returns how many VMs a node pool's limits allow beyond its target.
+func room(np *v1alpha1.VMNodePool) int {
+	l := np.Spec.Limits
+	if l == nil || l.MaxVMs == nil {
+		return 0 // the API server doesn't accept this together with scaling
+	}
+	most := int64(*l.MaxVMs) - int64(target(np))
+	var used v1alpha1.PoolResources
+	if np.Status.Resources != nil {
+		used = *np.Status.Resources
+	}
+	missing := int64(max(0, target(np)-len(activeVMs(np.Status.VMs)))) // counted, but not created yet
+	if l.Cores != nil && np.Spec.VM.Cores > 0 {
+		most = min(most, (int64(*l.Cores)-int64(used.Cores))/int64(np.Spec.VM.Cores)-missing)
+	}
+	if size := np.Spec.VM.Memory.Value(); l.Memory != nil && size > 0 {
+		most = min(most, (l.Memory.Value()-used.Memory.Value())/size-missing)
+	}
+	return int(max(0, most))
+}
+
+// choose returns the first of the pools whose VMs a pod fits on, or why there is none.
+func choose(pools []*candidate, pod *corev1.Pod, volumes fit.Volumes) (*candidate, string) {
+	var why []string
+	for _, c := range pools {
+		err := c.shape.Judge(c.node, pod, volumes)
+		switch {
+		case err != nil:
+			why = append(why, fmt.Sprintf("%s: %v", c.pool.Name, err))
+		case c.room == 0 && c.coming == 0:
+			why = append(why, fmt.Sprintf("%s: its limits allow no more VMs", c.pool.Name))
+		default:
+			return c, ""
+		}
+	}
+	if len(why) == 0 {
+		return nil, "no VMNodePool can add VMs now"
+	}
+	return nil, list(why, "; ")
+}
+
+// withoutPlace returns the pods that don't fit on the pool's nodes as they are now. When a
+// pod fits and waits all the same, the scheduler has a reason that the operator doesn't know,
+// and another VM of the same kind wouldn't help either. These pods go to left.
+func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Pod, volumes fit.Volumes, left map[*corev1.Pod]string) ([]*corev1.Pod, error) {
+	free := make([]*corev1.Node, len(c.ready))
+	errs := make([]error, len(c.ready))
+	inParallel(len(c.ready), func(i int) {
+		var on corev1.PodList
+		errs[i] = p.Reader.List(ctx, &on, client.MatchingFields{"spec.nodeName": c.ready[i].Name})
+		free[i] = fit.Free(c.ready[i], on.Items)
+	})
+	for i, err := range errs {
+		if err != nil {
+			return nil, fmt.Errorf("listing the pods on node %s: %w", c.ready[i].Name, err)
+		}
+	}
+	var without []*corev1.Pod
+	for _, pod := range pods {
+		i := slices.IndexFunc(free, func(n *corev1.Node) bool { return c.shape.Judge(n, pod, volumes) == nil })
+		if i < 0 {
+			without = append(without, pod)
+			continue
+		}
+		left[pod] = fmt.Sprintf("there is room for it on node %s, so another VM wouldn't help; see what the scheduler says", free[i].Name)
+	}
+	return without, nil
+}
+
+// volumes returns a function that finds the volume of a claim, and reads each one once.
+func (p *pass) volumes(ctx context.Context) fit.Volumes {
+	type found struct {
+		pv  *corev1.PersistentVolume
+		err error
+	}
+	known := map[types.NamespacedName]found{}
+	read := func(key types.NamespacedName) (*corev1.PersistentVolume, error) {
+		var pvc corev1.PersistentVolumeClaim
+		if err := p.Reader.Get(ctx, key, &pvc); err != nil || pvc.Spec.VolumeName == "" || pvc.Status.Phase != corev1.ClaimBound {
+			return nil, err
+		}
+		var pv corev1.PersistentVolume
+		if err := p.Reader.Get(ctx, types.NamespacedName{Name: pvc.Spec.VolumeName}, &pv); err != nil {
+			return nil, err
+		}
+		return &pv, nil
+	}
+	return func(pod *corev1.Pod, claim string) (*corev1.PersistentVolume, error) {
+		key := types.NamespacedName{Namespace: pod.Namespace, Name: claim}
+		f, ok := known[key]
+		if !ok {
+			f.pv, f.err = read(key)
+			known[key] = f
+		}
+		return f.pv, f.err
+	}
+}
+
+// describeLeft adds the pods that no VM is added for to a message.
+func describeLeft(left map[*corev1.Pod]string) string {
+	if len(left) == 0 {
+		return ""
+	}
+	why := make([]string, 0, len(left))
+	for pod, reason := range left {
+		why = append(why, fmt.Sprintf("%s/%s: %s", pod.Namespace, pod.Name, reason))
+	}
+	slices.Sort(why)
+	return fmt.Sprintf("; no VM is added for %d other(s): %s", len(left), list(why, "; "))
+}
+
+// tell records an event on each pod that no VM is added for. Another one follows only when
+// the reason has changed.
+func (p *pass) tell(pending []*corev1.Pod, left map[*corev1.Pod]string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := map[types.UID]told{} // without the pods that no longer wait
+	events := 0
+	for _, pod := range pending {
+		last, known := p.told[pod.UID]
+		if why, ok := left[pod]; ok && why != last.why && p.now().Sub(last.at) >= podEventPause && events < maxPodEvents {
+			events++
+			last, known = told{why: why, at: p.now()}, true
+			record(p.Recorder, pod, normal, "NoVMAdded", "no VM is added for this pod: "+why)
+		}
+		if known {
+			now[pod.UID] = last
+		}
+	}
+	p.told = now
+}
+
+// podHandler starts a check of the node pools that scale when a pod can't be scheduled. All
+// pods of the next podSettle share one check.
+func (r *VMNodePoolReconciler) podHandler() handler.EventHandler {
+	look := func(ctx context.Context, obj client.Object, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+		pod, ok := obj.(*corev1.Pod)
+		if !ok {
+			return
+		}
+		if _, waits := unschedulable(pod); !waits {
+			return
+		}
+		var pools v1alpha1.VMNodePoolList
+		if err := r.List(ctx, &pools); err != nil {
+			ctrl.LoggerFrom(ctx).Error(err, "listing the VMNodePools for a pending pod")
+			return
+		}
+		for i := range pools.Items {
+			if scalesForPods(&pools.Items[i]) {
+				q.AddAfter(reconcile.Request{NamespacedName: types.NamespacedName{Name: pools.Items[i].Name}}, podSettle)
+			}
+		}
+	}
+	return handler.Funcs{
+		CreateFunc: func(ctx context.Context, e event.CreateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			look(ctx, e.Object, q)
+		},
+		UpdateFunc: func(ctx context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			look(ctx, e.ObjectNew, q)
+		},
+	}
+}
