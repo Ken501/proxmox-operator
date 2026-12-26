@@ -3,6 +3,31 @@
 proxmox-operator holds an API token that can create and destroy VMs, so it is built to
 run with as little access as possible on both sides: in Kubernetes and in Proxmox.
 
+## Who can do what
+
+The operator connects two systems and configures machines as root, so a mistake in who may use
+it matters more than one in most controllers. This is what each party can reach, what stops
+them, and what is left to you.
+
+| Someone who | can | can't | You |
+|---|---|---|---|
+| may write **HostConfigs** | become root on every host whose SSH key is in the operator's namespace, and read the other Secrets there | read the Proxmox token or the webhook that way | grant it to cluster administrators only |
+| may write **CloudInitConfigs** | run commands as root on every new VM built from one, and use every storage and network the token may use | change VMs that already run | grant it to people who may be root on those VMs |
+| may write **VMNodePools** | create VMs until Proxmox is full, and delete the VMs of any pool | choose a VM or node that isn't the operator's: a node with the same name is left alone | set the token's rights to what you can spare; `limits` in a pool only guard against mistakes, since the same person can change them |
+| is **root in a VM** | report wrong addresses for it, and see everything a HostConfig sends to it, such as files, variables and, while it joins, a bootstrap token | have another machine configured in its place, or fill the operator's memory with its answers | don't give one VM secrets that another one's users mustn't have |
+| is **on the network** between the operator and Proxmox, or the hosts | nothing against Proxmox while its certificate is checked; pose as a host when `ssh.knownHosts` is empty | read or change the connection to a host with a known key | keep `insecureSkipVerify` off, and set `knownHosts` |
+| can write to the **ISO storage** | become root on every VM that boots with one of its ISOs, also one that has run before: cloud-init runs again when the instance ID changes | | use a storage only for this, as in [Prepare Proxmox](getting-started/proxmox-setup.md) |
+| administers **Proxmox** | everything on the VMs: their disks, consoles and memory | | trust them as you trust the VMs' administrators |
+| takes over the **operator** itself, or its ServiceAccount | use the Proxmox token and the SSH keys, evict pods and delete nodes in the whole cluster, delete Secrets in `kube-system`, and create bootstrap tokens, with which a machine can join as a node | read Secrets of other namespaces directly; as a node, it could read those of the pods that run there | treat its namespace like the control plane: few people, no other workloads |
+
+A bootstrap token is the most valuable thing a VM gets to see. Whoever has it can join a machine
+of their own to the cluster until the run ends or the token expires. Don't join VMs whose users
+you don't trust to be nodes.
+
+**Not covered.** The operator doesn't watch what happens inside a VM after its run, doesn't
+separate tenants from each other (all its resources are cluster-wide), and doesn't protect
+against someone who is already an administrator of the cluster or of Proxmox.
+
 ## The operator's pod
 
 With the chart's defaults the pod meets the Kubernetes

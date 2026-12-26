@@ -56,7 +56,7 @@ and join them to your cluster. Adding nodes when pods can't be scheduled is plan
 - [Operations](operations.md): health, metrics, backup, upgrades, rotating credentials.
 - [Troubleshooting](troubleshooting.md): symptoms and fixes.
 - [FAQ](faq.md)
-- [Security](security.md): the pod's security defaults, running as another UID/GID,
+- [Security](security.md): who can do what, the pod's security defaults, running as another UID/GID,
   Pod Security enforcement, and how the Proxmox token is protected.
 
 **Contributing**
