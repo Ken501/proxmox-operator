@@ -243,6 +243,28 @@ For production:
 
 A HostConfig's Job runs on its own: it goes on when the active replica changes.
 
+## How many VMs
+
+The default resources are enough for far more VMs than most clusters have. In a simulation with
+the real operator, 2,000 VMs in 10 pools needed 65 MiB of memory; the limit is 256 MiB.
+
+What takes time is Proxmox's answers. Every `resyncPeriod` (5 minutes), the operator makes about
+two requests for each VM, five at a time. Pools are checked one after another:
+
+| VMs | Proxmox answers in | Time for all pools |
+|---|---|---|
+| 5 pools of 100 | 0.14 s | 30 s |
+| 10 pools of 200 | 0.14 s | 2 min |
+| 5 pools of 20 | 2 s | 1 min 40 s |
+| 5 pools of 100 | 2 s | 7 min |
+
+When this takes longer than `resyncPeriod`, nothing breaks, but changes wait longer. Raise
+`resyncPeriod` then. The metric `proxmox_operator_proxmox_request_duration_seconds` shows how fast
+your Proxmox answers.
+
+These are simulated VMs that already ran. On real clusters, the operator has only been tested with
+a few VMs at a time.
+
 ## Backup and restore
 
 Keep your CloudInitConfigs, VMNodePools and HostConfigs in Git. Nothing else is needed to
