@@ -204,7 +204,7 @@ spec:
 
 It refuses v0.9.15 and older, which have no signature. To see its results before it refuses
 anything, set `validationActions` to `[Audit]`. If you copy the image to a registry of your own,
-copy the signature with it (`cosign copy`) and change `glob`.
+change `glob`, and copy the signature with it: `oras cp -r` does that, `cosign copy` doesn't.
 
 ## Reporting a vulnerability
 
