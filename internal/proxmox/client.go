@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -55,11 +56,13 @@ func NewClient(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("proxmox: parse URL: %w", err)
 	}
-	if u.Scheme != "https" && u.Scheme != "http" {
-		return nil, fmt.Errorf("proxmox: URL %q must start with https://", cfg.URL)
+	// The token must not cross the network unencrypted.
+	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
+		return nil, fmt.Errorf("proxmox: URL %q must start with https://", u.Redacted())
 	}
 	if !strings.Contains(cfg.TokenID, "!") || !strings.Contains(cfg.TokenID, "@") {
-		return nil, fmt.Errorf("proxmox: token ID %q must look like user@realm!token", cfg.TokenID)
+		// Not printed: it's the secret when the two are mixed up.
+		return nil, errors.New("proxmox: the token ID must look like user@realm!token; is it mixed up with the token secret?")
 	}
 	if cfg.TokenSecret == "" {
 		return nil, errors.New("proxmox: token secret is required")
@@ -91,10 +94,20 @@ func NewClient(cfg Config) (*Client, error) {
 	return &Client{
 		base: base,
 		auth: "PVEAPIToken=" + cfg.TokenID + "=" + cfg.TokenSecret,
-		http: &http.Client{Transport: transport, Timeout: timeout},
+		http: &http.Client{
+			Transport: transport, Timeout: timeout,
+			// The API doesn't redirect, and the token must not go anywhere else.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 
 		observe: cfg.Observe,
 	}, nil
+}
+
+// isLoopback reports whether host is this machine.
+func isLoopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || ip != nil && ip.IsLoopback()
 }
 
 // APIError is an error response from the API.

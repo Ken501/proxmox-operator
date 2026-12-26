@@ -40,6 +40,7 @@ The log says `cannot reach the Proxmox VE API`, and resources have the reason
 
 | Error | Cause |
 |---|---|
+| `302` or another `3xx` | the URL leads to something that redirects, for example a proxy's login page. Use the address of the API itself; the operator doesn't follow redirects, to protect the token |
 | `401` | wrong token ID or secret; the ID has the form `user@realm!token` |
 | `403` | the token misses a grant; see [What each grant is for](getting-started/proxmox-setup.md#what-each-grant-is-for) |
 | `x509: certificate signed by unknown authority` | set [`proxmox.caConfigMap`](getting-started/installation.md#self-signed-certificates) |
