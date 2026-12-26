@@ -15,7 +15,7 @@ would change it. To see those of a published version:
 | `proxmox.insecureSkipVerify` | `false` | turn off TLS verification |
 | `proxmox.pool` | `proxmox-operator` | resource pool the operator creates its VMs in, and the only place it looks for them |
 | `proxmox.vmidRange` | `""` | VMIDs for new VMs, `MIN-MAX` (for example `8000-8999`); empty uses Proxmox's next free VMID |
-| `hostConfigs.image` | `docker.io/alpine/ansible:2.22.1` | Ansible image of the Jobs that run [HostConfigs](../concepts/hostconfig.md); it needs `ansible-playbook`, an OpenSSH client and a POSIX shell |
+| `hostConfigs.image` | `docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15` | Ansible image of the Jobs that run [HostConfigs](../concepts/hostconfig.md); it needs `ansible-playbook`, an OpenSSH client and a POSIX shell |
 | `hostConfigs.kubeadmJoin` | `true` | allow `kubeadmJoin`: grants creating and deleting Secrets in `kube-system` and reading `kube-public/cluster-info` |
 | `resyncPeriod` | `5m` | how often objects are checked against Proxmox again when nothing changed in Kubernetes |
 | `maxNewVMs` | `3` | how many VMs of a VMNodePool are created and booted at the same time; use `1` on slow storage |
@@ -95,7 +95,7 @@ nodeSelector:
 | `--proxmox-pool` | `proxmox-operator` | see `proxmox.pool` |
 | `--vmid-range` | `""` | see `proxmox.vmidRange` |
 | `--own-secrets` | `""` | Secrets that HostConfigs can't use, separated by commas; the chart passes the ones of the Proxmox token and the notifications |
-| `--ansible-image` | `docker.io/alpine/ansible:2.22.1` | see `hostConfigs.image` |
+| `--ansible-image` | `docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15` | see `hostConfigs.image` |
 | `--job-scheduling` | `{}` | JSON object with the `nodeSelector` and `tolerations` of HostConfig Jobs; the chart passes its own |
 | `--notifications-type` | `discord` | see `notifications.type` |
 | `--notifications-events` | `failures` | see `notifications.events` |
