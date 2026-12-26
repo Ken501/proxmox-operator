@@ -56,6 +56,7 @@ type pass struct {
 	waited   time.Duration // for tasks, see taskWait
 	limit    string        // why the pool can't grow
 	retryAt  time.Time     // when VMs may be created again after a failure; zero when not waiting
+	recheck  time.Duration // when to look at pending pods again; zero when none wait
 	failures []string      // VMs that failed in this pass
 	errs     []error       // errors that should be retried with backoff
 }
@@ -360,7 +361,7 @@ func (p *pass) scale(ctx context.Context) {
 		}
 		return
 	}
-	desired := int(ptrValue(p.nodePool.Spec.Replicas))
+	desired := target(p.nodePool)
 	active := activeVMs(vms)
 
 	if extra := len(active) - desired; extra > 0 {
@@ -1184,7 +1185,7 @@ func (p *pass) readyCondition() metav1.Condition {
 	if p.deleting {
 		return notReady(v1alpha1.ReasonDeleting, "deleting %d VM(s)", len(vms))
 	}
-	desired := int(ptrValue(p.nodePool.Spec.Replicas))
+	desired := target(p.nodePool)
 	active := activeVMs(vms)
 	ready, deletingCount := 0, len(vms)-len(active)
 	var failed, waiting, offline []string
@@ -1262,6 +1263,9 @@ func (p *pass) result() ctrl.Result {
 		default:
 			return ctrl.Result{RequeueAfter: busyRequeue}
 		}
+	}
+	if p.recheck > 0 {
+		return ctrl.Result{RequeueAfter: min(p.recheck, p.ResyncPeriod)}
 	}
 	return ctrl.Result{RequeueAfter: p.ResyncPeriod}
 }

@@ -12,6 +12,7 @@ import (
 	"go.uber.org/zap/zapcore"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -51,6 +52,7 @@ func main() {
 		ansibleImage string
 		scheduling   string
 		labelNodes   bool
+		scaleForPods bool
 		notifyType   string
 		notifyEvents string
 		notifyFormat string
@@ -61,6 +63,7 @@ func main() {
 	flag.BoolVar(&leaderElect, "leader-elect", false, "Elect a leader, so that only one replica reconciles at a time.")
 	flag.DurationVar(&resyncPeriod, "proxmox-resync-period", 5*time.Minute, "How often objects are checked against Proxmox again when nothing changed in Kubernetes.")
 	flag.BoolVar(&labelNodes, "label-nodes", true, "Keep the labels and annotations of the VMs' Kubernetes nodes up to date.")
+	flag.BoolVar(&scaleForPods, "scale-for-pending-pods", false, "Let VMNodePools with scaling.pendingPods add VMs for pods that can't be scheduled. The operator then reads the pods of all namespaces.")
 	flag.DurationVar(&drainTimeout, "drain-timeout", controller.DefaultDrainTimeout, "How long the pods of a VM's Kubernetes node may take to leave before the VM is deleted. 0 neither drains nor deletes nodes.")
 	flag.DurationVar(&readyTimeout, "vm-ready-timeout", controller.DefaultVMReadyTimeout, "How long a new VM may take to report an address before it counts as failed.")
 	flag.IntVar(&maxNewVMs, "max-new-vms", controller.DefaultMaxNewVMs, "How many VMs of a VMNodePool are created and booted at the same time.")
@@ -122,6 +125,8 @@ func main() {
 		// The operator may only see Jobs in its own namespace.
 		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
 			&batchv1.Job{}: {Namespaces: map[string]cache.Config{namespace: {}}},
+			// Only read with --scale-for-pending-pods, and then only pods without a node.
+			&corev1.Pod{}: {Field: fields.OneTermEqualSelector("spec.nodeName", ""), Transform: cache.TransformStripManagedFields()},
 		}},
 		Logger:                 quietHandover(ctx, ctrl.Log),
 		Scheme:                 scheme,
@@ -192,6 +197,7 @@ func main() {
 		MaxNewVMs:      maxNewVMs,
 		DrainTimeout:   drainTimeout,
 		LabelNodes:     labelNodes,
+		ScaleForPods:   scaleForPods,
 		Namespace:      namespace,
 		Version:        version,
 	}).SetupWithManager(mgr); err != nil {

@@ -45,6 +45,8 @@ spec:
     maxVMs: 5
     cores: 20
     memory: 40Gi
+  scaling:
+    pendingPods: true
   vm:
     cores: 4
     memory: 8Gi
@@ -119,6 +121,17 @@ a VM that would take the pool over one of them, and says which limit stopped it 
 | `maxVMs` | most VMs |
 | `cores` | most CPU cores in total |
 | `memory` | most memory in total |
+
+### `scaling`
+
+| Field | Default | Meaning |
+|---|---|---|
+| `pendingPods` | `false` | add VMs beyond `replicas` for [pods that can't be scheduled](#scaling-for-pending-pods) |
+
+It needs three things: `limits.maxVMs`, so that a mistake can't fill your Proxmox; a
+[HostConfig](hostconfig.md#joining-the-cluster) that joins the pool's VMs to Kubernetes; and the
+Helm value `scaleForPendingPods`, with which the operator may read pods. `replicas` is then the
+smallest number of VMs, and `status.desiredReplicas` the current one.
 
 ### `vm` (required)
 
@@ -240,23 +253,40 @@ scale-down off. Durations combine `h`, `m` and `s`: `1h30m`, `90s`.
 
 ## Scaling for pending pods
 
-> **Status:** planned.
-
-For VMNodePools whose CloudInitConfig joins Kubernetes, the operator watches for pods the
-scheduler can't place (`PodScheduled=False`, reason `Unschedulable`). For each such pod
-it checks whether a new VM of a pool would take it:
+With [`scaling.pendingPods`](#scaling), the operator watches for pods the scheduler can't place
+(`PodScheduled=False`, reason `Unschedulable`). When one has waited for 10 seconds, it checks
+whether a new VM of a pool would take it:
 
 - the pod tolerates the pool's taints;
-- the pod's node selector and required node affinity match the pool's labels;
-- the pod's requests fit in one VM, after the kubelet's reserved resources.
+- its node selector and required node affinity match the labels of the pool's nodes, their role
+  included. This also works while the pool has no node yet;
+- its volumes aren't tied to another node;
+- its requests fit on one VM, next to the DaemonSets that run there. What a VM offers is read
+  from a node of the pool with the same size. Before there is one, it's estimated on the low
+  side: about 10% and 100 MiB of the memory are left out.
 
-It packs the pending pods that fit onto as few new VMs as possible, counting VMs that
-are still starting, and creates them within `limits`. When several pools fit, it picks
-the one with the smallest VMs that hold the largest pod.
+Then it packs the pods onto as few VMs as possible, counts the VMs that are still on their way,
+and adds the rest within `limits`. When several pools fit, the one with the smallest VMs
+gets the pod.
 
-Nodes the operator added are removed once they have run only DaemonSet pods for
-`consolidateAfter`, never taking the pool below `replicas`. Removal cordons and drains
-the node (respecting PodDisruptionBudgets), deletes the Node and then the VM.
+**No VM is added** for a pod when the operator can't tell that it would help:
+
+- with required pod affinity or anti-affinity, topology spread with `DoNotSchedule`, host ports,
+  resource claims, generic ephemeral volumes, or a claim that isn't bound yet;
+- when it selects nodes by host name, `pvekit.dev/proxmox-node` or `pvekit.dev/vmid`;
+- when there is room for it on a node of the pool already: the scheduler then has another
+  reason, and one more VM of the same kind wouldn't change it.
+
+An event on the pod says why (`kubectl describe pod`), and so does the condition
+`ScalingForPendingPods` of the VMNodePool.
+
+How long it takes depends on your storage and on the HostConfig: a VM is cloned, boots, is
+configured and joins. A HostConfig has one run at a time, so VMs that boot during a run join
+with the next one.
+
+> The VMs stay when the pods are gone: removing empty ones isn't built yet. Until then, turn
+> `pendingPods` off to go back to `replicas`, or lower `limits.maxVMs`. The operator drains the
+> nodes it removes.
 
 ## How a VM is created and deleted
 
@@ -403,7 +433,7 @@ the pool's totals, which `limits` are checked against.
 | `CloudInitConfigReady` | True | `Ready` | the CloudInitConfig exists and is Ready |
 | `CloudInitConfigReady` | False | `CloudInitConfigNotFound` | it doesn't exist |
 | `CloudInitConfigReady` | False | `CloudInitConfigNotReady` | it isn't Ready; the message repeats its reason |
-| `Ready` | True | `Ready` | every VM is Ready and the pool has at least `replicas` VMs |
+| `Ready` | True | `Ready` | every VM is Ready and the pool has all the VMs it should have |
 | `Ready` | False | `CloudInitConfigNotFound`, `CloudInitConfigNotReady` | as above |
 | `Ready` | False | `InvalidSpec` | `vm.memory` or `vm.diskSize` isn't a whole number of MiB, or memory is below 16Mi |
 | `Ready` | False | `ProxmoxNodeOffline` | VMs are on a Proxmox node that is offline or doesn't answer. They wait for it, keep their phase and aren't replaced; the other VMs go on |
@@ -414,6 +444,13 @@ the pool's totals, which `limits` are checked against.
 | `Ready` | False | `Deleting` | the node pool is being deleted with its VMs |
 | `Ready` | False | `Paused` | it is [paused](../operations.md#pausing); the rest of the message says how it is otherwise |
 | `Ready` | Unknown | `ProxmoxError` | the API couldn't be reached; retried with backoff |
+| `ScalingForPendingPods` | True | `Active` | the pool adds VMs for pending pods; the message says what is going on |
+| `ScalingForPendingPods` | False | `LimitReached` | pending pods need more VMs than `limits` allow |
+| `ScalingForPendingPods` | False | `NotAllowed` | the Helm value `scaleForPendingPods` is off |
+| `ScalingForPendingPods` | False | `NotJoined` | no HostConfig joins the pool's VMs to Kubernetes, or it is paused |
+| `ScalingForPendingPods` | Unknown | `ReadError` | pods or nodes couldn't be read; tried again |
+
+`ScalingForPendingPods` only exists with `scaling.pendingPods`.
 
 A message names the first ten VMs at most and says how many more there are. `status.vms` has
 the `message` of each VM.
@@ -426,6 +463,7 @@ The API server rejects a VMNodePool when:
 - `cloudInitConfigRef.name` is empty;
 - a name in `vmNames`, or `vmNamePrefix`, isn't a DNS label, or `vmNames` repeats one;
 - `replicas` is negative or above `limits.maxVMs`;
+- `scaling.pendingPods` is `true` without `limits.maxVMs`;
 - `vm.cores` is outside 1–512;
 - `disruption.consolidateAfter` isn't a duration like `5m` or `Never`.
 

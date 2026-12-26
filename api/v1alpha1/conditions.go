@@ -10,6 +10,10 @@ const (
 	// ConditionCloudInitConfigReady is true when a VMNodePool's CloudInitConfig exists
 	// and is Ready.
 	ConditionCloudInitConfigReady = "CloudInitConfigReady"
+
+	// ConditionScaling is true when a VMNodePool can add VMs for pending pods. It only
+	// exists with spec.scaling.pendingPods.
+	ConditionScaling = "ScalingForPendingPods"
 )
 
 // Condition reasons.
@@ -40,6 +44,10 @@ const (
 	ReasonRunError                = "RunError"
 	ReasonHostFailed              = "HostFailed"
 	ReasonNodesNotReady           = "NodesNotReady"
+	ReasonActive                  = "Active"
+	ReasonNotAllowed              = "NotAllowed"
+	ReasonNotJoined               = "NotJoined"
+	ReasonReadError               = "ReadError"
 )
 
 // Finalizer keeps a VMNodePool until its VMs are deleted.

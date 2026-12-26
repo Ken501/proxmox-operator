@@ -5,8 +5,7 @@ planned, roughly in order. It isn't a promise, and there are no dates.
 
 ## Next
 
-- **Scaling for pending pods.** Add VMs when pods can't be scheduled, and remove empty
-  ones, within a VMNodePool's `limits`.
+- **Removing empty VMs** that were added for pending pods.
 
 ## Later
 

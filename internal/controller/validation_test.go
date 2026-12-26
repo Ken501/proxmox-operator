@@ -106,6 +106,15 @@ func TestVMNodePoolValidation(t *testing.T) {
 			wantErr: "replicas must not exceed limits.maxVMs",
 		},
 		{
+			name:    "scaling without maxVMs",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Scaling = &v1alpha1.Scaling{PendingPods: true} },
+			wantErr: "scaling.pendingPods needs limits.maxVMs",
+		},
+		{
+			name:   "scaling turned off without maxVMs",
+			mutate: func(s *v1alpha1.VMNodePoolSpec) { s.Scaling = &v1alpha1.Scaling{} },
+		},
+		{
 			name:    "negative replicas",
 			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Replicas = ptr(int32(-1)) },
 			wantErr: "spec.replicas",

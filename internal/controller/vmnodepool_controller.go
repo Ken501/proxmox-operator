@@ -96,6 +96,9 @@ type VMNodePoolReconciler struct {
 	DrainTimeout time.Duration
 	// LabelNodes keeps the labels and annotations of the VMs' Kubernetes nodes up to date.
 	LabelNodes bool
+	// ScaleForPods lets node pools with spec.scaling.pendingPods add VMs for pods that can't
+	// be scheduled. For that the operator reads the pods of all namespaces.
+	ScaleForPods bool
 	// Namespace is the operator's, with the key of the configuration hashes.
 	Namespace string
 	// Version is the operator's version, which new VMs record.
@@ -111,7 +114,8 @@ type VMNodePoolReconciler struct {
 	backoffs map[string]backoff // node pool → when creating VMs may be retried
 	// node pool → Proxmox node → when creating a VM there last failed
 	failedNodes map[string]map[string]time.Time
-	failedVMIDs map[int]time.Time // VMID → when creating a VM with it last failed
+	told        map[types.UID]told // pending pod → the last event about it
+	failedVMIDs map[int]time.Time  // VMID → when creating a VM with it last failed
 	unseen      map[int]unseenDisks
 }
 
@@ -204,6 +208,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, errors.Join(err, r.patchStatus(ctx, &nodePool, base))
 	}
 	p.sync(ctx)
+	p.demand(ctx)
 	p.scale(ctx)
 	if deletes(nodePool.Status.VMs, base.Status.VMs) {
 		// Stored before anything is deleted: another replica that takes over in the middle
@@ -420,7 +425,7 @@ func (r *VMNodePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}); err != nil {
 		return err
 	}
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		// Status updates don't change the generation, so they don't trigger a pass.
 		// A node pool being deleted always does, so its VMs are deleted promptly.
 		For(&v1alpha1.VMNodePool{}, builder.WithPredicates(predicate.Or[client.Object](
@@ -432,8 +437,11 @@ func (r *VMNodePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&v1alpha1.CloudInitConfig{}, handler.EnqueueRequestsFromMapFunc(r.nodePoolsForConfig)).
 		// A node that has just joined gets its role and annotations.
 		Watches(&v1alpha1.HostConfig{}, handler.EnqueueRequestsFromMapFunc(nodePoolOfHostConfig), builder.WithPredicates(nodeJoined)).
-		Named("vmnodepool").
-		Complete(quietShutdown(r))
+		Named("vmnodepool")
+	if r.ScaleForPods {
+		b = b.Watches(&corev1.Pod{}, r.podHandler())
+	}
+	return b.Complete(quietShutdown(r))
 }
 
 // eventTypes for readability at call sites.

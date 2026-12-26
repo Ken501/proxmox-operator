@@ -41,9 +41,9 @@ and placement, and then keeps the pool's VMs in line with the spec:
 2. **Follow** each VM through its [phases](vmnodepool.md#vm-phases) until it is Ready.
 3. **Delete** VMs above the wanted number: drain their Kubernetes nodes, shut them down,
    destroy them with their disks, and delete their ISOs and Nodes.
-4. **Scale for pending pods** (planned; VMNodePools whose CloudInitConfig joins
-   Kubernetes): add VMs for pods that can't be scheduled anywhere, within `limits`, and
-   remove VMs that have been empty for `consolidateAfter`.
+4. **[Scale for pending pods](vmnodepool.md#scaling-for-pending-pods)**, for VMNodePools that
+   ask for it: add VMs for pods that can't be scheduled anywhere, within `limits`. Removing
+   VMs that have been empty for `consolidateAfter` is planned.
 
 **HostConfig controller.** Works out which hosts are new or out of date, runs Ansible on
 them in a Job, and records each host's result. See

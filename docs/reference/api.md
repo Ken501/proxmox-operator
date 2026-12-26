@@ -473,6 +473,22 @@ _Appears in:_
 | `knownHosts` _string_ | KnownHosts are the hosts' public keys, in the format of an OpenSSH known_hosts<br />file. When set, hosts whose key is missing or different are refused. When unset,<br />any host key is accepted, which doesn't protect against an impersonated host. |  | Optional: \{\} <br /> |
 
 
+#### Scaling
+
+
+
+Scaling adds VMs to a pool beyond its Replicas.
+
+
+
+_Appears in:_
+- [VMNodePoolSpec](#vmnodepoolspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `pendingPods` _boolean_ | PendingPods adds VMs for pods that the scheduler finds no node for, when they would<br />fit on a VM of this pool. It needs Limits.MaxVMs, a HostConfig that joins the VMs to<br />Kubernetes, and the Helm value `scaleForPendingPods`. The VMs stay until PendingPods<br />is turned off or Limits.MaxVMs is lowered: removing empty ones is planned. |  | Optional: \{\} <br /> |
+
+
 #### TemplateRef
 
 
@@ -558,10 +574,11 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `cloudInitConfigRef` _[CloudInitConfigReference](#cloudinitconfigreference)_ | CloudInitConfigRef names the CloudInitConfig the VMs are built from. |  |  |
-| `replicas` _integer_ | Replicas is the number of VMs in the pool: the operator creates and deletes VMs<br />until it has exactly this many. Planned: adding VMs above this number for pods<br />that can't be scheduled, up to Limits, and removing them again once they are empty. | 0 | Minimum: 0 <br />Optional: \{\} <br /> |
+| `replicas` _integer_ | Replicas is the number of VMs in the pool: the operator creates and deletes VMs<br />until it has exactly this many. With Scaling, it is the smallest number. | 0 | Minimum: 0 <br />Optional: \{\} <br /> |
 | `vmNames` _string array_ | VMNames are names for the pool's VMs, for example `worker-4`. A new VM takes the<br />first name in the list that no VM has; when all are taken, it gets a generated<br />name. A VM keeps its name for life: changing the list only affects new VMs. |  | MaxItems: 200 <br />items:MaxLength: 63 <br />items:Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br />Optional: \{\} <br /> |
 | `vmNamePrefix` _string_ | VMNamePrefix starts the generated names, which are the prefix, `-` and five<br />random characters: `worker` gives `worker-7xk2p`. Defaults to the VMNodePool's<br />name. Changing it only affects new VMs. |  | MaxLength: 57 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br />Optional: \{\} <br /> |
 | `limits` _[Limits](#limits)_ | Limits cap the pool's total size. The operator never creates a VM that would<br />take the pool over any of them. |  | Optional: \{\} <br /> |
+| `scaling` _[Scaling](#scaling)_ | Scaling adds VMs beyond Replicas, up to Limits. |  | Optional: \{\} <br /> |
 | `vm` _[VMSpec](#vmspec)_ | VM is the size of every VM in the pool. |  |  |
 | `placement` _[Placement](#placement)_ | Placement chooses the Proxmox nodes the VMs run on. |  | Optional: \{\} <br /> |
 | `kubernetes` _[KubernetesNode](#kubernetesnode)_ | Kubernetes sets the labels and taints of the nodes the VMs register as. It<br />only applies when the CloudInitConfig joins VMs to Kubernetes. |  | Optional: \{\} <br /> |
@@ -583,9 +600,10 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `replicas` _integer_ | Replicas is the number of VMs in the pool, in any phase. |  | Optional: \{\} <br /> |
 | `readyReplicas` _integer_ | ReadyReplicas is the number of VMs in the Ready phase. |  | Optional: \{\} <br /> |
+| `desiredReplicas` _integer_ | DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or<br />more when pending pods needed them. |  | Optional: \{\} <br /> |
 | `resources` _[PoolResources](#poolresources)_ | Resources are the resources the pool's VMs have in total; Limits are checked<br />against them. |  | Optional: \{\} <br /> |
 | `vms` _[VMStatus](#vmstatus) array_ | VMs are the pool's VMs. |  | Optional: \{\} <br /> |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has at least Replicas VMs. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
 
 

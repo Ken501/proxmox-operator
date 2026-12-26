@@ -50,7 +50,7 @@ var evictionThreshold = resource.MustParse("100Mi")
 // Node returns the Kubernetes node that a new VM of this shape will be, before any pending
 // pod runs on it. It has no name, and its allocatable resources are what is left for pods.
 func (s Shape) Node() *corev1.Node {
-	labels := map[string]string{corev1.LabelOSStable: "linux"}
+	labels := map[string]string{corev1.LabelOSStable: "linux", corev1.LabelArchStable: "amd64"} // what Proxmox VE runs on
 	var free corev1.ResourceList
 	if s.Sample != nil {
 		maps.Copy(labels, s.Sample.Labels)
@@ -73,14 +73,32 @@ func (s Shape) Node() *corev1.Node {
 		if admits(node, pod) != nil {
 			continue
 		}
-		for name, q := range requests(pod) {
-			if left, ok := free[name]; ok {
-				left.Sub(q)
-				free[name] = left
-			}
-		}
+		take(free, pod)
 	}
 	return node
+}
+
+// Free returns a node as it is now, with only what the pods on it leave free as allocatable.
+func Free(node *corev1.Node, pods []corev1.Pod) *corev1.Node {
+	node = node.DeepCopy()
+	free := node.Status.Allocatable
+	for i := range pods {
+		if phase := pods[i].Status.Phase; phase == corev1.PodSucceeded || phase == corev1.PodFailed {
+			continue
+		}
+		take(free, &pods[i])
+	}
+	return node
+}
+
+// take subtracts what a pod requests.
+func take(free corev1.ResourceList, pod *corev1.Pod) {
+	for name, q := range requests(pod) {
+		if left, ok := free[name]; ok {
+			left.Sub(q)
+			free[name] = left
+		}
+	}
 }
 
 // estimate returns what a VM offers to pods, rather too little than too much: the kernel

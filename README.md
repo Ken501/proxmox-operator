@@ -6,8 +6,8 @@ virtual machines from custom resources, inspired by [Karpenter](https://karpente
 You describe once how VMs are built (a template, storage, network and cloud-init) in a
 **CloudInitConfig**, and pools of VMs in **VMNodePools**. The operator keeps each pool at
 its size. A **HostConfig** configures those VMs, or any other machine, over SSH with
-Ansible, and joins them to your cluster with kubeadm. Adding nodes when pods can't be
-scheduled, and removing empty ones, is planned.
+Ansible, and joins them to your cluster with kubeadm. On request, it adds VMs when
+pods can't be scheduled; removing empty ones is planned.
 
 ```yaml
 apiVersion: pvekit.dev/v1alpha1

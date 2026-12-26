@@ -8,13 +8,13 @@ import (
 
 // VMNodePoolSpec describes a pool of identical Proxmox VMs.
 // +kubebuilder:validation:XValidation:rule="!has(self.limits) || !has(self.limits.maxVMs) || !has(self.replicas) || self.replicas <= self.limits.maxVMs",message="replicas must not exceed limits.maxVMs"
+// +kubebuilder:validation:XValidation:rule="!has(self.scaling) || !has(self.scaling.pendingPods) || !self.scaling.pendingPods || (has(self.limits) && has(self.limits.maxVMs))",message="scaling.pendingPods needs limits.maxVMs"
 type VMNodePoolSpec struct {
 	// CloudInitConfigRef names the CloudInitConfig the VMs are built from.
 	CloudInitConfigRef CloudInitConfigReference `json:"cloudInitConfigRef"`
 
 	// Replicas is the number of VMs in the pool: the operator creates and deletes VMs
-	// until it has exactly this many. Planned: adding VMs above this number for pods
-	// that can't be scheduled, up to Limits, and removing them again once they are empty.
+	// until it has exactly this many. With Scaling, it is the smallest number.
 	// +kubebuilder:default=0
 	// +kubebuilder:validation:Minimum=0
 	// +optional
@@ -42,6 +42,10 @@ type VMNodePoolSpec struct {
 	// take the pool over any of them.
 	// +optional
 	Limits *Limits `json:"limits,omitempty"`
+
+	// Scaling adds VMs beyond Replicas, up to Limits.
+	// +optional
+	Scaling *Scaling `json:"scaling,omitempty"`
 
 	// VM is the size of every VM in the pool.
 	VM VMSpec `json:"vm"`
@@ -84,6 +88,16 @@ type Limits struct {
 	// Memory is the most memory the pool's VMs may have in total.
 	// +optional
 	Memory *resource.Quantity `json:"memory,omitempty"`
+}
+
+// Scaling adds VMs to a pool beyond its Replicas.
+type Scaling struct {
+	// PendingPods adds VMs for pods that the scheduler finds no node for, when they would
+	// fit on a VM of this pool. It needs Limits.MaxVMs, a HostConfig that joins the VMs to
+	// Kubernetes, and the Helm value `scaleForPendingPods`. The VMs stay until PendingPods
+	// is turned off or Limits.MaxVMs is lowered: removing empty ones is planned.
+	// +optional
+	PendingPods bool `json:"pendingPods,omitempty"`
 }
 
 // VMSpec is the size and hardware of a VM.
@@ -240,6 +254,11 @@ type VMNodePoolStatus struct {
 	// +optional
 	ReadyReplicas int32 `json:"readyReplicas"`
 
+	// DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or
+	// more when pending pods needed them.
+	// +optional
+	DesiredReplicas int32 `json:"desiredReplicas,omitempty"`
+
 	// Resources are the resources the pool's VMs have in total; Limits are checked
 	// against them.
 	// +optional
@@ -252,7 +271,8 @@ type VMNodePoolStatus struct {
 	VMs []VMStatus `json:"vms,omitempty"`
 
 	// Conditions describe the pool's state. `Ready` is true when every VM is Ready
-	// and the pool has at least Replicas VMs.
+	// and the pool has all the VMs it should have. `ScalingForPendingPods` says what
+	// Scaling does.
 	// +listType=map
 	// +listMapKey=type
 	// +optional

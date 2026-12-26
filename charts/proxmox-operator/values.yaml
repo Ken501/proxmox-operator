@@ -105,6 +105,12 @@ drainTimeout: 10m
 # and gets no role and no annotations.
 labelNodes: true
 
+# -- Allow VMNodePools to add VMs for pods that can't be scheduled. Each VMNodePool still has to
+# ask for it with scaling.pendingPods, and to set limits.maxVMs. For that the operator may read
+# the pods of all namespaces, with their environment variables, and nodes, DaemonSets and
+# volumes. Leave it off when your pools have a fixed size, to do without these permissions.
+scaleForPendingPods: false
+
 # -- How much is logged: error (problems only), info (also what the operator does), debug (also
 # each step of a VM and each change in Proxmox), or trace (also every other request to Proxmox,
 # which is a lot). Use debug or trace for a while to look into a problem.
