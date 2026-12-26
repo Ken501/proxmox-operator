@@ -42,13 +42,14 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # signs as this workflow, without a key
     defaults:
       run:
         shell: bash
     steps:
       - name: Install the tools
         shell: sh
-        run: apk add --no-cache bash git helm
+        run: apk add --no-cache bash cosign git helm jq
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,7 +81,9 @@ jobs:
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
+      # With a list of what is inside (SBOM) and of how it was built (provenance)
       - name: Build and push the image
+        id: image
         env:
           TAG: ${{ steps.release.outputs.tag }}
           SHA: ${{ steps.release.outputs.sha }}
@@ -99,17 +102,38 @@ jobs:
             fi
           fi
           docker buildx create --name "publish-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --use --driver-opt image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-          docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="$version" "${tags[@]}" --push .
+          docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION="$version" "${tags[@]}" --push \
+            --attest type=sbom,generator=mirror.gcr.io/docker/buildkit-syft-scanner:stable-1@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430 \
+            --attest type=provenance,mode=max --metadata-file image.json .
+          echo "ref=$IMAGE@$(jq -er '."containerimage.digest"' image.json)" >> "$GITHUB_OUTPUT"
           echo "Pushed $IMAGE: ${tags[*]//-t /}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Push the Helm chart
+        id: chart
         if: steps.release.outputs.tag != ''
         env:
           TAG: ${{ steps.release.outputs.tag }}
         run: |
           helm package charts/proxmox-operator --version "${TAG#v}" --app-version "$TAG" --destination dist
-          helm push "dist/proxmox-operator-${TAG#v}.tgz" "$CHARTS"
+          helm push "dist/proxmox-operator-${TAG#v}.tgz" "$CHARTS" 2>&1 | tee push.log
+          digest=$(sed -n 's/^Digest: \(sha256:[0-9a-f]\{64\}\)$/\1/p' push.log)
+          echo "ref=${CHARTS#oci://}/proxmox-operator@${digest:?helm printed no digest}" >> "$GITHUB_OUTPUT"
           echo "Pushed $CHARTS/proxmox-operator:${TAG#v}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Checked the way docs/security.md tells users to
+      - name: Sign the release
+        if: steps.release.outputs.tag != ''
+        env:
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
+          CHART_REF: ${{ steps.chart.outputs.ref }}
+        run: |
+          for ref in "$IMAGE_REF" "$CHART_REF"; do
+            cosign sign --yes "$ref"
+            cosign verify "$ref" --output text \
+              --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/publish.yml@refs/heads/main" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
+            echo "Signed $ref" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
 
       # A self-hosted runner keeps its Docker state between jobs
       - name: Clean up

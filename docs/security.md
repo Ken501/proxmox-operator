@@ -140,6 +140,31 @@ With `notifications.enabled`, the operator sends the names and addresses of
 VMs and Proxmox's error messages to the chat service of your webhook, over HTTPS. That is off by default. The webhook's
 URL comes from a Secret and is never logged.
 
+## Checking that a release is genuine
+
+The image and the chart of each release are signed by the workflow that builds them. The
+signature proves that they come from this repository's `main` branch, and that nobody changed
+them since. There is no key that could be stolen: GitHub vouches for the workflow, through
+[Sigstore](https://www.sigstore.dev/). Older releases have no signature.
+
+With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 or later:
+
+```bash
+for ref in ghcr.io/ken501/proxmox-operator:vX.Y.Z ghcr.io/ken501/charts/proxmox-operator:X.Y.Z; do
+  cosign verify "$ref" --output text \
+    --certificate-identity https://github.com/Ken501/proxmox-operator/.github/workflows/publish.yml@refs/heads/main \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+done
+```
+
+It fails when there is no such signature. The image also has a list of what is inside (SBOM)
+and of how it was built (provenance):
+
+```bash
+docker buildx imagetools inspect ghcr.io/ken501/proxmox-operator:vX.Y.Z --format '{{ json .SBOM }}'
+docker buildx imagetools inspect ghcr.io/ken501/proxmox-operator:vX.Y.Z --format '{{ json .Provenance }}'
+```
+
 ## Reporting a vulnerability
 
 Please report vulnerabilities privately through
