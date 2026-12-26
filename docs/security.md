@@ -166,6 +166,46 @@ docker buildx imagetools inspect ghcr.io/ken501/proxmox-operator:vX.Y.Z --format
 docker buildx imagetools inspect ghcr.io/ken501/proxmox-operator:vX.Y.Z --format '{{ json .Provenance }}'
 ```
 
+### Only allow genuine images in the cluster
+
+A policy engine can check the signature whenever a pod is created. With
+[Kyverno](https://kyverno.io/), tested with version 1.18:
+
+```yaml
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: proxmox-operator-signature
+spec:
+  validationActions: [Deny]
+  webhookConfiguration:
+    timeoutSeconds: 30
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchImageReferences:
+    - glob: ghcr.io/ken501/proxmox-operator*
+  attestors:
+    - name: github
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subject: https://github.com/Ken501/proxmox-operator/.github/workflows/publish.yml@refs/heads/main
+        ctlog:
+          url: https://rekor.sigstore.dev
+  validations:
+    - expression: images.containers.map(image, verifyImageSignatures(image, [attestors.github])).all(count, count > 0)
+      message: The image isn't signed by proxmox-operator's release workflow.
+```
+
+It refuses v0.9.15 and older, which have no signature. To see its results before it refuses
+anything, set `validationActions` to `[Audit]`. If you copy the image to a registry of your own,
+copy the signature with it (`cosign copy`) and change `glob`.
+
 ## Reporting a vulnerability
 
 Please report vulnerabilities privately through
