@@ -799,6 +799,10 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 	p.busy = true
 }
 
+// maxAddresses is how many addresses of a VM are kept. The guest decides how many it reports,
+// and all VMs of a node pool share one status.
+const maxAddresses = 16
+
 // guestAddresses returns the addresses the guest agent reports for the VM's net0,
 // matched by MAC address: IPv4 first, without loopback and link-local addresses.
 func (p *pass) guestAddresses(ctx context.Context, node string, vmid int, cfg proxmox.VMConfig) ([]string, error) {
@@ -825,7 +829,8 @@ func (p *pass) guestAddresses(ctx context.Context, node string, vmid int, cfg pr
 			}
 		}
 	}
-	return append(v4, v6...), nil
+	addrs := append(v4, v6...)
+	return addrs[:min(len(addrs), maxAddresses)], nil
 }
 
 // hardware returns the configuration that turns a fresh clone into one of the pool's

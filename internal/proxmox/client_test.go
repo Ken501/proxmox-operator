@@ -3,11 +3,13 @@ package proxmox
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
@@ -104,6 +106,30 @@ func TestAPIError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "type: value 'x' does not have a value in the enumeration") {
 		t.Errorf("error = %q, want the parameter error in it", err)
+	}
+}
+
+// A guest decides what its agent answers, so less of that is read.
+func TestResponseLimits(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"data":{"description":%q,"result":[]}}`, strings.Repeat("x", maxAgentResponse))
+	})
+	if _, err := c.GuestNetworkInterfaces(t.Context(), "pve1", 100); err == nil || !strings.Contains(err.Error(), "larger than 2 MiB") {
+		t.Errorf("guest agent: error = %v, want one about the size", err)
+	}
+	if _, err := c.VMConfig(t.Context(), "pve1", 100); err != nil {
+		t.Errorf("another response of that size: %v", err)
+	}
+}
+
+func TestShorten(t *testing.T) {
+	if got := shorten("too busy"); got != "too busy" {
+		t.Errorf("shorten = %q", got)
+	}
+	// The cut is in the middle of a character.
+	got := shorten("x" + strings.Repeat("é", maxMessage))
+	if len(got) > maxMessage+len("…") || !utf8.ValidString(got) || !strings.HasSuffix(got, "é…") {
+		t.Errorf("shorten returned %d bytes ending in %q", len(got), got[len(got)-6:])
 	}
 }
 

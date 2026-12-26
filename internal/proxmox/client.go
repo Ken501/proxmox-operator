@@ -186,6 +186,24 @@ func (c *Client) send(req *http.Request, path string, out any) error {
 	return err
 }
 
+// The largest responses that are read. What a guest agent answers is up to the guest, so it
+// gets less: enough for hundreds of network interfaces.
+const (
+	maxResponse      = 32 << 20
+	maxAgentResponse = 2 << 20
+)
+
+// maxMessage is how much of an error message is kept. It can come from a guest, too, and ends
+// up in logs and statuses.
+const maxMessage = 1024
+
+func shorten(s string) string {
+	if len(s) <= maxMessage {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxMessage], "") + "…"
+}
+
 // roundTrip sends req and decodes the response. It returns the HTTP status, or 0 when
 // there was no response.
 func (c *Client) roundTrip(req *http.Request, path string, out any) (int, error) {
@@ -194,9 +212,16 @@ func (c *Client) roundTrip(req *http.Request, path string, out any) (int, error)
 		return 0, fmt.Errorf("proxmox: %s %s: %w", req.Method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	limit := int64(maxResponse)
+	if strings.Contains(path, "/agent/") {
+		limit = maxAgentResponse
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return resp.StatusCode, fmt.Errorf("proxmox: %s %s: read response: %w", req.Method, path, err)
+	}
+	if int64(len(raw)) > limit {
+		return resp.StatusCode, fmt.Errorf("proxmox: %s %s: the response is larger than %d MiB", req.Method, path, limit>>20)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -204,7 +229,7 @@ func (c *Client) roundTrip(req *http.Request, path string, out any) (int, error)
 			Method:     req.Method,
 			Path:       path,
 			StatusCode: resp.StatusCode,
-			Message:    strings.TrimSpace(strings.TrimPrefix(resp.Status, fmt.Sprint(resp.StatusCode))),
+			Message:    shorten(strings.TrimSpace(strings.TrimPrefix(resp.Status, fmt.Sprint(resp.StatusCode)))),
 		}
 		var envelope struct {
 			Errors map[string]string `json:"errors"`

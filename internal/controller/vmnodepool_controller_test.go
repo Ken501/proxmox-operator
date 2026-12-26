@@ -947,6 +947,16 @@ func TestVMNodePoolGuestReportsOddAddresses(t *testing.T) {
 	if want := []string{"192.0.2.7", "2001:db8::7"}; len(vms) != 1 || !slices.Equal(vms[0].Addresses, want) {
 		t.Errorf("status.vms = %+v, want the addresses %v", vms, want)
 	}
+
+	// However many it reports, the status stays small.
+	for i := range 5000 {
+		pve.guestIPs = append(pve.guestIPs, fmt.Sprintf("2001:db8:1::%x", i))
+	}
+	mustReconcile(t, r, nodePool.Name)
+	vms = getNodePool(t, nodePool.Name).Status.VMs
+	if len(vms) != 1 || len(vms[0].Addresses) != maxAddresses || vms[0].Addresses[0] != "192.0.2.7" {
+		t.Errorf("%d addresses in the status, want %d and IPv4 first", len(vms[0].Addresses), maxAddresses)
+	}
 }
 
 func TestMacOf(t *testing.T) {
