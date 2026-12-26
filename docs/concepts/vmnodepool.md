@@ -53,6 +53,7 @@ spec:
   placement:
     nodes: [pve1, pve2, pve3]
   kubernetes:
+    role: batch
     labels:
       workload: batch
     taints:
@@ -142,9 +143,24 @@ nodes (see [CloudInitConfig → template](cloudinitconfig.md#template-required))
 
 ### `kubernetes`
 
-Labels and taints of the nodes the VMs register as, applied when a
-[HostConfig](hostconfig.md#joining-the-cluster) joins them. Every node also gets these labels
-of the operator:
+The role, labels and taints of the nodes the VMs register as, applied when a
+[HostConfig](hostconfig.md#joining-the-cluster) joins them.
+
+`role` is what `kubectl get nodes` shows under ROLES:
+
+| `role` | Label on the nodes | ROLES |
+|---|---|---|
+| not set | `node-role.kubernetes.io/worker` | `worker` |
+| `gpu` | `node-role.kubernetes.io/gpu` | `gpu` |
+| `""` | none | `<none>` |
+
+Changing it also changes the nodes the pool has, without new VMs. The operator sets the role
+right after a node has joined, because Kubernetes doesn't let a node give itself one. So don't
+put `node-role.kubernetes.io/…` under `labels`: the kubelet wouldn't start. `control-plane` and
+`master` are refused, because they attract pods meant for control plane nodes. Roles that you
+give a node yourself stay. With `labelNodes: false` nodes get no role.
+
+Every node also gets these labels of the operator:
 
 | Label | Value | Example |
 |---|---|---|
@@ -179,7 +195,7 @@ and VMID, doesn't show. To list them:
 kubectl get nodes -l pvekit.dev/vmnodepool=workers -o custom-columns='NAME:.metadata.name,CONFIG:.metadata.annotations.pvekit\.dev/config-hash,TEMPLATE:.metadata.annotations.pvekit\.dev/template'
 ```
 
-The annotations appear within the `resyncPeriod` after a node has joined. The operator records
+The annotations appear right after a node has joined. The operator records
 the values in the VM's description in Proxmox when it creates the VM, so VMs of earlier versions
 don't have them. The hash is keyed with the
 [Secret `proxmox-operator-hash-key`](hostconfig.md#how-a-run-works): with a new key, new VMs get

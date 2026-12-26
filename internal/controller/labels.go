@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -24,9 +25,40 @@ const (
 	memoryLabel      = "pvekit.dev/memory" // MiB, a number so that Gt and Lt work
 )
 
+const (
+	// rolePrefix starts the label that gives a node a role. The operator sets it once the
+	// node has joined: a kubelet that is told to give itself a role doesn't start.
+	rolePrefix  = "node-role.kubernetes.io/"
+	defaultRole = "worker"
+	// roleAnnotation is the role the operator gave a node, so that it can take it away
+	// again without touching roles that others gave.
+	roleAnnotation = "pvekit.dev/node-role"
+)
+
+// roleOf returns the role of a node pool's nodes, "" for none.
+func roleOf(nodePool *v1alpha1.VMNodePool) string {
+	if k := nodePool.Spec.Kubernetes; k != nil && k.Role != nil {
+		return *k.Role
+	}
+	return defaultRole
+}
+
+// setRole gives a node its role, in place of the one the operator gave it before.
+func setRole(node *corev1.Node, role string) {
+	if old := node.Annotations[roleAnnotation]; old != "" && old != role {
+		delete(node.Labels, rolePrefix+old)
+		delete(node.Annotations, roleAnnotation)
+	}
+	if role != "" {
+		node.Labels[rolePrefix+role] = ""
+		node.Annotations[roleAnnotation] = role
+	}
+}
+
 // labelled is when a VM's node was last checked for its labels and annotations, and which
 // they were.
 type labelled struct {
+	role        string
 	labels      string
 	annotations string
 	at          time.Time
@@ -72,10 +104,11 @@ func (p *pass) labelNodes(ctx context.Context) {
 		cores, memory := p.size(obs)
 		want := vmLabels(p.nodePool, *e, cores, memory)
 		origin := originOf(obs.cfg["description"])
-		check := labelled{labels: formatLabels(want), annotations: formatLabels(origin), at: p.now()}
+		role := roleOf(p.nodePool)
+		check := labelled{role: role, labels: formatLabels(want), annotations: formatLabels(origin), at: p.now()}
 		p.mu.Lock()
 		last := p.labelled[int(e.VMID)]
-		fresh := last.labels == check.labels && last.annotations == check.annotations && check.at.Sub(last.at) < p.ResyncPeriod/2
+		fresh := last.role == check.role && last.labels == check.labels && last.annotations == check.annotations && check.at.Sub(last.at) < p.ResyncPeriod/2
 		if !fresh {
 			p.labelled[int(e.VMID)] = check
 		}
@@ -91,12 +124,19 @@ func (p *pass) labelNodes(ctx context.Context) {
 				node.Annotations = map[string]string{}
 			}
 			maps.Copy(node.Annotations, origin)
+			setRole(node, role)
 			if maps.Equal(base.Labels, node.Labels) && maps.Equal(base.Annotations, node.Annotations) {
 				continue
 			}
 			if err = p.Patch(ctx, node, client.MergeFrom(base)); err == nil {
-				vmLog(ctx, e).Info("updated the labels and annotations of Kubernetes node "+e.Name, "labels", check.labels, "annotations", check.annotations)
+				vmLog(ctx, e).Info("updated the labels and annotations of Kubernetes node "+e.Name, "role", role, "labels", check.labels, "annotations", check.annotations)
 			}
+		}
+		if node == nil {
+			// Not joined yet: look again in the next pass, which its HostConfig starts.
+			p.mu.Lock()
+			delete(p.labelled, int(e.VMID))
+			p.mu.Unlock()
 		}
 		if client.IgnoreNotFound(err) != nil {
 			vmLog(ctx, e).Info("couldn't update the labels and annotations of Kubernetes node "+e.Name+"; trying again later", "error", err.Error())

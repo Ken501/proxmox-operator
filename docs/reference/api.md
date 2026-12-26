@@ -347,6 +347,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
+| `role` _string_ | Role is the nodes' role, which `kubectl get nodes` shows: `gpu` gives them the<br />label `node-role.kubernetes.io/gpu`. Defaults to `worker`; `""` gives them none.<br />Changing it changes the role of the nodes the pool has. `control-plane` and<br />`master` aren't allowed: they attract pods meant for control plane nodes. |  | MaxLength: 63 <br />Pattern: `^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$` <br />Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | Labels are added to every node. |  | Optional: \{\} <br /> |
 | `taints` _[Taint](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#taint-v1-core) array_ | Taints are added to every node. |  | Optional: \{\} <br /> |
 

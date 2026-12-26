@@ -126,6 +126,20 @@ func TestVMNodePoolValidation(t *testing.T) {
 			wantErr: "spec.vmNamePrefix",
 		},
 		{
+			name:   "no role",
+			mutate: func(s *v1alpha1.VMNodePoolSpec) { s.Kubernetes = &v1alpha1.KubernetesNode{Role: ptr("")} },
+		},
+		{
+			name:    "control plane role",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Kubernetes = &v1alpha1.KubernetesNode{Role: ptr("control-plane")} },
+			wantErr: "control-plane and master are for control plane nodes",
+		},
+		{
+			name:    "role that is no label",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Kubernetes = &v1alpha1.KubernetesNode{Role: ptr("a/b")} },
+			wantErr: "spec.kubernetes.role",
+		},
+		{
 			name:    "no config name",
 			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.CloudInitConfigRef.Name = "" },
 			wantErr: "spec.cloudInitConfigRef.name",
