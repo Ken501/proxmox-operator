@@ -96,6 +96,8 @@ type VMNodePoolReconciler struct {
 	backoffs map[string]backoff // node pool → when creating VMs may be retried
 	// node pool → Proxmox node → when creating a VM there last failed
 	failedNodes map[string]map[string]time.Time
+	failedVMIDs map[int]time.Time // VMID → when creating a VM with it last failed
+	unseen      map[int]unseenDisks
 }
 
 // vmTask is a Proxmox task that works on a VM.
@@ -110,8 +112,18 @@ type backoff struct {
 	delay time.Duration
 }
 
-// nodeAvoidance is how long other Proxmox nodes are preferred after creating a VM failed
-// on one.
+// diskWait is how long to wait for a VM's node to see the disks of a new clone. NFS
+// clients may take a minute by default.
+const diskWait = 2 * time.Minute
+
+// unseenDisks is a new VM whose node didn't see all its disks, and since when.
+type unseenDisks struct {
+	vm    string
+	since time.Time
+}
+
+// nodeAvoidance is how long other Proxmox nodes and VMIDs are preferred after creating a VM
+// failed on or with one.
 const nodeAvoidance = 30 * time.Minute
 
 // Reconcile brings one VMNodePool's VMs in line with its spec.
@@ -132,6 +144,8 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 	if r.tasks == nil {
 		r.tasks, r.isos, r.labelled, r.backoffs = map[int]vmTask{}, map[int]string{}, map[int]labelled{}, map[string]backoff{}
 		r.failedNodes = map[string]map[string]time.Time{}
+		r.failedVMIDs = map[int]time.Time{}
+		r.unseen = map[int]unseenDisks{}
 	}
 	r.mu.Unlock()
 

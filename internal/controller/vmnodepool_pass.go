@@ -320,7 +320,7 @@ func (p *pass) scale(ctx context.Context) {
 			p.limit = err.Error()
 			return
 		}
-		vmid, err := allocateVMID(ctx, p.Proxmox, p.VMIDs, taken)
+		vmid, err := allocateVMID(ctx, p.Proxmox, p.VMIDs, taken, p.recentlyFailedVMIDs())
 		if err != nil {
 			p.errs = append(p.errs, err)
 			return
@@ -523,6 +523,16 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 
 	if !managed(cfg) {
 		e.Phase = v1alpha1.VMPhaseCreating
+		disk, err := p.unseenDisk(ctx, e, node, cfg)
+		if err != nil {
+			fail("looking for the VM's disks", err)
+			return
+		}
+		if disk != "" {
+			e.Message = fmt.Sprintf("waiting for %s to see the disk %s", node, disk)
+			p.busy = true
+			return
+		}
 		upid, err := p.Proxmox.UpdateVMConfig(ctx, node, vmid, p.hardware(cfg))
 		if !run("configuring the VM", upid, err) {
 			return
@@ -581,6 +591,46 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	p.event(ctx, e, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)
 	e.Message = "booting"
 	p.busy = true
+}
+
+// unseenDisk returns a disk of a new VM that its node doesn't see yet, or "". When another
+// node wrote the disks to a shared storage, that can take a while. Proxmox would then
+// report that it deleted a disk which stays behind, and fail to grow another one. After
+// diskWait the VM is configured anyway.
+func (p *pass) unseenDisk(ctx context.Context, e *v1alpha1.VMStatus, node string, cfg proxmox.VMConfig) (string, error) {
+	vmid, missing := int(e.VMID), ""
+	for storage, want := range ownDisks(cfg, vmid) {
+		seen, err := p.Proxmox.VMDisks(ctx, node, storage, vmid)
+		if proxmox.IsTransient(err) {
+			return "", err
+		}
+		if err != nil {
+			vmLog(ctx, e).V(debug).Info("can't list the VM's disks; going on", "storage", storage, "error", err.Error())
+			continue
+		}
+		for _, disk := range want {
+			if !slices.ContainsFunc(seen, func(v proxmox.Volume) bool { return v.VolID == disk }) {
+				missing = disk
+			}
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if missing == "" {
+		delete(p.unseen, vmid)
+		return "", nil
+	}
+	first := p.unseen[vmid]
+	if first.vm != e.Name {
+		first = unseenDisks{vm: e.Name, since: p.now()}
+		p.unseen[vmid] = first
+	}
+	if p.now().Sub(first.since) >= diskWait {
+		delete(p.unseen, vmid)
+		vmLog(ctx, e).Info("the VM's Proxmox node still doesn't see a disk; going on", "disk", missing, "waited", diskWait.String())
+		return "", nil
+	}
+	return missing, nil
 }
 
 // isRunning reports whether a VM runs. The cluster's list of VMs, which obs is from, may
@@ -839,6 +889,7 @@ func (p *pass) fail(ctx context.Context, e v1alpha1.VMStatus, msg string) {
 		p.failedNodes[p.nodePool.Name] = map[string]time.Time{}
 	}
 	p.failedNodes[p.nodePool.Name][e.Node] = p.now()
+	p.failedVMIDs[int(e.VMID)] = p.now()
 	p.mu.Unlock()
 	p.setBackoff()
 }
@@ -852,6 +903,22 @@ func (p *pass) recentlyFailed() map[string]time.Time {
 	for node, at := range p.failedNodes[p.nodePool.Name] {
 		if p.now().Sub(at) < nodeAvoidance {
 			recent[node] = at
+		}
+	}
+	return recent
+}
+
+// recentlyFailedVMIDs returns the VMIDs with which creating a VM failed within
+// nodeAvoidance. A disk image that an old VM left behind blocks its VMID, for example.
+func (p *pass) recentlyFailedVMIDs() map[int]bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	recent := map[int]bool{}
+	for vmid, at := range p.failedVMIDs {
+		if p.now().Sub(at) < nodeAvoidance {
+			recent[vmid] = true
+		} else {
+			delete(p.failedVMIDs, vmid)
 		}
 	}
 	return recent

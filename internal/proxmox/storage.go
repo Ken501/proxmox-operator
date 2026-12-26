@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strconv"
 )
 
 // Volume is an entry of a storage's content.
@@ -21,6 +22,13 @@ type Volume struct {
 func (c *Client) StorageContent(ctx context.Context, node, storage, content string) ([]Volume, error) {
 	var vs []Volume
 	err := c.do(ctx, http.MethodGet, storagePath(node, storage, "/content"), url.Values{"content": {content}}, &vs)
+	return vs, err
+}
+
+// VMDisks lists a VM's disks on a storage, as the node sees them.
+func (c *Client) VMDisks(ctx context.Context, node, storage string, vmid int) ([]Volume, error) {
+	var vs []Volume
+	err := c.do(ctx, http.MethodGet, storagePath(node, storage, "/content"), url.Values{"content": {"images"}, "vmid": {strconv.Itoa(vmid)}}, &vs)
 	return vs, err
 }
 

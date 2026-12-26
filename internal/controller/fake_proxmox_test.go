@@ -31,6 +31,9 @@ type fakeProxmox struct {
 	err, cloneErr, agentErr error
 	guestIPs                []string // when set, what the guest agent of every VM reports
 	badNode                 string   // when set, cloneErr only fails clones to this node
+	leftover                int      // a free VMID that clones fail with: an old disk image is left
+	staleStorage            bool     // nodes don't see the disks of VMs yet
+	disksErr                error    // fails listing the disks of VMs
 	// agentDown makes guest agents not answer, as before they are installed.
 	agentDown bool
 	// slow leaves the tasks of configuration changes, resizes, power changes and
@@ -292,6 +295,11 @@ func (f *fakeProxmox) CloneVM(_ context.Context, node string, vmid int, opts pro
 	if err != nil {
 		return "", err
 	}
+	if f.leftover == opts.NewID && f.leftover != 0 {
+		upid := f.task("qmclone", node)
+		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: fmt.Sprintf("clone failed: disk image 'vm-%d-cloudinit.qcow2' already exists", opts.NewID)}
+		return upid, nil
+	}
 	if f.vms[opts.NewID] != nil {
 		return "", &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: fmt.Sprintf("VM %d already exists", opts.NewID)}
 	}
@@ -424,6 +432,25 @@ func (f *fakeProxmox) GuestNetworkInterfaces(_ context.Context, node string, vmi
 		}},
 		{Name: "cni0", HardwareAddress: "aa:bb:cc:dd:ee:ff", IPAddresses: []proxmox.GuestIP{{Address: "10.244.0.1", Type: "ipv4"}}},
 	}, nil
+}
+
+func (f *fakeProxmox) VMDisks(_ context.Context, node, storage string, vmid int) ([]proxmox.Volume, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("VMDisks %s %s %d", node, storage, vmid); err != nil {
+		return nil, err
+	}
+	v, err := f.vm(node, vmid)
+	if err != nil || f.disksErr != nil {
+		return nil, errors.Join(err, f.disksErr)
+	}
+	var out []proxmox.Volume
+	for _, disk := range ownDisks(v.cfg, vmid)[storage] {
+		if !f.staleStorage {
+			out = append(out, proxmox.Volume{VolID: disk, Content: "images"})
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeProxmox) UploadISO(_ context.Context, node, storage, filename string, data []byte) (string, error) {
