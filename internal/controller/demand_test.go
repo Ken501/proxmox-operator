@@ -291,3 +291,49 @@ type failingLists struct{ client.Reader }
 func (failingLists) List(context.Context, client.ObjectList, ...client.ListOption) error {
 	return errors.New("no answer")
 }
+
+// Without any node to copy from, the labels a pod can select come from the pool alone.
+func TestPendingPodsFromZero(t *testing.T) {
+	const name = "demand-zero"
+	_, r := demandSetup(t, name, func(s *v1alpha1.VMNodePoolSpec) {
+		s.Replicas = ptr(int32(0))
+		s.Kubernetes = &v1alpha1.KubernetesNode{Labels: map[string]string{"example.com/tier": "batch"}}
+	})
+	r.LabelNodes = true
+	for _, tt := range []struct {
+		name     string
+		selector map[string]string
+		want     int32
+	}{
+		{"other-role", map[string]string{rolePrefix + "gpu": ""}, 0},
+		{"unknown", map[string]string{"example.com/tier": "web"}, 0},
+		{"proxmox-node", map[string]string{proxmoxNodeLabel: "pve1"}, 0},
+		{"role", map[string]string{rolePrefix + defaultRole: ""}, 1},
+		{"pool", map[string]string{nodePoolLabel: name}, 1},
+		{"own", map[string]string{"example.com/tier": "batch"}, 1},
+		{"size", map[string]string{cpuLabel: "2"}, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			np := getNodePool(t, name)
+			np.Status.DesiredReplicas = 0
+			if err := k8sClient.Status().Update(context.Background(), &np); err != nil {
+				t.Fatal(err)
+			}
+			pod := podOn(t, "", "demand-zero-"+tt.name, func(p *corev1.Pod) {
+				requesting("1")(p)
+				p.Spec.NodeSelector = tt.selector
+			})
+			pod.Status.Conditions = []corev1.PodCondition{{
+				Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, LastTransitionTime: metav1.NewTime(time.Now().Add(-time.Minute)),
+			}}
+			if err := k8sClient.Status().Update(context.Background(), pod); err != nil {
+				t.Fatal(err)
+			}
+			defer removeNow(t, pod)
+			mustReconcile(t, r, name)
+			if n, c := scaling(t, name); n != tt.want {
+				t.Fatalf("desiredReplicas = %d, want %d; condition = %+v", n, tt.want, c)
+			}
+		})
+	}
+}

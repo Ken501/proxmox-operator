@@ -258,7 +258,8 @@ With [`scaling.pendingPods`](#scaling), the operator watches for pods the schedu
 whether a new VM of a pool would take it:
 
 - the pod tolerates the pool's taints;
-- its node selector and required node affinity match the labels of the pool's nodes;
+- its node selector and required node affinity match the labels of the pool's nodes, their role
+  included. This also works while the pool has no node yet;
 - its volumes aren't tied to another node;
 - its requests fit on one VM, next to the DaemonSets that run there. What a VM offers is read
   from a node of the pool with the same size. Before there is one, it's estimated on the low

@@ -264,6 +264,9 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 	maps.Copy(c.shape.Labels, hc.Spec.KubeadmJoin.Labels)
 	size := vmLabels(np, v1alpha1.VMStatus{}, vm.Cores, mib(vm.Memory))
 	maps.Copy(c.shape.Labels, size)
+	if role := roleOf(np); p.LabelNodes && role != "" {
+		c.shape.Labels[rolePrefix+role] = "" // set once the node has joined
+	}
 
 	for _, i := range activeVMs(np.Status.VMs) {
 		at := slices.IndexFunc(nodes, func(n corev1.Node) bool {
