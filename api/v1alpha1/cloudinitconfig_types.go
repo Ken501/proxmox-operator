@@ -59,8 +59,7 @@ type CloudInitConfigSpec struct {
 
 	// Kubernetes, when set, makes every VM join this Kubernetes cluster as a node
 	// with `kubeadm join`. The image or UserData must install a container runtime,
-	// kubeadm and kubelet. VMNodePools that use this config then also add VMs for pods
-	// that can't be scheduled.
+	// kubeadm and kubelet. Planned: it has no effect yet. Use a HostConfig to join VMs.
 	// +optional
 	Kubernetes *KubernetesJoin `json:"kubernetes,omitempty"`
 

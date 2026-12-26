@@ -171,10 +171,9 @@ spec:
               replicas:
                 default: 0
                 description: |-
-                  Replicas is the number of VMs the operator always keeps. When the
-                  CloudInitConfig joins VMs to Kubernetes, the operator adds VMs above this
-                  number for pods that can't be scheduled, up to Limits, and removes them again
-                  once they are empty. Otherwise the pool has exactly this many VMs.
+                  Replicas is the number of VMs in the pool: the operator creates and deletes VMs
+                  until it has exactly this many. Planned: adding VMs above this number for pods
+                  that can't be scheduled, up to Limits, and removing them again once they are empty.
                 format: int32
                 minimum: 0
                 type: integer

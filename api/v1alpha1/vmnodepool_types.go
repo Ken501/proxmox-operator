@@ -12,10 +12,9 @@ type VMNodePoolSpec struct {
 	// CloudInitConfigRef names the CloudInitConfig the VMs are built from.
 	CloudInitConfigRef CloudInitConfigReference `json:"cloudInitConfigRef"`
 
-	// Replicas is the number of VMs the operator always keeps. When the
-	// CloudInitConfig joins VMs to Kubernetes, the operator adds VMs above this
-	// number for pods that can't be scheduled, up to Limits, and removes them again
-	// once they are empty. Otherwise the pool has exactly this many VMs.
+	// Replicas is the number of VMs in the pool: the operator creates and deletes VMs
+	// until it has exactly this many. Planned: adding VMs above this number for pods
+	// that can't be scheduled, up to Limits, and removing them again once they are empty.
 	// +kubebuilder:default=0
 	// +kubebuilder:validation:Minimum=0
 	// +optional
