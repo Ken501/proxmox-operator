@@ -9,6 +9,7 @@ planned, roughly in order. It isn't a promise, and there are no dates. The
 - **Stability and security**, always first.
 - **More for nodes that follow the load:** names made from a VM's address and other details, another pool that
   takes over when Proxmox has no room, and more kinds of pods that get a VM.
+- **VM templates from cloud images:** name an image, and the operator makes the template. Today you make it yourself.
 
 ## Later
 
