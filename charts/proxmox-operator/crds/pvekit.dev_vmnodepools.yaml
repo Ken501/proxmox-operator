@@ -158,6 +158,11 @@ spec:
                     - WhenEmpty
                     - WhenEmptyOrUnderutilized
                     type: string
+                  deleteEmptyDirData:
+                    description: |-
+                      DeleteEmptyDirData also lets pods with emptyDir volumes be moved off underused nodes. What
+                      is in these volumes is lost then. Without it, such a pod keeps its node.
+                    type: boolean
                 type: object
               kubernetes:
                 description: |-

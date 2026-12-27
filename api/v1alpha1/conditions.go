@@ -64,6 +64,10 @@ const PausedAnnotation = "pvekit.dev/paused"
 // other nodes first when it chooses which ones go.
 const DoNotDisruptAnnotation = "pvekit.dev/do-not-disrupt"
 
+// ConsolidationDryRunAnnotation on a VMNodePool makes the operator only say which underused
+// nodes it would empty.
+const ConsolidationDryRunAnnotation = "pvekit.dev/consolidation-dry-run"
+
 // Annotations on the Kubernetes nodes of a VMNodePool's VMs: what the VM was built from.
 const (
 	// ConfigHashAnnotation is a hash of the configuration the VM was created with.

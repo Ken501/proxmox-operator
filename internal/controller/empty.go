@@ -33,6 +33,8 @@ const (
 type emptyCheck struct {
 	next time.Time
 	held int // empty nodes that stay because of the budgets
+	// underused says why nodes with room elsewhere for their pods stay, or would go.
+	underused []string
 }
 
 // consolidateAfter returns how long a node must be empty before it goes; ok is false for never.
@@ -79,9 +81,10 @@ func (p *pass) removeEmpty(ctx context.Context) {
 		return
 	}
 	next, held := emptyPause, 0
+	var underused []string
 	defer func() {
 		p.mu.Lock()
-		p.emptyChecks[np.Name] = emptyCheck{next: p.now().Add(next), held: held}
+		p.emptyChecks[np.Name] = emptyCheck{next: p.now().Add(next), held: held, underused: underused}
 		p.mu.Unlock()
 		p.recheckIn(next)
 	}()
@@ -184,7 +187,8 @@ func (p *pass) removeEmpty(ctx context.Context) {
 		e.Phase, e.Message, e.EmptySince, e.UnderusedSince = v1alpha1.VMPhaseDeleting, "its node was empty", nil, nil
 		np.Status.DesiredReplicas--
 	}
-	next = min(next, p.emptyUnderused(ctx, used, after, min(spare, mostUnderused)))
+	soon, notes := p.emptyUnderused(ctx, used, after, min(spare, mostUnderused))
+	next, underused = min(next, soon), notes
 }
 
 func (p *pass) untilEmptyCheck() time.Duration {
@@ -196,11 +200,11 @@ func (p *pass) untilEmptyCheck() time.Duration {
 	return p.emptyChecks[p.nodePool.Name].next.Sub(p.now())
 }
 
-// heldEmpty returns how many empty nodes the budgets kept at the last look.
-func (p *pass) heldEmpty() int {
+// lastCheck returns the last look for empty nodes.
+func (p *pass) lastCheck() emptyCheck {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.emptyChecks[p.nodePool.Name].held
+	return p.emptyChecks[p.nodePool.Name]
 }
 
 func cordonedFirst(node *corev1.Node) int {

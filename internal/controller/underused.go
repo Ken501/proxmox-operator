@@ -47,11 +47,14 @@ type busyNode struct {
 }
 
 // emptyUnderused empties at most one of the nodes. may is how many the replicas and budgets
-// allow. It returns when to look again at the latest.
-func (p *pass) emptyUnderused(ctx context.Context, busy []busyNode, after time.Duration, may int) time.Duration {
-	next := emptyPause
+// allow. It returns when to look again at the latest, and what there is to say about the nodes.
+func (p *pass) emptyUnderused(ctx context.Context, busy []busyNode, after time.Duration, may int) (next time.Duration, notes []string) {
+	next = emptyPause
 	if len(busy) == 0 {
-		return next
+		return next, nil
+	}
+	note := func(b busyNode, format string, args ...any) {
+		notes = append(notes, "node "+b.node.Name+" "+fmt.Sprintf(format, args...))
 	}
 	log := ctrl.LoggerFrom(ctx)
 	var nodes corev1.NodeList
@@ -62,7 +65,7 @@ func (p *pass) emptyUnderused(ctx context.Context, busy []busyNode, after time.D
 	}
 	if err != nil {
 		log.Info("couldn't look for underused nodes; trying again", "error", err.Error())
-		return next
+		return next, nil
 	}
 	on, starting := map[string][]corev1.Pod{}, false
 	for i := range pods.Items {
@@ -105,6 +108,7 @@ func (p *pass) emptyUnderused(ctx context.Context, busy []busyNode, after time.D
 				p.stopMoving(ctx, b, why.Error())
 			}
 			b.vm.UnderusedSince = nil
+			note(b, "stays: %v", why)
 			continue
 		}
 		if moving {
@@ -135,7 +139,22 @@ func (p *pass) emptyUnderused(ctx context.Context, busy []busyNode, after time.D
 			next = min(next, wait)
 			continue
 		}
-		if started || starting || may <= 0 || !p.mayMoveAgain(b.vm.Name) || !p.mayEvict(ctx, b.pods) {
+		if isSet(p.nodePool, v1alpha1.ConsolidationDryRunAnnotation) {
+			note(b, "would go: its %d pod(s) have room on other nodes (dry run)", len(b.pods))
+			continue
+		}
+		switch {
+		case may <= 0:
+			note(b, "stays: replicas or disruption.budgets keep it")
+			continue
+		case started || starting: // its turn comes
+			continue
+		case !p.mayMoveAgain(b.vm.Name):
+			note(b, "stays for now: emptying it was tried a short time ago")
+			continue
+		}
+		if err := p.mayEvict(ctx, b.pods); err != nil {
+			note(b, "stays: %v", err)
 			continue
 		}
 		if err := p.cordonEmpty(ctx, b.node); err != nil {
@@ -147,7 +166,7 @@ func (p *pass) emptyUnderused(ctx context.Context, busy []busyNode, after time.D
 		p.event(ctx, b.vm, normal, "Consolidating", "moving %d pod(s) off node %s: they have room on other nodes", len(b.pods), b.node.Name)
 		next = min(next, removingPause)
 	}
-	return next
+	return next, notes
 }
 
 // mustStay returns why a node's pods can't all move, nil when they can.
@@ -165,20 +184,23 @@ func (p *pass) mustStay(pods []*corev1.Pod, targets []fit.Target, volumes fit.Vo
 		}
 		move = append(move, pod)
 	}
-	return fit.Move(move, targets, volumes)
+	return fit.Move(move, targets, volumes, p.nodePool.Spec.Disruption.DeleteEmptyDirData)
 }
 
-// mayEvict asks the API server whether each pod could be evicted now, without doing it.
-func (p *pass) mayEvict(ctx context.Context, pods []*corev1.Pod) bool {
+// mayEvict asks the API server whether each pod could be evicted now, without doing it, and
+// returns why not.
+func (p *pass) mayEvict(ctx context.Context, pods []*corev1.Pod) error {
 	dryRun := &client.SubResourceCreateOptions{CreateOptions: client.CreateOptions{DryRun: []string{metav1.DryRunAll}}}
 	for _, pod := range pods {
 		err := p.SubResource("eviction").Create(ctx, pod.DeepCopy(), &policyv1.Eviction{}, dryRun)
-		if err != nil && !apierrors.IsNotFound(err) {
-			ctrl.LoggerFrom(ctx).V(1).Info("an underused node stays", "pod", pod.Namespace+"/"+pod.Name, "reason", err.Error())
-			return false
+		switch {
+		case apierrors.IsTooManyRequests(err):
+			return fmt.Errorf("a PodDisruptionBudget holds pod %s/%s", pod.Namespace, pod.Name)
+		case client.IgnoreNotFound(err) != nil:
+			return fmt.Errorf("pod %s/%s can't be evicted: %w", pod.Namespace, pod.Name, err)
 		}
 	}
-	return true
+	return nil
 }
 
 // stopMoving lets pods on a node again. Those that have moved stay where they are.

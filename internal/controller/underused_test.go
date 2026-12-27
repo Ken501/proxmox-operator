@@ -7,7 +7,9 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
@@ -167,5 +169,99 @@ func TestUnderusedNodeStops(t *testing.T) {
 				t.Errorf("%d pods were evicted, %d VMs left; want none and 2", n, vmsLeft(t, pool))
 			}
 		})
+	}
+}
+
+func TestUnderusedNodeDryRun(t *testing.T) {
+	const name = "underused-dry"
+	_, _, pass := emptySetup(t, name, 0, 2, underused)
+	np := getNodePool(t, name)
+	np.Annotations = map[string]string{v1alpha1.ConsolidationDryRunAnnotation: "true"}
+	update(t, &np)
+	for i, suffix := range []string{"-a", "-b"} {
+		podOn(t, nodeOf(t, name, i).Name, name+suffix, owned("100m", nil))
+	}
+	for range 20 {
+		pass(time.Minute)
+	}
+	if _, c := scaling(t, name); vmsLeft(t, name) != 2 || cordonedNodes(t, name) != 0 || !strings.Contains(c.Message, "would go: its 1 pod(s)") {
+		t.Errorf("%d VMs, %d cordoned, condition %q", vmsLeft(t, name), cordonedNodes(t, name), c.Message)
+	}
+}
+
+func TestUnderusedNodeWithPodDisruptionBudget(t *testing.T) {
+	const name = "underused-pdb"
+	_, _, pass := emptySetup(t, name, 0, 2, underused)
+	for i, suffix := range []string{"-a", "-b"} {
+		pod := podOn(t, nodeOf(t, name, i).Name, name+suffix, owned("100m", func(p *corev1.Pod) { p.Labels = map[string]string{"app": name} }))
+		// The API server lets pods that aren't Ready go in spite of a budget.
+		pod.Status.Phase = corev1.PodRunning
+		pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+		if err := k8sClient.Status().Update(context.Background(), pod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	create(t, &policyv1.PodDisruptionBudget{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: name},
+		Spec:       policyv1.PodDisruptionBudgetSpec{MinAvailable: ptr(intstr.FromInt32(2)), Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": name}}},
+	})
+	for range 20 {
+		pass(time.Minute)
+		if n := cordonedNodes(t, name); n != 0 {
+			t.Fatalf("%d nodes are being emptied", n)
+		}
+	}
+	if _, c := scaling(t, name); !strings.Contains(c.Message, "a PodDisruptionBudget holds pod default/underused-pdb") {
+		t.Errorf("condition = %q", c.Message)
+	}
+}
+
+// Two pools must not both count on the same room.
+func TestUnderusedNodesOfTwoPools(t *testing.T) {
+	const a, b = "underused-two-a", "underused-two-b"
+	pve, r, pass := emptySetup(t, a, 0, 1, underused)
+	scalingPool(t, pve, b, func(s *v1alpha1.VMNodePoolSpec) { s.Replicas = ptr(int32(0)); underused(s) })
+	np := getNodePool(t, b)
+	np.Status.DesiredReplicas = 1
+	if err := k8sClient.Status().Update(context.Background(), &np); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		mustReconcile(t, r, b)
+	}
+	joinNodes(t, b, time.Hour)
+	podOn(t, nodeOf(t, a, 0).Name, a+"-p", owned("1", nil))
+	podOn(t, nodeOf(t, b, 0).Name, b+"-p", owned("1", nil))
+	for range 40 {
+		pass(time.Minute)
+		mustReconcile(t, r, b)
+		if cordonedNodes(t, a)+cordonedNodes(t, b) > 1 {
+			t.Fatal("the nodes of both pools are being emptied")
+		}
+		stopPods(t, "underused-two-")
+	}
+	if n := vmsLeft(t, a) + vmsLeft(t, b); n != 1 {
+		t.Errorf("%d VMs left, want 1", n)
+	}
+}
+
+// The state is on the node and in the status, so another replica goes on with it.
+func TestUnderusedNodeTakeover(t *testing.T) {
+	const name = "underused-takeover"
+	_, r, pass := emptySetup(t, name, 0, 2, underused)
+	for i, suffix := range []string{"-a", "-b"} {
+		podOn(t, nodeOf(t, name, i).Name, name+suffix, owned("100m", nil))
+	}
+	stopped := 0
+	for range 60 {
+		r.emptyChecks, r.moves, r.tried = nil, nil, nil // all that a new replica doesn't know
+		pass(30 * time.Second)
+		if n := cordonedNodes(t, name); n > 1 {
+			t.Fatalf("%d nodes are being emptied", n)
+		}
+		stopped += stopPods(t, name+"-")
+	}
+	if n := vmsLeft(t, name); n != 1 || stopped != 1 {
+		t.Errorf("%d VMs left, %d pods moved; want 1 and 1", n, stopped)
 	}
 }

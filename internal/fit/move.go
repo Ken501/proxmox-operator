@@ -18,13 +18,14 @@ type Target struct {
 	Pods []corev1.Pod
 }
 
-// Movable returns why a running pod must not be moved to another node, nil when it may be.
-func Movable(pod *corev1.Pod) error {
+// Movable returns why a running pod must not be moved to another node, nil when it may be. The
+// data in its emptyDir volumes would be lost, which emptyDir allows.
+func Movable(pod *corev1.Pod, emptyDir bool) error {
 	if metav1.GetControllerOf(pod) == nil {
 		return errors.New("nothing would create it again")
 	}
 	for _, v := range pod.Spec.Volumes {
-		if v.EmptyDir != nil || v.HostPath != nil {
+		if v.EmptyDir != nil && !emptyDir || v.HostPath != nil {
 			return fmt.Errorf("its volume %s is on the node", v.Name)
 		}
 	}
@@ -34,7 +35,7 @@ func Movable(pod *corev1.Pod) error {
 // Move returns why not all of the pods have room on the targets together, nil when they have.
 // It doesn't look for the best way to place them: when it finds none, there may still be one.
 // The targets stay as they are.
-func Move(pods []*corev1.Pod, targets []Target, volumes Volumes) error {
+func Move(pods []*corev1.Pod, targets []Target, volumes Volumes, emptyDir bool) error {
 	free := make([]*corev1.Node, 0, len(targets))
 	for _, t := range targets {
 		if !t.Free.Spec.Unschedulable && !slices.ContainsFunc(t.Pods, keepsOthersOff) {
@@ -48,7 +49,7 @@ func Move(pods []*corev1.Pod, targets []Target, volumes Volumes) error {
 		return cmp.Or(y.Memory().Cmp(*x.Memory()), y.Cpu().Cmp(*x.Cpu()))
 	})
 	for _, pod := range pods {
-		if err := Movable(pod); err != nil {
+		if err := Movable(pod, emptyDir); err != nil {
 			return fmt.Errorf("pod %s/%s: %w", pod.Namespace, pod.Name, err)
 		}
 		i := slices.IndexFunc(free, func(n *corev1.Node) bool {

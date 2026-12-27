@@ -170,6 +170,11 @@ type Disruption struct {
 	// +optional
 	ConsolidationPolicy ConsolidationPolicy `json:"consolidationPolicy,omitempty"`
 
+	// DeleteEmptyDirData also lets pods with emptyDir volumes be moved off underused nodes. What
+	// is in these volumes is lost then. Without it, such a pod keeps its node.
+	// +optional
+	DeleteEmptyDirData bool `json:"deleteEmptyDirData,omitempty"`
+
 	// ConsolidateAfter is how long a node must run nothing but DaemonSet pods before
 	// the operator deletes its VM. It applies to pools with Scaling.PendingPods, which never
 	// shrink below Replicas this way. `Never` turns it off.

@@ -66,10 +66,14 @@ func TestMove(t *testing.T) {
 	} {
 		// Twice: the first time must leave the targets as they were.
 		for range 2 {
-			err := Move(tt.pods, tt.targets, nil)
+			err := Move(tt.pods, tt.targets, nil, false)
 			if (err == nil) != (tt.want == "") || (err != nil && !strings.Contains(err.Error(), tt.want)) {
 				t.Errorf("%s: %v, want %q", tt.name, err, tt.want)
 			}
 		}
+	}
+	scratch := moving("p", "1", "1Gi", volume(corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}))
+	if err := Move([]*corev1.Pod{scratch}, []Target{place("x", "4", "8Gi")}, nil, true); err != nil {
+		t.Errorf("emptyDir allowed: %v", err)
 	}
 }
