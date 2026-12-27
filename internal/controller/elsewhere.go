@@ -31,10 +31,11 @@ const (
 )
 
 // outOfRoom reports whether no Proxmox node has been able to take another VM of a node pool for
-// a while. What was found for an older spec doesn't count.
+// a while. After a change of the spec, this holds until checkRoom has looked: pods that went
+// elsewhere must not come back before.
 func (p *pass) outOfRoom(np *v1alpha1.VMNodePool) bool {
 	c := meta.FindStatusCondition(np.Status.Conditions, v1alpha1.ConditionOutOfRoom)
-	return c != nil && c.Status == metav1.ConditionTrue && c.ObservedGeneration == np.Generation && p.now().Sub(c.LastTransitionTime.Time) >= roomPatience
+	return c != nil && c.Status == metav1.ConditionTrue && p.now().Sub(c.LastTransitionTime.Time) >= roomPatience
 }
 
 // assign chooses a node pool for each pod. A pool that is out of room keeps the pods that no

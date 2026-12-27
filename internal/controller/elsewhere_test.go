@@ -253,3 +253,25 @@ func TestElsewhereNewSpec(t *testing.T) {
 		removeNow(t, pods...)
 	})
 }
+
+// Changing the first pool while the VM of the other one starts doesn't bring a second VM either.
+func TestElsewhereEdited(t *testing.T) {
+	bothWays(t, "elsewhere-edit", func(t *testing.T, w *twoPools) {
+		pods := pending(t, w.small, 1, "1500m", time.Minute)
+		w.pass(0)
+		w.pass(2 * time.Minute)
+		w.expect("the other pool takes the pod", 0, 1, true)
+		np := getNodePool(t, w.small)
+		np.Spec.Placement.Nodes = []string{"pve1", "pve3"}
+		if err := k8sClient.Update(context.Background(), &np); err != nil {
+			t.Fatal(err)
+		}
+		w.pass(time.Minute)
+		w.expect("pve3 has room", 0, 1, true)
+		removeNow(t, pods...)
+		w.pass(time.Minute)
+		if c := w.condition(w.small); c != nil {
+			t.Errorf("no pod waits, and OutOfRoom = %+v", c)
+		}
+	})
+}
