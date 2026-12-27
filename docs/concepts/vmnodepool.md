@@ -30,7 +30,7 @@ spec:
 ```
 
 A pool of Kubernetes workers that keeps one node and grows for pending pods up to five
-(its CloudInitConfig sets `kubernetes`):
+(a [HostConfig](hostconfig.md) with `kubeadmJoin` joins its VMs to the cluster):
 
 ```yaml
 apiVersion: pvekit.dev/v1alpha1

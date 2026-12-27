@@ -76,6 +76,8 @@ a program that adds custom resources and the controllers for them. This one adds
 - Keep a group of identical VMs running, for any purpose.
 - Configure VMs or physical machines over SSH with Ansible playbooks.
 - Turn those machines into nodes of your Kubernetes cluster.
+- Let a pool [follow the load](concepts/vmnodepool.md#scaling-for-pending-pods): VMs are added for pods
+  that don't fit, and removed when they are empty. This is off until you turn it on.
 - Keep all of it in Git and apply it with a tool such as Argo CD or Flux.
 
 ## What it doesn't do
@@ -86,8 +88,6 @@ a program that adds custom resources and the controllers for them. This one adds
 - It doesn't create or manage etcd and control plane nodes, only workers. You keep managing
   those, and the operator runs on them: see
   [Plan your cluster](getting-started/plan-your-cluster.md).
-- It doesn't add nodes by itself when your cluster is full. That's
-  [planned](../ROADMAP.md).
 - It doesn't replace backups: deleting a VMNodePool deletes its VMs and their disks.
 
 The API is `v1alpha1`, which means fields may still change between releases. Try it on a
