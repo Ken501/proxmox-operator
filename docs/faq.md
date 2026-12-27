@@ -1,7 +1,7 @@
 # Frequently asked questions
 
 **Can it damage VMs I made myself?**
-Not with the [recommended setup](getting-started/proxmox-setup.md): its token can only
+Not with the [recommended token](getting-started/installation.md#1-create-the-proxmox-token): its token can only
 change VMs in its own Proxmox pool, and it only deletes VMs whose description names your
 cluster and one of its VMNodePools.
 
@@ -38,14 +38,14 @@ itself, copy them from a Secret with
 
 **Can it create etcd or control plane nodes?**
 No, only workers. The operator runs in the cluster, so the control plane must exist first.
-See [Plan your cluster](getting-started/plan-your-cluster.md#who-manages-what).
+See the [prerequisites](getting-started/installation.md#prerequisites).
 
 **Can it work next to workers I manage myself?**
 Yes. It leaves machines alone that it didn't create and that no HostConfig lists.
 
 **How do I know which address a VM will get?**
 You don't need to. The DHCP server picks it, and the operator reads it from the VM. See
-[Addresses](getting-started/plan-your-cluster.md#addresses).
+[`network`](concepts/cloudinitconfig.md#network).
 
 **Can VMs have static addresses?**
 Not through the operator: VMs use DHCP. Reservations in your DHCP server need the VM's MAC

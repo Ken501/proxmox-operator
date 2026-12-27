@@ -47,7 +47,7 @@ kubectl get cloudinitconfig ubuntu -o jsonpath='{.status.conditions[?(@.type=="R
 ```
 
 The most common causes are a template or storage the token has no grant for; see
-[Prepare Proxmox](proxmox-setup.md#adding-templates-storages-or-vlans-later).
+[Install the operator](installation.md#adding-templates-storages-or-vlans-later).
 
 ## 2. Ask for VMs
 

@@ -1,7 +1,7 @@
 # How it works
 
 The operator manages worker VMs. etcd, the control plane and the network, DHCP included,
-are yours: see [Plan your cluster](../getting-started/plan-your-cluster.md).
+are yours: see the [prerequisites](../getting-started/installation.md#prerequisites).
 
 ## The three resources
 
@@ -91,7 +91,7 @@ interface. The ISO stays attached for the VM's life and is deleted with the VM.
 
 ## Safety
 
-- **Least privilege.** The [Proxmox setup](../getting-started/proxmox-setup.md) limits
+- **Least privilege.** The [installation](../getting-started/installation.md#1-create-the-proxmox-token) limits
   the token to one pool, the templates, two storages and one network.
 - **No self-harm.** The chart keeps the operator off the nodes it creates.
 - **Limits.** A VMNodePool never grows past its `limits`, whatever is pending.

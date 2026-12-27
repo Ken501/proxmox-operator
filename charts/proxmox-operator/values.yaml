@@ -42,7 +42,7 @@ proxmox:
   url: ""
   # -- Required. Name of a Secret in the release namespace with the API token, in the keys
   # `tokenID` (user@realm!token) and `tokenSecret`. The chart never creates it, so that the
-  # token stays out of your values. docs/getting-started/proxmox-setup.md has the permissions
+  # token stays out of your values. docs/getting-started/installation.md has the permissions
   # the token needs.
   existingSecret: ""
   # -- Name of a ConfigMap in the release namespace whose key `ca.crt` has the CA that signed
@@ -54,7 +54,7 @@ proxmox:
   insecureSkipVerify: false
   # -- Proxmox resource pool for the operator's VMs. It must exist. The operator only looks for
   # its VMs here, and when the token's rights on VMs are limited to this pool, it can't touch
-  # any other VM (docs/getting-started/proxmox-setup.md).
+  # any other VM (docs/getting-started/installation.md).
   pool: proxmox-operator
   # -- Range of VMIDs for new VMs, as MIN-MAX, for example 8000-8999. It keeps them apart from
   # the VMs you create yourself. Empty uses Proxmox's next free VMID.

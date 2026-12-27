@@ -100,7 +100,7 @@ VMs, waits for both to be Ready (their guest agents report addresses, and each g
 host name is its VM name, which shows cloud-init read the ISO), deletes one directly on
 Proxmox and waits for its replacement, scales down to one, then deletes the node pool
 and checks that no VM or ISO is left. It needs a token set up as in
-[Prepare Proxmox](getting-started/proxmox-setup.md), and skips itself without one:
+[the installation](getting-started/installation.md#1-create-the-proxmox-token), and skips itself without one:
 
 | Variable | Required | Meaning |
 |---|---|---|
@@ -151,7 +151,7 @@ real Proxmox VE, and say in the pull request what you ran and what it showed.
 - **One small Proxmox is enough,** also one in a VM, if it can run VMs itself. Name its version
   and the kind of storage, but never addresses or host names.
 - **Use a test cluster and a token with
-  [only the needed rights](getting-started/proxmox-setup.md),** never production.
+  [only the needed rights](getting-started/installation.md#1-create-the-proxmox-token),** never production.
 - **Test when things go wrong, not only when they go well:** delete the active replica while it
   works, power off or delete a VM by hand, and delete the pool halfway. Then check that no VM, ISO
   or node is left, and that the log has no errors you can't explain.

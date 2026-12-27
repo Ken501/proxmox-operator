@@ -59,10 +59,11 @@ status:
 ```
 
 The token only sees templates it has a grant on (see
-[Prepare Proxmox](../getting-started/proxmox-setup.md)); an existing template without one
+[the installation](../getting-started/installation.md#adding-templates-storages-or-vlans-later)); an existing template without one
 reports `TemplateNotFound`.
 
-The template must have cloud-init installed. Its own cloud-init drive, if it has one,
+The template must have cloud-init installed, one boot disk, and an empty machine ID, or
+[several VMs may get the same address](../troubleshooting.md#vms-get-the-same-address). Its own cloud-init drive, if it has one,
 is removed from each clone and replaced by the operator's ISO.
 
 ### `storage` (required)
@@ -74,9 +75,8 @@ The storage the clones' disks are written to (a full clone). It must allow the
 
 The storage the operator uploads each VM's cloud-init ISO to, on the node the VM runs
 on, as `pvekit-<vm name>.iso`. It must allow the `iso` content type. A dedicated
-directory storage is best; see
-[Prepare Proxmox](../getting-started/proxmox-setup.md#2-create-the-pool-the-roles-and-the-iso-storage)
-for why.
+directory storage, as made in [the installation](../getting-started/installation.md#1-create-the-proxmox-token),
+is best: the right to delete ISOs covers everything on their storage.
 
 The ISO stays attached as the CD-ROM `ide2` for the VM's life and is deleted with the
 VM. On a node-local storage, that keeps the VM from being live-migrated; use a shared
@@ -85,8 +85,9 @@ storage (NFS, CephFS) for the ISOs if you migrate VMs.
 ### `network`
 
 The VM's first network interface, `net0`. It replaces the template's `net0`, with a
-new MAC address, and gets its address from your DHCP server. See
-[Addresses](../getting-started/plan-your-cluster.md#addresses).
+new MAC address, and gets its address from your DHCP server. The operator reads the address from the QEMU
+guest agent, and follows it when it changes. Keep the DHCP range apart from every static address, such as
+those of the control plane.
 
 | Field | Default | Meaning |
 |---|---|---|

@@ -29,7 +29,7 @@ levels, the fields and queries for one VM.
 | `unable to set up the controller` with `no matches for kind` | a CRD is missing: [apply the CRDs](getting-started/installation.md#upgrading) |
 
 If the pod is `Pending`, no node accepts it. The operator never runs on its own workers: see
-[Where the operator runs](getting-started/plan-your-cluster.md#where-the-operator-runs).
+[Where the operator runs](getting-started/installation.md#where-the-operator-runs).
 If there is no pod at all, look at the ReplicaSet's events:
 `kubectl -n proxmox-operator describe replicaset`.
 
@@ -42,7 +42,7 @@ The log says `cannot reach the Proxmox VE API`, and resources have the reason
 |---|---|
 | `302` or another `3xx` | the URL leads to something that redirects, for example a proxy's login page. Use the address of the API itself; the operator doesn't follow redirects, to protect the token |
 | `401` | wrong token ID or secret; the ID has the form `user@realm!token` |
-| `403` | the token misses a grant; see [What each grant is for](getting-started/proxmox-setup.md#what-each-grant-is-for) |
+| `403` | the token misses a grant; see [Permissions of the Proxmox token](security.md#permissions-of-the-proxmox-token) |
 | `x509: certificate signed by unknown authority` | set [`proxmox.caConfigMap`](getting-started/installation.md#self-signed-certificates) |
 | `connection refused`, `i/o timeout` | wrong URL or port, or a firewall between the pods and Proxmox |
 
@@ -50,7 +50,7 @@ The log says `cannot reach the Proxmox VE API`, and resources have the reason
 
 | Reason | Fix |
 |---|---|
-| `TemplateNotFound` | check the name, that it's a *template*, and that the token has [a grant on it](getting-started/proxmox-setup.md#adding-templates-storages-or-vlans-later). A template without a grant looks the same as a missing one |
+| `TemplateNotFound` | check the name, that it's a *template*, and that the token has [a grant on it](getting-started/installation.md#adding-templates-storages-or-vlans-later). A template without a grant looks the same as a missing one |
 | `StorageNotFound` | the same, for `storage` or `isoStorage` |
 | `StorageContentMissing` | allow *Disk image* on `storage` and *ISO image* on `isoStorage`, under *Datacenter → Storage* |
 | `InvalidUserData` | `userData` isn't valid YAML, or sets the user that `user` also sets |
@@ -111,8 +111,14 @@ Proxmox and check, in this order:
 
 ## VMs get the same address
 
-The template has a machine ID that every clone shares. See
-[Two VMs with the same address](getting-started/plan-your-cluster.md#two-vms-with-the-same-address).
+The template has a machine ID that every clone shares, and many systems identify themselves to DHCP with it. Cloud
+images are fine as long as the template was never started. For a template made from a VM that ran, empty the ID
+before you convert it:
+
+```bash
+sudo cloud-init clean --machine-id --logs
+sudo poweroff
+```
 
 ## HostConfig fails
 
