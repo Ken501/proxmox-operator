@@ -116,4 +116,5 @@ kubectl delete vmnodepool web               # deletes the VMs, then the node poo
 ## Next
 
 - [Join the VMs to your cluster](../guides/join-hosts.md) with a HostConfig.
+- [Let nodes follow the load](../guides/scale-with-the-load.md), down to zero VMs.
 - [How it works](../concepts/overview.md)

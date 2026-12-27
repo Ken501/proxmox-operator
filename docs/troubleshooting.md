@@ -70,6 +70,27 @@ Read the VMNodePool's `Ready` condition and events.
 | `CreateFailed` event | the clone failed. The message is Proxmox's: often a full storage, or a missing `SDN.Use` on the VLAN |
 | `CreateFailed` event with `disk image ... already exists` | an old VM left a disk behind. The operator goes on with another VMID. To free the old one, check that no VM or backup uses the disk, and delete it from the storage |
 
+## Pods stay Pending and no VM is added
+
+This is about pools that [follow the load](guides/scale-with-the-load.md). Ask the pod first, then the pool:
+
+```bash
+kubectl describe pod <pod>      # the event NoVMAdded says why
+kubectl get vmnodepool <name> -o jsonpath='{.status.conditions[?(@.type=="ScalingForPendingPods")]}'
+```
+
+| What you see | Cause |
+|---|---|
+| no condition `ScalingForPendingPods` | the pool has no `scaling.pendingPods: true` |
+| `NotAllowed` | the Helm value `scaleForPendingPods` is off |
+| `NotJoined` | no HostConfig with `kubeadmJoin` points at the pool, or it is paused |
+| `LimitReached` | the pool's `limits` allow no more VMs |
+| `its node selector or node affinity doesn't match` | the label isn't one of the pool's: add it to `kubernetes.labels` |
+| `it doesn't tolerate the pool's taint` | add the toleration to the pod |
+| `it requests ..., and a VM of this pool has ...` | the pod is larger than a VM of the pool |
+| `there is room for it on node ...` | something else keeps the pod off that node, and another VM wouldn't help. The scheduler's own event says what |
+| `isn't supported`, `aren't supported` | the pod has a [rule the operator doesn't judge](concepts/vmnodepool.md#scaling-for-pending-pods) |
+
 ## VMs stay in Starting
 
 The VM runs, but its QEMU guest agent doesn't answer. After 30 minutes it's `Failed`, but

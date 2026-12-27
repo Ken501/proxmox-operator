@@ -197,9 +197,6 @@ The image or `userData` must provide a container runtime, `kubeadm` and `kubelet
 matching the cluster's version. A template with them pre-installed (a "golden image")
 joins in about a minute; installing them from `userData` takes a few more.
 
-VMNodePools built from a config with `kubernetes` also
-[scale for pending pods](vmnodepool.md#scaling-for-pending-pods).
-
 ## Status
 
 ```yaml

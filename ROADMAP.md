@@ -1,17 +1,22 @@
 # Roadmap
 
 What exists is in the [project status](docs/README.md#project-status). This is what's
-planned, roughly in order. It isn't a promise, and there are no dates.
+planned, roughly in order. It isn't a promise, and there are no dates. The
+[milestones](https://github.com/Ken501/proxmox-operator/milestones) have every step.
 
 ## Next
 
-- **Removing nodes that run little**, by moving their pods together.
+- **Stability and security**, always first.
+- **More for nodes that follow the load:** names made from a VM's address and other details, another pool that
+  takes over when Proxmox has no room, and more kinds of pods that get a VM.
 
 ## Later
 
 - Notifications in other services than Discord, such as Slack, and a generic JSON webhook.
+- A web UI that shows the Proxmox cluster and its nodes.
+- LXC containers next to VMs.
+- Choosing the Kubernetes version of new nodes, and replacing nodes step by step when something changes.
 - Joining Kubernetes through cloud-init, without SSH.
-- Signed images with an SBOM and provenance.
 - A stable API (`v1beta1`, then `v1`).
 
 ## Under consideration
