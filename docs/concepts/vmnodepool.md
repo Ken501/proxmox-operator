@@ -186,6 +186,20 @@ placement:
   own VMs, the memory they were given counts, also while they don't use it yet.
 - It doesn't move or delete VMs when a node gets full later.
 
+`maxVMsPerNode` limits how many VMs of the pool run on one Proxmox node, so that the loss of one
+takes only a known part of the pool:
+
+```yaml
+placement:
+  maxVMsPerNode: 2
+```
+
+- It is a hard limit, also for nodes with a high weight. With three Proxmox nodes, this pool never
+  has more than 6 VMs, and only 4 while one of the nodes is offline.
+- A VM that is being deleted counts until it is gone.
+- Scaling for pending pods adds no more VMs than this allows, and another pool can take the pods.
+- Lowering it, or moving VMs by hand, doesn't delete any.
+
 A node where Proxmox doesn't offer the CloudInitConfig's `storage` or `isoStorage` is never used.
 
 When no node can take another VM, `Ready` is `False` with the reason `LimitReached`, and the message

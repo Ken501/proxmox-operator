@@ -23,6 +23,7 @@ import (
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/fit"
+	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
 
 // Adding VMs for pods that the scheduler can't place.
@@ -344,7 +345,7 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 	}
 	c.node = c.shape.Node()
 	c.coming = max(0, target(np)-len(c.ready)-lost)
-	c.room = room(np)
+	c.room = room(np, p.nodes)
 	return c
 }
 
@@ -358,8 +359,9 @@ func readySince(node *corev1.Node) time.Time {
 	return time.Time{}
 }
 
-// room returns how many VMs a node pool's limits allow beyond its target.
-func room(np *v1alpha1.VMNodePool) int {
+// room returns how many VMs a node pool's limits allow beyond its target, on the Proxmox nodes
+// that are online.
+func room(np *v1alpha1.VMNodePool, nodes []proxmox.Resource) int {
 	l := np.Spec.Limits
 	if l == nil || l.MaxVMs == nil {
 		return 0 // the API server doesn't accept this together with scaling
@@ -370,6 +372,15 @@ func room(np *v1alpha1.VMNodePool) int {
 		used = *np.Status.Resources
 	}
 	missing := int64(max(0, target(np)-len(activeVMs(np.Status.VMs)))) // counted, but not created yet
+	if where := np.Spec.Placement; where.MaxVMsPerNode != nil {
+		free := int64(0)
+		for _, n := range nodes {
+			if online(nodes, n.Node) && (len(where.Nodes) == 0 || slices.Contains(where.Nodes, n.Node)) {
+				free += max(0, int64(*where.MaxVMsPerNode)-int64(vmsOn(np, n.Node)))
+			}
+		}
+		most = min(most, free-missing)
+	}
 	if l.Cores != nil && np.Spec.VM.Cores > 0 {
 		most = min(most, (int64(*l.Cores)-int64(used.Cores))/int64(np.Spec.VM.Cores)-missing)
 	}

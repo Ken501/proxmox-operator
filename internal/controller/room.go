@@ -66,6 +66,11 @@ func (p *pass) noRoom(node proxmox.Resource, s surroundings) string {
 			return fmt.Sprintf("storage %s isn't available there", id)
 		}
 	}
+	if most := p.nodePool.Spec.Placement.MaxVMsPerNode; most != nil {
+		if n := vmsOn(p.nodePool, node.Node); n >= int(*most) {
+			return fmt.Sprintf("it has %d VM(s) of this pool (placement.maxVMsPerNode)", n)
+		}
+	}
 	keep := p.nodePool.Spec.Placement.MinFreeMemory
 	if keep == nil {
 		return ""
@@ -78,6 +83,18 @@ func (p *pass) noRoom(node proxmox.Resource, s surroundings) string {
 		return fmt.Sprintf("%s of memory left, %s needed (%s for the VM, and placement.minFreeMemory)", inMiB(max(0, left)), inMiB(need), p.nodePool.Spec.VM.Memory.String())
 	}
 	return ""
+}
+
+// vmsOn returns how many of the node pool's VMs are on a Proxmox node, also those that are being
+// created or deleted.
+func vmsOn(np *v1alpha1.VMNodePool, node string) int {
+	n := 0
+	for _, e := range np.Status.VMs {
+		if e.Node == node {
+			n++
+		}
+	}
+	return n
 }
 
 // promised returns the memory that the operator's VMs on a Proxmox node were given and don't use
