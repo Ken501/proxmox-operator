@@ -48,7 +48,13 @@ func IsTransient(err error) bool {
 		// 595 to 599 are Proxmox's own: the node it passed the request to didn't answer.
 		return true
 	}
-	return slices.ContainsFunc([]string{"can't lock file", "got timeout", "got lock timeout", "got lock request timeout"},
+	return IsLocked(err) || strings.Contains(err.Error(), "got timeout")
+}
+
+// IsLocked reports whether err says that another task held a lock for too long, for example
+// the one of a shared storage while several VMs are cloned.
+func IsLocked(err error) bool {
+	return err != nil && slices.ContainsFunc([]string{"can't lock file", "got lock timeout", "got lock request timeout"},
 		func(s string) bool { return strings.Contains(err.Error(), s) })
 }
 

@@ -236,11 +236,11 @@ func (p *pass) sync(ctx context.Context) {
 		case v1alpha1.VMPhaseCreating:
 			// Proxmox adds a clone to the pool when it finishes; until then only its
 			// task and its VMID show it.
-			if keep, msg := p.cloneInFlight(ctx, e, age); keep {
+			if keep, blame, msg := p.cloneInFlight(ctx, e, age); keep {
 				p.busy = true
 				kept = append(kept, e)
 			} else {
-				p.fail(ctx, e, msg)
+				p.fail(ctx, e, blame, msg)
 			}
 		case v1alpha1.VMPhaseDeleting:
 			// Gone once its VMID is free. A VMID still taken is a clone or a destroy
@@ -282,8 +282,9 @@ func (p *pass) sync(ctx context.Context) {
 }
 
 // cloneInFlight reports whether the clone of a VM missing from the pool may still be
-// running. When it isn't, msg says why it failed.
-func (p *pass) cloneInFlight(ctx context.Context, e v1alpha1.VMStatus, age time.Duration) (bool, string) {
+// running. When it isn't, msg says why it failed, and blame whether that may be due to the
+// VM's Proxmox node.
+func (p *pass) cloneInFlight(ctx context.Context, e v1alpha1.VMStatus, age time.Duration) (inFlight, blame bool, msg string) {
 	vmid := int(e.VMID)
 	p.mu.Lock()
 	upid := p.tasks[vmid].upid
@@ -294,23 +295,24 @@ func (p *pass) cloneInFlight(ctx context.Context, e v1alpha1.VMStatus, age time.
 		case err != nil:
 			// Unknown; fall through to the VMID check.
 		case !ts.Done():
-			return true, ""
+			return true, false, ""
 		case ts.Err() != nil:
-			return false, fmt.Sprintf("cloning VM %s failed: %v", e.Name, ts.Err())
+			return false, !proxmox.IsLocked(ts.Err()), fmt.Sprintf("cloning VM %s failed: %v", e.Name, ts.Err())
 		default:
 			// Done: the VM shows up in the pool on the next listing.
-			return age < createTimeout, fmt.Sprintf("VM %s was cloned but never appeared in pool %q", e.Name, p.Pool)
+			return age < createTimeout, true, fmt.Sprintf("VM %s was cloned but never appeared in pool %q", e.Name, p.Pool)
 		}
 	}
 	free, err := p.Proxmox.VMIDFree(ctx, vmid)
 	if err != nil {
 		p.errs = append(p.errs, err)
-		return true, ""
+		return true, false, ""
 	}
 	if !free {
-		return age < createTimeout, fmt.Sprintf("cloning VM %s took longer than %s", e.Name, createTimeout)
+		return age < createTimeout, true, fmt.Sprintf("cloning VM %s took longer than %s", e.Name, createTimeout)
 	}
-	return age < cloneGrace, fmt.Sprintf("cloning VM %s didn't start or failed", e.Name)
+	// The operator was restarted, or another replica took over, so the reason is unknown.
+	return age < cloneGrace, false, fmt.Sprintf("cloning VM %s didn't start or failed", e.Name)
 }
 
 // pending follows the last task of a VM. working is true while the task runs, or while
@@ -1093,17 +1095,19 @@ func (p *pass) cleanUp(ctx context.Context, e *v1alpha1.VMStatus) {
 }
 
 // fail records a VM that couldn't be created; it is dropped from the status, and
-// creating VMs backs off.
-func (p *pass) fail(ctx context.Context, e v1alpha1.VMStatus, msg string) {
+// creating VMs backs off. With blame, other Proxmox nodes are preferred for a while.
+func (p *pass) fail(ctx context.Context, e v1alpha1.VMStatus, blame bool, msg string) {
 	p.failures = append(p.failures, msg)
 	vmCreateFailures.WithLabelValues(p.nodePool.Name).Inc()
 	p.event(ctx, &e, warning, "CreateFailed", "%s", msg)
 	p.mu.Lock()
 	delete(p.tasks, int(e.VMID))
-	if p.failedNodes[p.nodePool.Name] == nil {
-		p.failedNodes[p.nodePool.Name] = map[string]time.Time{}
+	if blame {
+		if p.failedNodes[p.nodePool.Name] == nil {
+			p.failedNodes[p.nodePool.Name] = map[string]time.Time{}
+		}
+		p.failedNodes[p.nodePool.Name][e.Node] = p.now()
 	}
-	p.failedNodes[p.nodePool.Name][e.Node] = p.now()
 	p.failedVMIDs[int(e.VMID)] = p.now()
 	p.mu.Unlock()
 	p.setBackoff()
@@ -1167,7 +1171,7 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 			return failed // the clone may have started: the next leader finds out
 		}
 		if err != nil {
-			p.fail(ctx, e, fmt.Sprintf("cloning template %d to VM %s (VMID %d) on %s: %v", tpl.VMID, e.Name, e.VMID, e.Node, err))
+			p.fail(ctx, e, !proxmox.IsLocked(err), fmt.Sprintf("cloning template %d to VM %s (VMID %d) on %s: %v", tpl.VMID, e.Name, e.VMID, e.Node, err))
 			p.nodePool.Status.VMs = slices.Delete(p.nodePool.Status.VMs, i, i+1)
 			failed = true
 			continue
