@@ -26,7 +26,7 @@ func (p *pass) lookAround(ctx context.Context) (surroundings, error) {
 	if s.storages, err = p.Proxmox.Storages(ctx); err != nil {
 		return s, fmt.Errorf("listing storages: %w", err)
 	}
-	if p.nodePool.Spec.Placement.MinFreeMemory == nil {
+	if where := p.nodePool.Spec.Placement; where.MinFreeMemory == nil && (where.Strategy == "" || where.Strategy == v1alpha1.PlacementSpread) {
 		return s, nil
 	}
 	var list v1alpha1.VMNodePoolList
@@ -71,16 +71,19 @@ func (p *pass) noRoom(node proxmox.Resource, s surroundings) string {
 			return fmt.Sprintf("it has %d VM(s) of this pool (placement.maxVMsPerNode)", n)
 		}
 	}
-	keep := p.nodePool.Spec.Placement.MinFreeMemory
+	keep, also := p.nodePool.Spec.Placement.MinFreeMemory, ", and placement.minFreeMemory"
+	if keep == nil && p.nodePool.Spec.Placement.Strategy == v1alpha1.PlacementPack {
+		keep, also = &resource.Quantity{}, "" // it would fill one node without end
+	}
 	if keep == nil {
 		return ""
 	}
 	if node.MaxMem <= 0 {
 		return "Proxmox doesn't say how much memory it has"
 	}
-	left := int64(node.MaxMem) - int64(node.Mem) - p.promised(node.Node, s)
+	left := p.memoryLeft(node, s)
 	if need := p.nodePool.Spec.VM.Memory.Value() + keep.Value(); left < need {
-		return fmt.Sprintf("%s of memory left, %s needed (%s for the VM, and placement.minFreeMemory)", inMiB(max(0, left)), inMiB(need), p.nodePool.Spec.VM.Memory.String())
+		return fmt.Sprintf("%s of memory left, %s needed (%s for the VM%s)", inMiB(max(0, left)), inMiB(need), p.nodePool.Spec.VM.Memory.String(), also)
 	}
 	return ""
 }
@@ -95,6 +98,41 @@ func vmsOn(np *v1alpha1.VMNodePool, node string) int {
 		}
 	}
 	return n
+}
+
+// left returns what the Proxmox nodes have left of what the strategy goes by, nil when it goes by
+// the number of VMs.
+func (p *pass) left(nodes []proxmox.Resource, s surroundings) map[string]float64 {
+	free := map[string]float64{}
+	for _, node := range nodes {
+		switch p.nodePool.Spec.Placement.Strategy {
+		case v1alpha1.PlacementMostFreeMemory:
+			free[node.Node] = float64(p.memoryLeft(node, s))
+		case v1alpha1.PlacementMostFreeCPU:
+			free[node.Node] = float64(node.MaxCPU)*(1-float64(node.CPU)) - p.promisedCores(node.Node, s)
+		default:
+			return nil
+		}
+	}
+	return free
+}
+
+func (p *pass) memoryLeft(node proxmox.Resource, s surroundings) int64 {
+	return int64(node.MaxMem) - int64(node.Mem) - p.promised(node.Node, s)
+}
+
+// promisedCores returns the cores of the operator's VMs on a Proxmox node that aren't up yet.
+// What the others use is part of the node's load.
+func (p *pass) promisedCores(node string, s surroundings) float64 {
+	var sum float64
+	for _, np := range append([]v1alpha1.VMNodePool{*p.nodePool}, s.pools...) {
+		for _, e := range np.Status.VMs {
+			if e.Node == node && (e.Phase == v1alpha1.VMPhaseCreating || e.Phase == v1alpha1.VMPhaseStarting) {
+				sum += float64(np.Spec.VM.Cores)
+			}
+		}
+	}
+	return sum
 }
 
 // promised returns the memory that the operator's VMs on a Proxmox node were given and don't use

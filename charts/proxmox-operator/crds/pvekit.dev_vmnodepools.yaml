@@ -267,12 +267,23 @@ spec:
                   nodes:
                     description: |-
                       Nodes are the Proxmox nodes VMs may run on. When empty, any node the operator
-                      can see may be used. The operator spreads a pool's VMs across these nodes,
-                      preferring the node with the most free memory.
+                      can see may be used.
                     items:
                       type: string
                     type: array
                     x-kubernetes-list-type: set
+                  strategy:
+                    description: |-
+                      Strategy says which of the Proxmox nodes that can take a new VM gets it. `Spread`, the
+                      default, takes the one with the fewest VMs of the pool, then the one with the most free
+                      memory. `Pack` takes the one with the most VMs of the pool, as long as the memory of a
+                      new one fits. `MostFreeMemory` and `MostFreeCPU` take the one with the most of it left.
+                    enum:
+                    - Spread
+                    - Pack
+                    - MostFreeMemory
+                    - MostFreeCPU
+                    type: string
                   weights:
                     additionalProperties:
                       description: NodeWeight is how strongly a Proxmox node is preferred.
