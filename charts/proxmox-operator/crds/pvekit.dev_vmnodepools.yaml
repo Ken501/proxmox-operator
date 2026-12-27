@@ -366,6 +366,20 @@ spec:
                 maxLength: 57
                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                 type: string
+              vmNameTemplate:
+                description: |-
+                  VMNameTemplate makes the generated names from what is known about a VM, for example
+                  `{proxmoxNode}-worker-{random}`. The placeholders are `{pool}`, `{config}`, `{cpu}`,
+                  `{memory}` (in MiB), `{random}`, `{proxmoxNode}` and `{vmid}`. It needs `{random}` or
+                  `{vmid}`, so that no two VMs get the same name. Use it instead of VMNamePrefix.
+                  Changing it only affects new VMs.
+                maxLength: 150
+                pattern: ^([a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid)\})(([-a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid)\})*([a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid)\}))?$
+                type: string
+                x-kubernetes-validations:
+                - message: vmNameTemplate needs {random} or {vmid}, so that no two
+                    VMs get the same name
+                  rule: self.contains('{random}') || self.contains('{vmid}')
               vmNames:
                 description: |-
                   VMNames are names for the pool's VMs, for example `worker-4`. A new VM takes the
@@ -389,6 +403,8 @@ spec:
             - message: scaling.pendingPods needs limits.maxVMs
               rule: '!has(self.scaling) || !has(self.scaling.pendingPods) || !self.scaling.pendingPods
                 || (has(self.limits) && has(self.limits.maxVMs))'
+            - message: set only one of vmNamePrefix and vmNameTemplate
+              rule: '!has(self.vmNameTemplate) || !has(self.vmNamePrefix)'
           status:
             description: VMNodePoolStatus is the observed state of a VMNodePool.
             properties:
