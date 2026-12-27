@@ -1,0 +1,34 @@
+name: Something doesn't work
+description: Report a bug. You don't need to build or change the operator yourself.
+labels: [bug, needs triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! Issues are public: remove addresses, host names, keys and tokens. Report security problems [privately](https://github.com/Ken501/proxmox-operator/security/policy) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: And what did you do just before?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Of the operator, Kubernetes and Proxmox VE
+      placeholder: operator v1.2.3, Kubernetes 1.36, Proxmox VE 8.4
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Status, events and logs
+      description: Optional, but it often finds the cause. [Asking for help](https://github.com/Ken501/proxmox-operator/blob/main/docs/troubleshooting.md#asking-for-help) has the commands.
