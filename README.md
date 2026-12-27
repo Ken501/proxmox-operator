@@ -1,13 +1,55 @@
 # proxmox-operator
 
-A Kubernetes operator that creates and manages [Proxmox VE](https://www.proxmox.com/en/proxmox-virtual-environment)
-virtual machines from custom resources, inspired by [Karpenter](https://karpenter.sh).
+**Kubernetes nodes on your own Proxmox servers, there when you need them and gone when you don't.**
 
-You describe once how VMs are built (a template, storage, network and cloud-init) in a
-**CloudInitConfig**, and pools of VMs in **VMNodePools**. The operator keeps each pool at
-its size. A **HostConfig** configures those VMs, or any other machine, over SSH with
-Ansible, and joins them to your cluster with kubeadm. On request, it adds VMs when
-pods can't be scheduled, and removes them when they are empty.
+proxmox-operator is a Kubernetes operator that creates and manages
+[Proxmox VE](https://www.proxmox.com/en/proxmox-virtual-environment) virtual machines from custom
+resources, inspired by [Karpenter](https://karpenter.sh). You describe the machines you want in a few
+lines of YAML. The operator clones them, sets them up, joins them to your cluster, repairs what
+goes missing, and removes them when nothing runs on them any more.
+
+## Why use it?
+
+Adding a Kubernetes node on Proxmox by hand means cloning a template, setting its size, booting it,
+finding its address, logging in, installing packages and running `kubeadm join`. Then you do it again for
+the next one. And most of the time, those nodes sit there and use memory that something else could need.
+
+With the operator:
+
+- **Nodes follow the load.** Pods that don't fit get a new VM. When its work is done, the VM goes. A pool can
+  go down to zero, so idle nodes don't hold your RAM and CPU.
+- **You stay in control.** Limits cap how far a pool grows. Budgets and schedules say how many nodes may
+  go at once, and when. Weights and strategies say which Proxmox servers get the VMs.
+- **Every machine is built the same way**, from files you can keep in Git and apply with Argo CD or Flux.
+- **It keeps going.** If a VM disappears, a new one takes its place. Two copies of the operator run by
+  default, and the second takes over when the first one stops.
+- **It asks for little.** The Proxmox token only needs rights on one resource pool, your template, and the storage
+  and network you choose, plus read access to see how full your servers are. The operator itself runs without root.
+
+It fits a homelab that is short on memory as well as a company's own servers. You can also use it
+just for plain VMs, without joining them to a cluster.
+
+## How it works
+
+There are three building blocks, and you can start with the first two:
+
+| You write a | It answers | Think of it as |
+|---|---|---|
+| [**CloudInitConfig**](docs/concepts/cloudinitconfig.md) | How is a VM built? Template, storage, network and first-boot settings | the recipe |
+| [**VMNodePool**](docs/concepts/vmnodepool.md) | How many VMs, how big, and where? | the order |
+| [**HostConfig**](docs/concepts/hostconfig.md) | What is set up on the machine once it runs? Ansible playbooks, and joining the cluster | the finishing touches |
+
+```mermaid
+flowchart LR
+  P[Pods wait<br/>for a node] --> N[VMNodePool<br/>adds a VM]
+  C[CloudInitConfig<br/>says how to build it] --> N
+  N --> V[VM starts<br/>on Proxmox]
+  V --> H[HostConfig<br/>joins it to the cluster]
+  H --> R[Pods run]
+  R -->|nothing left to do| D[VM is removed]
+```
+
+Two VMs with 2 cores and 4 GiB of memory look like this:
 
 ```yaml
 apiVersion: pvekit.dev/v1alpha1
@@ -36,14 +78,49 @@ spec:
     diskSize: 32Gi
 ```
 
+Change `replicas` to `3`, and a third one appears. To let a pool follow the load instead, start at zero,
+set a limit, and add a HostConfig that joins the VMs:
+
+```yaml
+apiVersion: pvekit.dev/v1alpha1
+kind: VMNodePool
+metadata:
+  name: workers
+spec:
+  cloudInitConfigRef:
+    name: ubuntu
+  replicas: 0            # the smallest number of VMs
+  limits:
+    maxVMs: 5            # the largest
+  scaling:
+    pendingPods: true    # add VMs for pods that don't fit anywhere
+  vm:
+    cores: 4
+    memory: 8Gi
+    diskSize: 32Gi
+---
+apiVersion: pvekit.dev/v1alpha1
+kind: HostConfig
+metadata:
+  name: workers
+spec:
+  vmNodePoolRef:
+    name: workers
+  ssh:
+    user: ops
+    privateKeySecretRef:
+      name: workers-ssh
+  kubeadmJoin: {}
+```
+
+Scaling is off until you allow it with the Helm value `scaleForPendingPods: true`, because the operator then
+reads the pods of all namespaces. [Scaling for pending pods](docs/concepts/vmnodepool.md#scaling-for-pending-pods)
+explains the details, and [Join machines to the cluster](docs/guides/join-hosts.md) what the VMs need.
+
 ## Status
 
-Early development; the API is `v1alpha1`. Today the operator keeps each VMNodePool at
-its size: it clones, configures and starts VMs with their cloud-init, reports their
-addresses from the QEMU guest agent, and deletes them when the pool shrinks or goes
-away. HostConfigs run Ansible playbooks on machines and join them to the cluster.
-Pools can follow the load, down to zero VMs. The
-[project status](docs/README.md#project-status) tracks each feature.
+Early development: the API is `v1alpha1`, so fields may still change between releases. Try it on a test cluster
+first. Everything above works today, and the [project status](docs/README.md#project-status) tracks each feature.
 
 ## Supported clusters
 

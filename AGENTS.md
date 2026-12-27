@@ -57,7 +57,8 @@ If a change doesn't meet one of them, don't merge it: say so in the pull request
   status table in `docs/README.md` when a feature lands.
 - Field doc comments are user-facing: what it does, unit, default, what unset means.
 - Describe the operator on its own terms, also in code comments, issues and pull requests: don't
-  explain or compare it with other projects. The one mention in the README's introduction stays the only one.
+  explain it through another project. The project that inspired it is only mentioned in the README's
+  introduction, and the differences to other tools only in [docs/introduction.md](docs/introduction.md).
 - Docs describe what the code does. A planned behaviour is marked as planned.
 
 ## Code
