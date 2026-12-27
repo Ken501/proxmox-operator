@@ -163,6 +163,18 @@ type KubernetesNode struct {
 
 // Disruption controls when the operator removes VMs that aren't needed.
 type Disruption struct {
+	// ConsolidationPolicy is which nodes the operator removes: only those that run nothing, or
+	// also those whose pods all have room on other nodes. It then evicts these pods, one node
+	// of the pool at a time.
+	// +kubebuilder:default=WhenEmpty
+	// +optional
+	ConsolidationPolicy ConsolidationPolicy `json:"consolidationPolicy,omitempty"`
+
+	// DeleteEmptyDirData also lets pods with emptyDir volumes be moved off underused nodes. What
+	// is in these volumes is lost then. Without it, such a pod keeps its node.
+	// +optional
+	DeleteEmptyDirData bool `json:"deleteEmptyDirData,omitempty"`
+
 	// ConsolidateAfter is how long a node must run nothing but DaemonSet pods before
 	// the operator deletes its VM. It applies to pools with Scaling.PendingPods, which never
 	// shrink below Replicas this way. `Never` turns it off.
@@ -180,12 +192,27 @@ type Disruption struct {
 	Budgets []DisruptionBudget `json:"budgets,omitempty"`
 }
 
+// ConsolidationPolicy is which nodes the operator removes by itself.
+// +kubebuilder:validation:Enum=WhenEmpty;WhenEmptyOrUnderutilized
+type ConsolidationPolicy string
+
+const (
+	// WhenEmpty removes nodes that run nothing.
+	WhenEmpty ConsolidationPolicy = "WhenEmpty"
+	// WhenEmptyOrUnderutilized also removes nodes whose pods all have room on other nodes.
+	WhenEmptyOrUnderutilized ConsolidationPolicy = "WhenEmptyOrUnderutilized"
+)
+
 // DisruptionReason is why the operator removes a VM by itself.
-// +kubebuilder:validation:Enum=Empty
+// +kubebuilder:validation:Enum=Empty;Underutilized
 type DisruptionReason string
 
-// DisruptionEmpty is the removal of nodes that run nothing.
-const DisruptionEmpty DisruptionReason = "Empty"
+const (
+	// DisruptionEmpty is the removal of nodes that run nothing.
+	DisruptionEmpty DisruptionReason = "Empty"
+	// DisruptionUnderutilized is the removal of nodes whose pods have room on other nodes.
+	DisruptionUnderutilized DisruptionReason = "Underutilized"
+)
 
 // DisruptionBudget limits how many VMs may be on their way out at the same time.
 // +kubebuilder:validation:XValidation:rule="has(self.schedule) == has(self.duration)",message="schedule and duration go together"
@@ -285,6 +312,11 @@ type VMStatus struct {
 	// in pools whose empty nodes are removed.
 	// +optional
 	EmptySince *metav1.Time `json:"emptySince,omitempty"`
+
+	// UnderusedSince is since when all pods on the VM's Kubernetes node have had room on other
+	// nodes, in pools whose underused nodes are removed.
+	// +optional
+	UnderusedSince *metav1.Time `json:"underusedSince,omitempty"`
 
 	// Message explains the phase, for example why the VM failed.
 	// +optional
