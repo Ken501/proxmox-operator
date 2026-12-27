@@ -59,6 +59,9 @@ If a change doesn't meet one of them, don't merge it: say so in the pull request
 - Describe the operator on its own terms, also in code comments, issues and pull requests: don't
   explain it through another project. The project that inspired it is only mentioned in the README's
   introduction, and the differences to other tools only in [docs/introduction.md](docs/introduction.md).
+- Document the operator, not Proxmox VE or Kubernetes. Readers know both and have them running, control plane
+  and etcd included: that belongs in the [prerequisites](docs/getting-started/installation.md#prerequisites),
+  not in a guide. Do explain what the operator itself needs from them, such as its token and permissions.
 - Docs describe what the code does. A planned behaviour is marked as planned.
 
 ## Code
