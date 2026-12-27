@@ -51,6 +51,22 @@ func stopPods(t *testing.T, prefix string) int {
 	return n
 }
 
+func setNodeReady(t *testing.T, name string, ready bool) {
+	t.Helper()
+	var node corev1.Node
+	if err := k8sClient.Get(context.Background(), client.ObjectKey{Name: name}, &node); err != nil {
+		t.Fatal(err)
+	}
+	for i := range node.Status.Conditions {
+		if c := &node.Status.Conditions[i]; c.Type == corev1.NodeReady {
+			c.Status = map[bool]corev1.ConditionStatus{true: corev1.ConditionTrue, false: corev1.ConditionFalse}[ready]
+		}
+	}
+	if err := k8sClient.Status().Update(context.Background(), &node); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func cordonedNodes(t *testing.T, name string) int {
 	t.Helper()
 	n := 0
@@ -139,7 +155,22 @@ func TestUnderusedNodeStops(t *testing.T) {
 			np.Spec.Disruption.ConsolidationPolicy = v1alpha1.WhenEmpty
 			update(t, &np)
 		},
-		"timeout": func(_ *testing.T, r *VMNodePoolReconciler, _, _ string) { r.DrainTimeout = time.Second },
+		"timeout":  func(_ *testing.T, r *VMNodePoolReconciler, _, _ string) { r.DrainTimeout = time.Second },
+		"replicas": func(t *testing.T, _ *VMNodePoolReconciler, pool, _ string) { scaleTo(t, pool, 2) },
+		"off": func(t *testing.T, _ *VMNodePoolReconciler, pool, _ string) {
+			np := getNodePool(t, pool)
+			np.Spec.Disruption.ConsolidateAfter = "Never"
+			update(t, &np)
+		},
+		"other-node-lost": func(t *testing.T, _ *VMNodePoolReconciler, _, other string) { setNodeReady(t, other, false) },
+		"other-node-tainted": func(t *testing.T, _ *VMNodePoolReconciler, _, other string) {
+			var node corev1.Node
+			if err := k8sClient.Get(context.Background(), client.ObjectKey{Name: other}, &node); err != nil {
+				t.Fatal(err)
+			}
+			node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{Key: "maintenance", Effect: corev1.TaintEffectNoSchedule})
+			update(t, &node)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pool := "stops-" + name
@@ -268,5 +299,75 @@ func TestUnderusedNodeTakeover(t *testing.T) {
 	}
 	if n := vmsLeft(t, name); n != 1 || stopped != 1 {
 		t.Errorf("%d VMs left, %d pods moved; want 1 and 1", n, stopped)
+	}
+}
+
+// The scheduler finds no place for a pod that was moved, for a reason the operator doesn't know:
+// its old node is used again, and no VM is added.
+func TestUnderusedNodeForPodWithoutPlace(t *testing.T) {
+	const name = "underused-back"
+	_, r, pass := emptySetup(t, name, 0, 2, underused)
+	for i, suffix := range []string{"-a", "-b"} {
+		podOn(t, nodeOf(t, name, i).Name, name+suffix, owned("400m", nil))
+	}
+	for i := 0; i < 40 && stopPods(t, name+"-") == 0; i++ {
+		pass(30 * time.Second)
+	}
+	if cordonedNodes(t, name) != 1 {
+		t.Fatal("no node is being emptied")
+	}
+	pod := podOn(t, "", name+"-new", owned("400m", func(p *corev1.Pod) { p.Spec.NodeSelector = map[string]string{nodePoolLabel: name} }))
+	pod.Status.Conditions = []corev1.PodCondition{{
+		Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, LastTransitionTime: metav1.NewTime(r.Now().Add(time.Second)),
+	}}
+	if err := k8sClient.Status().Update(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	defer removeNow(t, pod)
+	pass(podSettle + 2*time.Second)
+	if n := cordonedNodes(t, name); n != 0 {
+		t.Errorf("%d nodes are still cordoned", n)
+	}
+	for range 3 {
+		pass(time.Minute)
+	}
+	if n, _ := scaling(t, name); n != 2 || vmsLeft(t, name) != 2 {
+		t.Errorf("desiredReplicas = %d, %d VMs; want 2 and 2", n, vmsLeft(t, name))
+	}
+}
+
+// A node that is protected while it is being emptied stays with its pod. The other one goes instead.
+func TestUnderusedNodeProtectedMeanwhile(t *testing.T) {
+	const name = "underused-protect"
+	_, _, pass := emptySetup(t, name, 0, 2, underused)
+	for i, suffix := range []string{"-a", "-b"} {
+		podOn(t, nodeOf(t, name, i).Name, name+suffix, owned("400m", nil))
+	}
+	for i := 0; i < 30 && cordonedNodes(t, name) == 0; i++ {
+		pass(time.Minute)
+	}
+	node := nodeOf(t, name, 0)
+	if !node.Spec.Unschedulable {
+		node = nodeOf(t, name, 1)
+	}
+	if !node.Spec.Unschedulable {
+		t.Fatal("no node is being emptied")
+	}
+	node.Annotations[v1alpha1.DoNotDisruptAnnotation] = "true"
+	update(t, node)
+	for range 20 {
+		pass(time.Minute)
+		var now corev1.Node
+		if err := k8sClient.Get(context.Background(), client.ObjectKeyFromObject(node), &now); err != nil || now.Spec.Unschedulable {
+			t.Fatalf("the protected node is cordoned = %v, %v", now.Spec.Unschedulable, err)
+		}
+		stopPods(t, name+"-")
+	}
+	var pods corev1.PodList
+	if err := k8sClient.List(context.Background(), &pods, client.MatchingFields{"spec.nodeName": node.Name}); err != nil {
+		t.Fatal(err)
+	}
+	if len(pods.Items) != 1 || vmsLeft(t, name) != 1 {
+		t.Errorf("%d pods on the protected node, %d VMs left; want 1 and 1", len(pods.Items), vmsLeft(t, name))
 	}
 }

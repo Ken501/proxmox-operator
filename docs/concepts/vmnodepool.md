@@ -366,9 +366,13 @@ The pods may move to every node of the cluster that is Ready and takes them, by 
 node selector, required node affinity, tolerations and volumes. Pods without requests need no room
 in this calculation, so set requests.
 
+A moved pod is stopped before its replacement runs, as with `kubectl drain`. An application with
+one replica is away for that moment: give it a second one and a PodDisruptionBudget, or protect it.
+
 **A node stays** while one of its pods
 
 - isn't managed by something that creates it again, such as a Deployment;
+- belongs to a Job, which would start over. The node goes once the Job is done;
 - has the annotation `pvekit.dev/do-not-disrupt`, or the node has it;
 - is held by a PodDisruptionBudget;
 - has a `hostPath` volume, or an `emptyDir` volume without `deleteEmptyDirData`;

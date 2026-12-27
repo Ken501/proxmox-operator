@@ -21,8 +21,11 @@ type Target struct {
 // Movable returns why a running pod must not be moved to another node, nil when it may be. The
 // data in its emptyDir volumes would be lost, which emptyDir allows.
 func Movable(pod *corev1.Pod, emptyDir bool) error {
-	if metav1.GetControllerOf(pod) == nil {
+	switch owner := metav1.GetControllerOf(pod); {
+	case owner == nil:
 		return errors.New("nothing would create it again")
+	case owner.Kind == "Job":
+		return errors.New("it belongs to a Job, which would start over")
 	}
 	for _, v := range pod.Spec.Volumes {
 		if v.EmptyDir != nil && !emptyDir || v.HostPath != nil {
