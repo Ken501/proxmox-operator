@@ -455,6 +455,33 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              createFailures:
+                description: |-
+                  CreateFailures exists with Scaling, from a VM that couldn't be created until one is
+                  Ready or the spec changes.
+                properties:
+                  avoidUntil:
+                    description: |-
+                      AvoidUntil is until when pending pods go to other pools, if one fits. It is set after
+                      three failures.
+                    format: date-time
+                    type: string
+                  count:
+                    description: Count is how many times in a row it failed. VMs created
+                      together count once.
+                    format: int32
+                    type: integer
+                  lastTime:
+                    description: LastTime is when it last failed.
+                    format: date-time
+                    type: string
+                  message:
+                    description: Message is the last error.
+                    type: string
+                required:
+                - count
+                - lastTime
+                type: object
               desiredReplicas:
                 description: |-
                   DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or

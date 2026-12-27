@@ -55,6 +55,7 @@ const (
 	ReasonReadError               = "ReadError"
 	ReasonNoRoom                  = "NoRoom"
 	ReasonPodsElsewhere           = "PodsElsewhere"
+	ReasonVMsFail                 = "VMsFail"
 )
 
 // Finalizer keeps a VMNodePool until its VMs are deleted.
