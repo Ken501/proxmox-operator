@@ -135,6 +135,7 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	p.podsRead = true
 	p.forgetTried(pods)
 	if len(pods) == 0 {
+		p.wantFewer(target(np))
 		return metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonActive, Message: "no pods are waiting for a VM"}, nil
 	}
 	p.recheck = demandRequeue
@@ -167,6 +168,8 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	}
 	var vms, without int
 	if len(mine) > 0 {
+		needed, _ := fit.Pack(own.node, mine, 0, own.coming)
+		own.coming -= p.wantFewer(own.coming - needed)
 		if vms, without = fit.Pack(own.node, mine, own.coming, own.room); vms > 0 && own.coming == 0 {
 			// Whether a VM helped can only be told once all have arrived.
 			if mine = p.withoutTried(mine, left); len(mine) > 0 {
@@ -177,6 +180,7 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	p.waiting = len(mine) > 0
 	p.tell(pods, left)
 	if len(mine) == 0 {
+		p.wantFewer(target(np))
 		return metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonActive, Message: "no pods are waiting for a VM of this pool" + describeLeft(left)}, nil
 	}
 
@@ -191,6 +195,20 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 		return notReady(v1alpha1.ReasonLimitReached, "%d of %d pending pod(s) need more VMs than the limits allow%s", without, len(mine), describeLeft(left)), nil
 	}
 	return metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonActive, Message: fmt.Sprintf("%d pending pod(s) wait for %d VM(s) that are on their way%s", len(mine), own.coming+vms, describeLeft(left))}, nil
+}
+
+// wantFewer lowers the number of VMs the node pool should have by up to n, and returns by how
+// many. Only VMs that couldn't be created yet go this way, for example because Proxmox had no
+// room: the pods that needed them are gone, or have found a place.
+func (p *pass) wantFewer(n int) int {
+	np := p.nodePool
+	want := target(np)
+	n = min(n, want-len(activeVMs(np.Status.VMs)), want-int(ptrValue(np.Spec.Replicas)))
+	if p.settling || n <= 0 { // the pods that settle may need them
+		return 0
+	}
+	np.Status.DesiredReplicas = int32(want - n) //nolint:gosec // less than it was
+	return n
 }
 
 // joinOf returns the HostConfig that joins a node pool's VMs to Kubernetes, nil when none does.
