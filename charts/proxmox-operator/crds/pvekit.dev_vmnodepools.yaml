@@ -246,6 +246,14 @@ spec:
               placement:
                 description: Placement chooses the Proxmox nodes the VMs run on.
                 properties:
+                  maxVMsPerNode:
+                    description: |-
+                      MaxVMsPerNode is how many of the pool's VMs may be on one Proxmox node. Nodes that have as
+                      many aren't used for new ones. VMs that are being deleted count until they are gone.
+                      Lowering it doesn't delete any.
+                    format: int32
+                    minimum: 1
+                    type: integer
                   minFreeMemory:
                     anyOf:
                     - type: integer

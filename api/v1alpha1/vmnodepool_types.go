@@ -151,6 +151,13 @@ type Placement struct {
 	// isn't set, memory isn't checked.
 	// +optional
 	MinFreeMemory *resource.Quantity `json:"minFreeMemory,omitempty"`
+
+	// MaxVMsPerNode is how many of the pool's VMs may be on one Proxmox node. Nodes that have as
+	// many aren't used for new ones. VMs that are being deleted count until they are gone.
+	// Lowering it doesn't delete any.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	MaxVMsPerNode *int32 `json:"maxVMsPerNode,omitempty"`
 }
 
 // NodeWeight is how strongly a Proxmox node is preferred.
