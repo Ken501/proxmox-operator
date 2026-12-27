@@ -87,7 +87,9 @@ token is scoped to one resource pool.
 
 ## Contributing
 
-Issues and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+Do you miss a feature, or did you find a bug?
+[Open an issue](https://github.com/Ken501/proxmox-operator/issues/new/choose): you don't need to build
+anything. Pull requests are welcome too: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
 [roadmap](ROADMAP.md). Report vulnerabilities [privately](SECURITY.md).
 [docs/development.md](docs/development.md) explains
 how to build, test and change the API.

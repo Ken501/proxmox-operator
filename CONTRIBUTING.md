@@ -10,10 +10,25 @@ come before features. AI tools are welcome; you answer for what you submit with 
 
 ## Report a bug or suggest a feature
 
-Search the [issues](https://github.com/Ken501/proxmox-operator/issues) first, then open a
-new one. For a bug, include what
-[Asking for help](docs/troubleshooting.md#asking-for-help) lists. For a feature, describe
-the problem before the solution. Report security problems [privately](SECURITY.md).
+You don't need to write code, build the operator or test anything. Telling us what you miss, or
+what went wrong, is a contribution too.
+
+1. Search the [issues](https://github.com/Ken501/proxmox-operator/issues). If yours is there, add
+   a 👍 or what you know about it.
+2. Otherwise [open a new one](https://github.com/Ken501/proxmox-operator/issues/new/choose) and fill
+   in the form. Report security problems [privately](SECURITY.md) instead.
+
+What happens then shows in the labels:
+
+| Label | Meaning |
+|---|---|
+| `needs triage` | It's new, and nobody has looked at it yet. The form adds this label by itself. |
+| `accepted` | It was reviewed, makes sense and is in the queue for a future release. |
+| `in progress` | Somebody works on it. |
+
+A comment says what was decided and why. If something is unclear, you get a question there first. An
+issue that doesn't fit the project is closed with the reason, and you can always answer. When it is
+released, the issue is closed by the change that did it.
 
 ## Change something
 

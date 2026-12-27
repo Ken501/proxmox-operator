@@ -81,6 +81,9 @@ If a change doesn't meet one of them, don't merge it: say so in the pull request
   the issue. Docs, CI and dependency updates don't need an issue.
 - One topic per pull request. Fixes and features are never in the same one: they get
   different releases.
+- Issues labelled `needs triage` come from users. Review them as
+  [Reviewing issues from users](docs/development.md#reviewing-issues-from-users) says before you
+  start something new.
 - Label both as [docs/development.md](docs/development.md#issues-and-labels) says: one type,
   each area it touches and, on the pull request, exactly one `release:*` label. Don't make up
   labels.
