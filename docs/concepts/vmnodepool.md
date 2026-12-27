@@ -376,6 +376,9 @@ whether a new VM of a pool would take it:
   from the pool's nodes, and kept in `status.nodeOffer` when they are gone. Before the first
   one, it's estimated on the low side: about 10% and 100 MiB of the memory are left out.
 
+Pods with a required anti-affinity over `kubernetes.io/hostname`, such as replicas that must never share a
+node, each count on a VM of their own.
+
 Then it packs the pods onto as few VMs as possible, counts the VMs that are still on their way,
 and adds the rest within `limits`. A VM whose node has been `NotReady` for 5 minutes no longer
 counts as on its way, so that its pods get another one. When several pools fit, the one with the smallest VMs
@@ -384,8 +387,8 @@ takes over.
 
 **No VM is added** for a pod when the operator can't tell that it would help:
 
-- with required pod affinity or anti-affinity, topology spread with `DoNotSchedule`, host ports,
-  resource claims, generic ephemeral volumes, or a claim that isn't bound yet;
+- with required pod affinity, required anti-affinity over anything but `kubernetes.io/hostname` or with a
+  `namespaceSelector`, topology spread with `DoNotSchedule`, host ports, resource claims, generic ephemeral volumes, or a claim that isn't bound yet;
 - when it selects nodes by host name, `pvekit.dev/proxmox-node` or `pvekit.dev/vmid`;
 - when there is room for it on a node of the pool already: the scheduler then has another
   reason, and one more VM of the same kind wouldn't change it.
