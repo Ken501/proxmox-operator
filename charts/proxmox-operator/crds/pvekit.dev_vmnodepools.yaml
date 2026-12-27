@@ -79,6 +79,66 @@ spec:
                   Disruption controls when the operator removes VMs that aren't needed.
                   Planned: it has no effect yet.
                 properties:
+                  budgets:
+                    description: |-
+                      Budgets limit how many VMs the operator may remove at the same time, and when. Of those
+                      that hold at the moment, the strictest counts. Without any, there is no limit. They don't
+                      apply to what you ask for yourself, such as fewer Replicas.
+                    items:
+                      description: DisruptionBudget limits how many VMs may be on
+                        their way out at the same time.
+                      properties:
+                        duration:
+                          description: 'Duration is how long the budget holds from
+                            then on, in hours and minutes: `10h`, `1h30m`.'
+                          minLength: 2
+                          pattern: ^([0-9]{1,4}h)?([0-9]{1,5}m)?$
+                          type: string
+                        nodes:
+                          description: |-
+                            Nodes is how many VMs may go at the same time: a number, or a percentage of the
+                            pool's VMs, rounded up. `0` keeps them all.
+                          pattern: ^([0-9]{1,5}|[0-9]{1,2}%|100%)$
+                          type: string
+                        reasons:
+                          description: 'Reasons the budget is about. Default: all.'
+                          items:
+                            description: DisruptionReason is why the operator removes
+                              a VM by itself.
+                            enum:
+                            - Empty
+                            type: string
+                          maxItems: 5
+                          type: array
+                          x-kubernetes-list-type: set
+                        schedule:
+                          description: |-
+                            Schedule is when the budget begins to hold, as in a CronJob: `0 8 * * mon-fri`, or
+                            `@daily`. Without it, the budget always holds.
+                          maxLength: 100
+                          minLength: 1
+                          type: string
+                          x-kubernetes-validations:
+                          - message: use timeZone for the time zone, and a time instead
+                              of @every
+                            rule: '!self.contains(''TZ'') && !self.contains(''@every'')'
+                        timeZone:
+                          description: 'TimeZone of the schedule, for example `Europe/Madrid`.
+                            Default: UTC.'
+                          maxLength: 64
+                          minLength: 1
+                          type: string
+                      required:
+                      - nodes
+                      type: object
+                      x-kubernetes-validations:
+                      - message: schedule and duration go together
+                        rule: has(self.schedule) == has(self.duration)
+                      - message: timeZone needs a schedule
+                        rule: '!has(self.timeZone) || has(self.schedule)'
+                    maxItems: 20
+                    type: array
+                    x-kubernetes-list-type: atomic
                   consolidateAfter:
                     default: 5m
                     description: |-

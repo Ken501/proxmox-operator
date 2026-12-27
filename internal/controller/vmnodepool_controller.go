@@ -118,7 +118,7 @@ type VMNodePoolReconciler struct {
 	tried       map[types.UID]try  // pending pod → the VMs added for it
 	failedVMIDs map[int]time.Time  // VMID → when creating a VM with it last failed
 	unseen      map[int]unseenDisks
-	emptyChecks map[string]time.Time // node pool → when to look for empty nodes again
+	emptyChecks map[string]emptyCheck // node pool → the last look for empty nodes
 }
 
 // vmTask is a Proxmox task that works on a VM.
@@ -327,7 +327,11 @@ func (r *VMNodePoolReconciler) check(ctx context.Context, nodePool *v1alpha1.VMN
 	}
 	setConfig(metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonReady, Message: fmt.Sprintf("CloudInitConfig %q is ready", name)})
 
-	if msg := validateVMSpec(nodePool.Spec.VM); msg != "" {
+	msg := validateVMSpec(nodePool.Spec.VM)
+	if msg == "" {
+		msg = validateBudgets(nodePool.Spec.Disruption.Budgets)
+	}
+	if msg != "" {
 		c := notReady(v1alpha1.ReasonInvalidSpec, "%s", msg)
 		return configCond, &c, &cic, nil
 	}

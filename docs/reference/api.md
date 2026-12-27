@@ -111,6 +111,44 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `consolidateAfter` _string_ | ConsolidateAfter is how long a node must run nothing but DaemonSet pods before<br />the operator deletes its VM. It applies to pools with Scaling.PendingPods, which never<br />shrink below Replicas this way. `Never` turns it off. | 5m | Pattern: `^(([0-9]+(s\|m\|h))+\|Never)$` <br />Optional: \{\} <br /> |
+| `budgets` _[DisruptionBudget](#disruptionbudget) array_ | Budgets limit how many VMs the operator may remove at the same time, and when. Of those<br />that hold at the moment, the strictest counts. Without any, there is no limit. They don't<br />apply to what you ask for yourself, such as fewer Replicas. |  | MaxItems: 20 <br />Optional: \{\} <br /> |
+
+
+#### DisruptionBudget
+
+
+
+DisruptionBudget limits how many VMs may be on their way out at the same time.
+
+
+
+_Appears in:_
+- [Disruption](#disruption)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `nodes` _string_ | Nodes is how many VMs may go at the same time: a number, or a percentage of the<br />pool's VMs, rounded up. `0` keeps them all. |  | Pattern: `^([0-9]\{1,5\}\|[0-9]\{1,2\}%\|100%)$` <br /> |
+| `schedule` _string_ | Schedule is when the budget begins to hold, as in a CronJob: `0 8 * * mon-fri`, or<br />`@daily`. Without it, the budget always holds. |  | MaxLength: 100 <br />MinLength: 1 <br />Optional: \{\} <br /> |
+| `duration` _string_ | Duration is how long the budget holds from then on, in hours and minutes: `10h`, `1h30m`. |  | MinLength: 2 <br />Pattern: `^([0-9]\{1,4\}h)?([0-9]\{1,5\}m)?$` <br />Optional: \{\} <br /> |
+| `timeZone` _string_ | TimeZone of the schedule, for example `Europe/Madrid`. Default: UTC. |  | MaxLength: 64 <br />MinLength: 1 <br />Optional: \{\} <br /> |
+| `reasons` _[DisruptionReason](#disruptionreason) array_ | Reasons the budget is about. Default: all. |  | Enum: [Empty] <br />MaxItems: 5 <br />Optional: \{\} <br /> |
+
+
+#### DisruptionReason
+
+_Underlying type:_ _string_
+
+DisruptionReason is why the operator removes a VM by itself.
+
+_Validation:_
+- Enum: [Empty]
+
+_Appears in:_
+- [DisruptionBudget](#disruptionbudget)
+
+| Field | Description |
+| --- | --- |
+| `Empty` |  |
 
 
 #### Host
