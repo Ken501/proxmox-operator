@@ -161,10 +161,10 @@ systems. The [prerequisites](docs/getting-started/installation.md#prerequisites)
 
 For the whole way in one go, follow the [Tutorial](docs/getting-started/tutorial.md).
 
-The [documentation](docs/README.md) covers the concepts, every field of the resources,
-configuration and [security](docs/security.md): the operator's pod meets the
-**restricted** Pod Security Standard, runs as any non-root UID/GID, and its Proxmox
-token is scoped to one resource pool.
+The [documentation](https://ken501.github.io/proxmox-operator/) ([as files](docs/README.md)) covers
+the concepts, every field of the resources, configuration and [security](docs/security.md): the
+operator's pod meets the **restricted** Pod Security Standard, runs as any non-root UID/GID, and its
+Proxmox token is scoped to one resource pool.
 
 ## Contributing
 
