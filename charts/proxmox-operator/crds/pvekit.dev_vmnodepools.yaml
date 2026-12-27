@@ -246,6 +246,16 @@ spec:
               placement:
                 description: Placement chooses the Proxmox nodes the VMs run on.
                 properties:
+                  minFreeMemory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      MinFreeMemory is how much memory must stay free on a Proxmox node once a new VM has got
+                      its memory. Nodes with less aren't used. `0` only makes sure that the VM fits. When it
+                      isn't set, memory isn't checked.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
                   nodes:
                     description: |-
                       Nodes are the Proxmox nodes VMs may run on. When empty, any node the operator

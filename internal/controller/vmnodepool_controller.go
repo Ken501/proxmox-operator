@@ -333,6 +333,9 @@ func (r *VMNodePoolReconciler) check(ctx context.Context, nodePool *v1alpha1.VMN
 	if msg == "" {
 		msg = validateBudgets(nodePool.Spec.Disruption.Budgets)
 	}
+	if q := nodePool.Spec.Placement.MinFreeMemory; msg == "" && q != nil && q.Sign() < 0 {
+		msg = fmt.Sprintf("placement.minFreeMemory %s is negative", q.String())
+	}
 	if msg != "" {
 		c := notReady(v1alpha1.ReasonInvalidSpec, "%s", msg)
 		return configCond, &c, &cic, nil

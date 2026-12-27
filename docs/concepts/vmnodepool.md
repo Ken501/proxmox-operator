@@ -168,10 +168,28 @@ placement:
 - The next VM goes to the node that has the fewest VMs of this pool for its weight. When two are
   equal, the one with more free memory gets it.
 - A node with the weight 0 is used when the others are offline, or when creating a VM on them
-  failed in the last 30 minutes. The operator doesn't check whether a node is full.
+  failed in the last 30 minutes, or when they have no room.
 - They don't allow a node that `nodes` leaves out. Each node must exist (`NodeNotFound`
   otherwise), so take a node out of `weights` too when you remove it from Proxmox.
 - They only affect new VMs. The ones that exist stay where they are.
+
+`minFreeMemory` keeps memory free on the Proxmox nodes:
+
+```yaml
+placement:
+  minFreeMemory: 8Gi   # what must be left on a node after a new VM got its memory
+```
+
+- Nodes with less aren't used for new VMs. `0` only makes sure that the VM fits. Without the
+  field, memory isn't checked, so you can give VMs more than a node has.
+- What a node uses is what Proxmox reports, with all of its VMs and containers. For the operator's
+  own VMs, the memory they were given counts, also while they don't use it yet.
+- It doesn't move or delete VMs when a node gets full later.
+
+A node where Proxmox doesn't offer the CloudInitConfig's `storage` or `isoStorage` is never used.
+
+When no node can take another VM, `Ready` is `False` with the reason `LimitReached`, and the message
+says why for each node. The operator goes on when there is room again.
 
 ### `kubernetes`
 
