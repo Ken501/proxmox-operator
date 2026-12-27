@@ -8,8 +8,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	policyv1 "k8s.io/api/policy/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -192,9 +190,9 @@ func (p *pass) mustStay(pods []*corev1.Pod, targets []fit.Target, volumes fit.Vo
 func (p *pass) mayEvict(ctx context.Context, pods []*corev1.Pod) error {
 	dryRun := &client.SubResourceCreateOptions{CreateOptions: client.CreateOptions{DryRun: []string{metav1.DryRunAll}}}
 	for _, pod := range pods {
-		err := p.SubResource("eviction").Create(ctx, pod.DeepCopy(), &policyv1.Eviction{}, dryRun)
+		held, err := p.evict(ctx, pod.DeepCopy(), dryRun)
 		switch {
-		case apierrors.IsTooManyRequests(err):
+		case held:
 			return fmt.Errorf("a PodDisruptionBudget holds pod %s/%s", pod.Namespace, pod.Name)
 		case client.IgnoreNotFound(err) != nil:
 			return fmt.Errorf("pod %s/%s can't be evicted: %w", pod.Namespace, pod.Name, err)

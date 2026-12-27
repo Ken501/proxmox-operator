@@ -248,6 +248,17 @@ volumes to a zone.
 in pools with [`scaling.pendingPods`](#scaling); see [Empty nodes](#empty-nodes). `Never` turns
 that off. Durations combine `h`, `m` and `s`: `1h30m`, `90s`.
 
+`consolidationPolicy` is which nodes go:
+
+| Value | Meaning |
+|---|---|
+| `WhenEmpty` (default) | nodes that run nothing |
+| `WhenEmptyOrUnderutilized` | also nodes whose pods all have room on other nodes; see [Underused nodes](#underused-nodes) |
+
+`deleteEmptyDirData` (default `false`) also lets pods with `emptyDir` volumes be moved off underused
+nodes. What is in these volumes is lost then. Many programs keep only temporary files there, but
+check yours first.
+
 `budgets` limit how many VMs the operator may take away at the same time, and when:
 
 ```yaml
@@ -267,7 +278,7 @@ disruption:
 | `schedule` | always | when the budget begins to hold, as in a CronJob: minute, hour, day, month, weekday |
 | `duration` | | how long it holds from then on, in hours and minutes; required with `schedule` |
 | `timeZone` | `UTC` | the time zone of the schedule, with its daylight saving time |
-| `reasons` | all | what the budget is about; for now only `Empty` exists |
+| `reasons` | all | what the budget is about: `Empty` or `Underutilized` nodes |
 
 - Of the budgets that hold at the moment, the strictest counts. Without any, all empty nodes may
   go at once.
@@ -342,6 +353,41 @@ These nodes stay:
 A short `consolidateAfter` saves more, but the next pod then waits for a new VM more often.
 Choose it longer than the pauses between your jobs. Nodes that run a little stay for now:
 moving their pods together is [planned](https://github.com/Ken501/proxmox-operator/issues/84).
+
+## Underused nodes
+
+With `disruption.consolidationPolicy: WhenEmptyOrUnderutilized`, the operator also removes a node
+when all of its pods have had room on other nodes for `consolidateAfter`. It cordons the node,
+waits 10 seconds, checks again, and evicts the pods. Once the node is empty, its VM goes like that
+of any [empty node](#empty-nodes). No VM is ever added for this, and only one node of a pool is
+emptied at a time.
+
+The pods may move to every node of the cluster that is Ready and takes them, by their requests,
+node selector, required node affinity, tolerations and volumes. Pods without requests need no room
+in this calculation, so set requests.
+
+**A node stays** while one of its pods
+
+- isn't managed by something that creates it again, such as a Deployment;
+- has the annotation `pvekit.dev/do-not-disrupt`, or the node has it;
+- is held by a PodDisruptionBudget;
+- has a `hostPath` volume, or an `emptyDir` volume without `deleteEmptyDirData`;
+- has a rule the operator doesn't judge: required pod affinity or anti-affinity, topology spread
+  with `DoNotSchedule`, host ports, resource claims, or a node selector with the node's name;
+- is younger than `consolidateAfter`.
+
+**It stops**, and the node is used again, when the room is gone, a budget begins to hold, pods wait
+for a VM of the pool, or the pods couldn't leave within the operator's `drainTimeout`. No pod is
+ever killed for this. The same node is tried again after 5 minutes, and the time doubles with each
+attempt, up to 4 hours. Pods that have moved stay where they are.
+
+To see first what would happen, set the annotation `pvekit.dev/consolidation-dry-run: "true"` on
+the VMNodePool. The condition `ScalingForPendingPods` then says which nodes would go. It also says
+why the others stay:
+
+```bash
+kubectl get vmnodepool workers -o jsonpath='{.status.conditions[?(@.type=="ScalingForPendingPods")].message}'
+```
 
 ## How a VM is created and deleted
 

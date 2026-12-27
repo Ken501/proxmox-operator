@@ -87,6 +87,7 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | Draining and deleting the Node when its VM is deleted | Done |
 | Adding VMs for pending pods (off by default) | Done |
 | Removing empty VMs, in pools that add them for pending pods | Done |
+| Removing underused VMs, by moving their pods to other nodes | Done |
 | Budgets: how many VMs may go at once, and when | Done |
 | Notifications through a webhook, in Discord | Done |
 | High availability: two replicas by default, one active | Done |

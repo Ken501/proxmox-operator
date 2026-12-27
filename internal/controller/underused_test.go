@@ -201,10 +201,15 @@ func TestUnderusedNodeWithPodDisruptionBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	create(t, &policyv1.PodDisruptionBudget{
+	pdb := &policyv1.PodDisruptionBudget{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: name},
 		Spec:       policyv1.PodDisruptionBudgetSpec{MinAvailable: ptr(intstr.FromInt32(2)), Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": name}}},
-	})
+	}
+	create(t, pdb)
+	pdb.Status = policyv1.PodDisruptionBudgetStatus{ObservedGeneration: pdb.Generation, CurrentHealthy: 2, DesiredHealthy: 2, ExpectedPods: 2}
+	if err := k8sClient.Status().Update(context.Background(), pdb); err != nil {
+		t.Fatal(err)
+	}
 	for range 20 {
 		pass(time.Minute)
 		if n := cordonedNodes(t, name); n != 0 {
