@@ -78,6 +78,17 @@ func TestVMNodePoolChecks(t *testing.T) {
 			wantMessage: "pve9",
 		},
 		{
+			name:        "weight for an unknown node",
+			configReady: ptr(true),
+			mutate: func(s *v1alpha1.VMNodePoolSpec) {
+				s.Placement.Weights = map[string]v1alpha1.NodeWeight{"pve1": 2, "pve8": 1}
+			},
+			wantConfig:  metav1.ConditionTrue,
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  v1alpha1.ReasonNodeNotFound,
+			wantMessage: "pve8",
+		},
+		{
 			name:        "memory not in whole MiB",
 			configReady: ptr(true),
 			mutate:      func(s *v1alpha1.VMNodePoolSpec) { s.VM.Memory = resource.MustParse("1000M") },
@@ -343,7 +354,7 @@ func TestVMNodePoolAvoidsFailingNode(t *testing.T) {
 	nodePool.Spec.Replicas = ptr(int32(1))
 	create(t, nodePool)
 
-	first, err := pickNode(pveNodes(t, pve), nil, nil, nil)
+	first, err := pickNode(pveNodes(t, pve), v1alpha1.Placement{}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +380,7 @@ func TestVMNodePoolAvoidsFailingNode(t *testing.T) {
 		failed[n.Node] = now.Add(-time.Duration(i) * time.Minute)
 	}
 	last := nodes[len(nodes)-1].Node
-	if n, err := pickNode(nodes, nil, nil, failed); err != nil || n != last {
+	if n, err := pickNode(nodes, v1alpha1.Placement{}, nil, failed); err != nil || n != last {
 		t.Errorf("pickNode = %s, %v; want %s", n, err, last)
 	}
 }

@@ -435,7 +435,7 @@ func (p *pass) scale(ctx context.Context) {
 			p.limit = msg
 			return
 		}
-		node, err := pickNode(p.nodes, p.nodePool.Spec.Placement.Nodes, p.nodePool.Status.VMs, p.recentlyFailed())
+		node, err := pickNode(p.nodes, p.nodePool.Spec.Placement, p.nodePool.Status.VMs, p.recentlyFailed())
 		if err != nil {
 			p.limit = err.Error()
 			return

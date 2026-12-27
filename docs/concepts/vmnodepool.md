@@ -154,6 +154,25 @@ free memory. A node where creating a VM of this pool failed in the last 30 minut
 when there is no other, unless Proxmox was only busy (a lock was taken). The template is cloned from that node when it has one, otherwise across
 nodes (see [CloudInitConfig → template](cloudinitconfig.md#template-required)).
 
+`weights` prefer some of these nodes over others:
+
+```yaml
+placement:
+  nodes: [pve1, pve2, pve3]
+  weights:
+    pve1: 3   # about three times as many VMs as pve2
+    pve3: 0   # only when no other node can be used
+```
+
+- A weight is a number from 0 to 100. Nodes without one have the weight 1.
+- The next VM goes to the node that has the fewest VMs of this pool for its weight. When two are
+  equal, the one with more free memory gets it.
+- A node with the weight 0 is used when the others are offline, or when creating a VM on them
+  failed in the last 30 minutes. The operator doesn't check whether a node is full.
+- They don't allow a node that `nodes` leaves out. Each node must exist (`NodeNotFound`
+  otherwise), so take a node out of `weights` too when you remove it from Proxmox.
+- They only affect new VMs. The ones that exist stay where they are.
+
 ### `kubernetes`
 
 The role, labels and taints of the nodes the VMs register as, applied when a
@@ -542,7 +561,7 @@ the pool's totals, which `limits` are checked against.
 | `Ready` | False | `CloudInitConfigNotFound`, `CloudInitConfigNotReady` | as above |
 | `Ready` | False | `InvalidSpec` | `vm.memory` or `vm.diskSize` isn't a whole number of MiB, or memory is below 16Mi |
 | `Ready` | False | `ProxmoxNodeOffline` | VMs are on a Proxmox node that is offline or doesn't answer. They wait for it, keep their phase and aren't replaced; the other VMs go on |
-| `Ready` | False | `NodeNotFound` | a node in `placement.nodes` doesn't exist or the token can't see it |
+| `Ready` | False | `NodeNotFound` | a node in `placement.nodes` or `placement.weights` doesn't exist or the token can't see it |
 | `Ready` | False | `Provisioning` | VMs are being created or deleted; the message counts the ready ones |
 | `Ready` | False | `LimitReached` | a limit, no online node, or the backoff after a failure keeps the pool below `replicas` |
 | `Ready` | False | `VMFailed` | a VM couldn't be created or a step failed; the message has the error |

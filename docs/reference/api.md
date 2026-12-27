@@ -465,6 +465,21 @@ _Appears in:_
 | `diskSize` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | DiskSize of the VM. |  | Optional: \{\} <br /> |
 
 
+#### NodeWeight
+
+_Underlying type:_ _integer_
+
+NodeWeight is how strongly a Proxmox node is preferred.
+
+_Validation:_
+- Maximum: 100
+- Minimum: 0
+
+_Appears in:_
+- [Placement](#placement)
+
+
+
 #### Placement
 
 
@@ -479,6 +494,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `nodes` _string array_ | Nodes are the Proxmox nodes VMs may run on. When empty, any node the operator<br />can see may be used. The operator spreads a pool's VMs across these nodes,<br />preferring the node with the most free memory. |  | Optional: \{\} <br /> |
+| `weights` _object (keys:string, values:[NodeWeight](#nodeweight))_ | Weights prefer some Proxmox nodes over others: one with the weight 3 gets about three<br />times as many of the pool's VMs as one with the weight 1, which is the default. A node with<br />the weight 0 is only used when no other one can be. They only affect new VMs. |  | MaxProperties: 100 <br />Optional: \{\} <br /> |
 
 
 #### Playbook

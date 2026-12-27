@@ -64,8 +64,11 @@ func TestConfigHash(t *testing.T) {
 		"same disk, written otherwise": {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) {
 			np.Spec.VM.DiskSize = ptr(resource.MustParse("20480Mi"))
 		}, true},
-		"replicas":    {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.Replicas = ptr(int32(9)) }, true},
-		"placement":   {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.Placement.Nodes = []string{"pve1"} }, true},
+		"replicas":  {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.Replicas = ptr(int32(9)) }, true},
+		"placement": {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.Placement.Nodes = []string{"pve1"} }, true},
+		"weights": {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) {
+			np.Spec.Placement.Weights = map[string]v1alpha1.NodeWeight{"pve1": 2}
+		}, true},
 		"tags":        {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.Tags = []string{"x"} }, true},
 		"ISO storage": {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.ISOStorage = "x" }, true},
 	} {
