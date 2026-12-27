@@ -21,6 +21,9 @@ import (
 // DefaultDrainTimeout is the default of DrainTimeout.
 const DefaultDrainTimeout = 10 * time.Minute
 
+// evictWait is how long the operator waits for the answer to one eviction.
+const evictWait = 5 * time.Second
+
 // kubeNode returns the Kubernetes node of a VM, nil when it has none. The label keeps the
 // operator away from other nodes that happen to have the VM's name.
 func (p *pass) kubeNode(ctx context.Context, name string) (*corev1.Node, error) {
@@ -95,17 +98,31 @@ func (p *pass) evictPods(ctx context.Context, node *corev1.Node) (left int, bloc
 		if pod.DeletionTimestamp != nil {
 			continue
 		}
-		err := p.SubResource("eviction").Create(ctx, pod, &policyv1.Eviction{})
+		held, err := p.evict(ctx, pod)
 		switch {
 		case apierrors.IsNotFound(err):
 			left--
-		case apierrors.IsTooManyRequests(err):
+		case held:
 			blocked = append(blocked, pod.Namespace+"/"+pod.Name)
 		case err != nil:
 			return left, blocked, fmt.Errorf("evicting pod %s/%s: %w", pod.Namespace, pod.Name, err)
 		}
 	}
 	return left, blocked, nil
+}
+
+// evict asks the API server to evict a pod. held is true when a PodDisruptionBudget doesn't
+// allow it now.
+func (p *pass) evict(ctx context.Context, pod *corev1.Pod, opts ...client.SubResourceCreateOption) (held bool, err error) {
+	// While the budget is new, the API server says to come back in 10 seconds, and the client
+	// would do so ten times before it returns.
+	limited, cancel := context.WithTimeout(ctx, evictWait)
+	defer cancel()
+	err = p.SubResource("eviction").Create(limited, pod, &policyv1.Eviction{}, opts...)
+	if apierrors.IsTooManyRequests(err) || err != nil && limited.Err() != nil && ctx.Err() == nil {
+		return true, nil
+	}
+	return false, err
 }
 
 // movable reports whether a pod must leave its node before the node goes: not a DaemonSet's or

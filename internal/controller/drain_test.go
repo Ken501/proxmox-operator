@@ -274,3 +274,30 @@ type failingReader struct{ client.Reader }
 func (failingReader) List(context.Context, client.ObjectList, ...client.ListOption) error {
 	return errProxmoxDown
 }
+
+// A PodDisruptionBudget that Kubernetes hasn't looked at yet must not stop the operator: the API
+// server then asks to come back later, and the client would wait for that by itself.
+func TestDrainWithNewPodDisruptionBudget(t *testing.T) {
+	const name = "drain-new-pdb"
+	_, r, node := drainSetup(t, name)
+	pod := podOn(t, node.Name, name, nil)
+	pod.Status.Phase = corev1.PodRunning
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+	if err := k8sClient.Status().Update(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	create(t, &policyv1.PodDisruptionBudget{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: name},
+		Spec:       policyv1.PodDisruptionBudgetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": name}}},
+	})
+	scaleTo(t, name, 0)
+	start := time.Now()
+	mustReconcile(t, r, name)
+	if took := time.Since(start); took > 2*evictWait {
+		t.Errorf("one check took %s", took)
+	}
+	np := getNodePool(t, name)
+	if len(np.Status.VMs) != 1 || !strings.Contains(np.Status.VMs[0].Message, "a PodDisruptionBudget holds default/"+name) {
+		t.Errorf("VMs = %+v, want one that waits for the budget", np.Status.VMs)
+	}
+}
