@@ -137,10 +137,6 @@ func (p *pass) emptyUnderused(ctx context.Context, busy []busyNode, after time.D
 			next = min(next, wait)
 			continue
 		}
-		if isSet(p.nodePool, v1alpha1.ConsolidationDryRunAnnotation) {
-			note(b, "would go: its %d pod(s) have room on other nodes (dry run)", len(b.pods))
-			continue
-		}
 		switch {
 		case may <= 0:
 			note(b, "stays: replicas or disruption.budgets keep it")
@@ -153,6 +149,11 @@ func (p *pass) emptyUnderused(ctx context.Context, busy []busyNode, after time.D
 		}
 		if err := p.mayEvict(ctx, b.pods); err != nil {
 			note(b, "stays: %v", err)
+			continue
+		}
+		if isSet(p.nodePool, v1alpha1.ConsolidationDryRunAnnotation) {
+			started = true // the others may need the room that its pods would take
+			note(b, "would go: its %d pod(s) have room on other nodes (dry run)", len(b.pods))
 			continue
 		}
 		if err := p.cordonEmpty(ctx, b.node); err != nil {

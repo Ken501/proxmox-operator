@@ -386,8 +386,8 @@ ever killed for this. The same node is tried again after 5 minutes, and the time
 attempt, up to 4 hours. Pods that have moved stay where they are.
 
 To see first what would happen, set the annotation `pvekit.dev/consolidation-dry-run: "true"` on
-the VMNodePool. The condition `ScalingForPendingPods` then says which nodes would go. It also says
-why the others stay:
+the VMNodePool. The condition `ScalingForPendingPods` then says which node would go next. It also
+says why others stay:
 
 ```bash
 kubectl get vmnodepool workers -o jsonpath='{.status.conditions[?(@.type=="ScalingForPendingPods")].message}'

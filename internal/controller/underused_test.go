@@ -215,7 +215,7 @@ func TestUnderusedNodeDryRun(t *testing.T) {
 	for range 20 {
 		pass(time.Minute)
 	}
-	if _, c := scaling(t, name); vmsLeft(t, name) != 2 || cordonedNodes(t, name) != 0 || !strings.Contains(c.Message, "would go: its 1 pod(s)") {
+	if _, c := scaling(t, name); vmsLeft(t, name) != 2 || cordonedNodes(t, name) != 0 || strings.Count(c.Message, "would go: its 1 pod(s)") != 1 {
 		t.Errorf("%d VMs, %d cordoned, condition %q", vmsLeft(t, name), cordonedNodes(t, name), c.Message)
 	}
 }
