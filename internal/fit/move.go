@@ -1,0 +1,82 @@
+package fit
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// Target is a node that pods could move to.
+type Target struct {
+	// Free is the node as Free returned it.
+	Free *corev1.Node
+	// Pods are those on the node.
+	Pods []corev1.Pod
+}
+
+// Movable returns why a running pod must not be moved to another node, nil when it may be.
+func Movable(pod *corev1.Pod) error {
+	if metav1.GetControllerOf(pod) == nil {
+		return errors.New("nothing would create it again")
+	}
+	for _, v := range pod.Spec.Volumes {
+		if v.EmptyDir != nil || v.HostPath != nil {
+			return fmt.Errorf("its volume %s is on the node", v.Name)
+		}
+	}
+	return Shape{}.judgeable(pod)
+}
+
+// Move returns why not all of the pods have room on the targets together, nil when they have.
+// It doesn't look for the best way to place them: when it finds none, there may still be one.
+// The targets stay as they are.
+func Move(pods []*corev1.Pod, targets []Target, volumes Volumes) error {
+	free := make([]*corev1.Node, 0, len(targets))
+	for _, t := range targets {
+		if !t.Free.Spec.Unschedulable && !slices.ContainsFunc(t.Pods, keepsOthersOff) {
+			free = append(free, t.Free.DeepCopy())
+		}
+	}
+	// The largest first: the small ones then fill the gaps.
+	pods = slices.Clone(pods)
+	slices.SortStableFunc(pods, func(a, b *corev1.Pod) int {
+		x, y := requests(a), requests(b)
+		return cmp.Or(y.Memory().Cmp(*x.Memory()), y.Cpu().Cmp(*x.Cpu()))
+	})
+	for _, pod := range pods {
+		if err := Movable(pod); err != nil {
+			return fmt.Errorf("pod %s/%s: %w", pod.Namespace, pod.Name, err)
+		}
+		i := slices.IndexFunc(free, func(n *corev1.Node) bool {
+			return admits(n, pod) == nil && fitsVolumes(n, pod, volumes) == nil && hasRoom(n, pod)
+		})
+		if i < 0 {
+			return fmt.Errorf("pod %s/%s has no room on another node", pod.Namespace, pod.Name)
+		}
+		take(free[i].Status.Allocatable, pod)
+	}
+	return nil
+}
+
+// keepsOthersOff reports whether a pod may keep other pods off its node, by rules that aren't
+// judged here.
+func keepsOthersOff(pod corev1.Pod) bool {
+	if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+		return false
+	}
+	a := pod.Spec.Affinity
+	return a != nil && a.PodAntiAffinity != nil && len(a.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution) > 0
+}
+
+func hasRoom(node *corev1.Node, pod *corev1.Pod) bool {
+	for name, q := range requests(pod) {
+		if free, ok := node.Status.Allocatable[name]; !q.IsZero() && (!ok || q.Cmp(free) > 0) {
+			return false
+		}
+	}
+	return true
+}
