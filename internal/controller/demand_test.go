@@ -349,3 +349,45 @@ func TestPendingPodsFromZero(t *testing.T) {
 		})
 	}
 }
+
+// VMs that couldn't be created are no longer wanted when the pods that needed them are gone.
+func TestPendingPodsGoneBeforeVMs(t *testing.T) {
+	const name = "demand-gone"
+	pve, r := demandSetup(t, name, nil)
+	now := time.Now()
+	r.Now = func() time.Time { return now }
+	podOn(t, getNodePool(t, name).Status.VMs[0].Name, name+"-running", requesting("1500m"))
+	check := func(when string, want int32) {
+		t.Helper()
+		// Also by a replica that has just taken over.
+		next := newNodePoolReconciler(pve)
+		next.ScaleForPods, next.ResyncPeriod, next.Now = true, r.ResyncPeriod, r.Now
+		for _, r := range []*VMNodePoolReconciler{r, next} {
+			mustReconcile(t, r, name)
+			if n, c := scaling(t, name); n != want {
+				t.Fatalf("%s: desiredReplicas = %d, want %d; condition = %+v", when, n, want, c)
+			}
+		}
+	}
+	pve.cloneErr = errors.New("no space left on device")
+	pods := pending(t, name, 3, "1500m", time.Minute)
+	check("three pods wait", 4)
+	removeNow(t, pods[2])
+	check("one pod is gone", 3)
+	young := pending(t, name+"-young", 1, "1500m", 0)
+	removeNow(t, pods[1])
+	check("another is gone, but a new one settles", 3)
+	removeNow(t, young...)
+	check("the new one is gone too", 2)
+	removeNow(t, pods[0])
+	check("all are gone", 1)
+
+	pve.cloneErr = nil
+	now = now.Add(time.Hour) // past the backoff
+	check("Proxmox works again", 1)
+	np := getNodePool(t, name)
+	if len(np.Status.VMs) != 1 {
+		t.Errorf("%d VMs, want 1", len(np.Status.VMs))
+	}
+	expectReady(t, np, metav1.ConditionTrue, v1alpha1.ReasonReady)
+}

@@ -26,15 +26,7 @@ func emptySetup(t *testing.T, name string, replicas, n int32, mutate func(*v1alp
 	r.DrainTimeout = time.Hour
 	now := time.Now()
 	r.Now = func() time.Time { return now }
-	np := getNodePool(t, name)
-	np.Status.DesiredReplicas = n
-	if err := k8sClient.Status().Update(context.Background(), &np); err != nil {
-		t.Fatal(err)
-	}
-	for range 5 {
-		mustReconcile(t, r, name)
-	}
-	joinNodes(t, name, time.Hour)
+	growTo(t, r, name, n)
 	if got := vmsLeft(t, name); got != int(n) {
 		t.Fatalf("the pool has %d VMs, want %d", got, n)
 	}
@@ -285,4 +277,24 @@ func TestEmptyNodeOfAnotherPool(t *testing.T) {
 	if n := vmsLeft(t, name); n != 1 || nodeOf(t, name, 0).Spec.Unschedulable {
 		t.Errorf("%d VMs, cordoned = %v; want the node back in use", n, nodeOf(t, name, 0).Spec.Unschedulable)
 	}
+}
+
+// growTo gives a node pool n VMs with nodes, as if pending pods had needed them.
+func growTo(t *testing.T, r *VMNodePoolReconciler, name string, n int32) {
+	t.Helper()
+	set := func(replicas *int32) *int32 {
+		np := getNodePool(t, name)
+		old := np.Spec.Replicas
+		np.Spec.Replicas = replicas
+		if err := k8sClient.Update(context.Background(), &np); err != nil {
+			t.Fatal(err)
+		}
+		return old
+	}
+	old := set(ptr(n))
+	for range 5 {
+		mustReconcile(t, r, name)
+	}
+	set(old)
+	joinNodes(t, name, time.Hour)
 }

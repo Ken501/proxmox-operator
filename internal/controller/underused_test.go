@@ -257,15 +257,7 @@ func TestUnderusedNodesOfTwoPools(t *testing.T) {
 	const a, b = "underused-two-a", "underused-two-b"
 	pve, r, pass := emptySetup(t, a, 0, 1, underused)
 	scalingPool(t, pve, b, func(s *v1alpha1.VMNodePoolSpec) { s.Replicas = ptr(int32(0)); underused(s) })
-	np := getNodePool(t, b)
-	np.Status.DesiredReplicas = 1
-	if err := k8sClient.Status().Update(context.Background(), &np); err != nil {
-		t.Fatal(err)
-	}
-	for range 5 {
-		mustReconcile(t, r, b)
-	}
-	joinNodes(t, b, time.Hour)
+	growTo(t, r, b, 1)
 	podOn(t, nodeOf(t, a, 0).Name, a+"-p", owned("1", nil))
 	podOn(t, nodeOf(t, b, 0).Name, b+"-p", owned("1", nil))
 	for range 40 {
