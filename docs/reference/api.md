@@ -563,7 +563,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `pendingPods` _boolean_ | PendingPods adds VMs for pods that the scheduler finds no node for, when they would<br />fit on a VM of this pool. It needs Limits.MaxVMs, a HostConfig that joins the VMs to<br />Kubernetes, and the Helm value `scaleForPendingPods`. The VMs stay until PendingPods<br />is turned off or Limits.MaxVMs is lowered: removing empty ones is planned. |  | Optional: \{\} <br /> |
+| `pendingPods` _boolean_ | PendingPods adds VMs for pods that the scheduler finds no node for, when they would<br />fit on a VM of this pool. It needs Limits.MaxVMs, a HostConfig that joins the VMs to<br />Kubernetes, and the Helm value `scaleForPendingPods`. Disruption says when the<br />VMs go again. |  | Optional: \{\} <br /> |
 
 
 #### TemplateRef

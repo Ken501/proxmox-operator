@@ -94,8 +94,8 @@ type Limits struct {
 type Scaling struct {
 	// PendingPods adds VMs for pods that the scheduler finds no node for, when they would
 	// fit on a VM of this pool. It needs Limits.MaxVMs, a HostConfig that joins the VMs to
-	// Kubernetes, and the Helm value `scaleForPendingPods`. The VMs stay until PendingPods
-	// is turned off or Limits.MaxVMs is lowered: removing empty ones is planned.
+	// Kubernetes, and the Helm value `scaleForPendingPods`. Disruption says when the
+	// VMs go again.
 	// +optional
 	PendingPods bool `json:"pendingPods,omitempty"`
 }
