@@ -6,7 +6,8 @@ change VMs in its own Proxmox pool, and it only deletes VMs whose description na
 cluster and one of its VMNodePools.
 
 **What happens to my VMs if the operator stops, or I uninstall it?**
-They keep running. Only deleting a VMNodePool, or scaling it down, deletes VMs.
+They keep running. Nothing is added, repaired or removed until it is back. Before you uninstall it for good,
+delete the VMNodePools whose VMs you don't want to keep.
 
 **Can the operator run in the cluster whose nodes it creates?**
 Yes, that's the normal setup. The chart keeps its pod off the nodes of its own
@@ -59,7 +60,16 @@ Cloud-init runs on first boot only. See
 should follow changes.
 
 **Does it scale automatically?**
-Not yet. See the [roadmap](../ROADMAP.md).
+Yes, when you turn it on: a pool adds VMs for pods that don't fit anywhere, and removes them when they are
+empty, down to zero. See [Let nodes follow the load](guides/scale-with-the-load.md).
+
+**What must a pod have to run on the operator's nodes?**
+Nothing special, unless the pool has taints: then the pod must tolerate them. To send a pod to one pool, let it
+select one of the pool's labels, such as `pvekit.dev/vmnodepool: <pool>`. This also works while the pool has no node.
+
+**Can I choose which Proxmox nodes get the VMs?**
+Yes, with a list, weights, a strategy, and limits for memory and VMs per node. See
+[`placement`](concepts/vmnodepool.md#placement).
 
 **Is it a CNCF project?**
 No. It follows practices the [CNCF](https://www.cncf.io) recommends, but it isn't part of or

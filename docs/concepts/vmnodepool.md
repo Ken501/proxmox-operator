@@ -363,6 +363,8 @@ disruption:
 
 ## Scaling for pending pods
 
+New to this? [Let nodes follow the load](../guides/scale-with-the-load.md) goes through it step by step.
+
 With [`scaling.pendingPods`](#scaling), the operator watches for pods the scheduler can't place
 (`PodScheduled=False`, reason `Unschedulable`). When one has waited for 10 seconds, it checks
 whether a new VM of a pool would take it:
@@ -421,8 +423,8 @@ These nodes stay:
 - all of them with the Helm value `drainNodes: false`, or while no HostConfig joins the pool's VMs.
 
 A short `consolidateAfter` saves more, but the next pod then waits for a new VM more often.
-Choose it longer than the pauses between your jobs. Nodes that run a little stay for now:
-moving their pods together is [planned](https://github.com/Ken501/proxmox-operator/issues/84).
+Choose it longer than the pauses between your jobs. Nodes that run a little stay, unless you also turn on the
+removal of [underused nodes](#underused-nodes).
 
 ## Underused nodes
 
@@ -541,7 +543,10 @@ A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replac
 | `Creating` | Normal | a clone started |
 | `Started` | Normal | a VM was started |
 | `Ready` | Normal | a VM is up; the message has its addresses |
+| `ScalingUp` | Normal | VMs are added for pending pods |
 | `ScalingDown` | Normal | a VM was picked for deletion |
+| `Consolidating` | Normal | the pods of an underused node are being moved to others |
+| `ConsolidationStopped` | Normal | such a node stays after all; the message says why |
 | `Draining` | Normal | the pods of a VM's Kubernetes node are being evicted |
 | `Deleted` | Normal | a VM is gone |
 | `NodeDeleted` | Normal | the Kubernetes node of a VM that is gone was deleted |
@@ -552,6 +557,9 @@ A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replac
 | `VMFailed` | Warning | a VM became `Failed`; the message says why |
 | `ProxmoxError`, `ProxmoxNodeOffline` | Warning | Proxmox, or the node of some VMs, can't be reached |
 | `VMOutsidePool` | Warning | a VM being deleted was moved out of the pool; delete it by hand |
+
+A pending pod that gets no VM has an event of its own: `NoVMAdded`, with the reason. See it with
+`kubectl describe pod`.
 
 ## VM phases
 

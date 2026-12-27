@@ -34,7 +34,8 @@ that `userData` is valid YAML. The result is the `Ready` condition and
 **VMNodePool controller.** Waits for its CloudInitConfig to be Ready, checks the VM size
 and placement, and then keeps the pool's VMs in line with the spec:
 
-1. **Create** missing VMs up to `replicas`: pick a node, record the VM in the node pool's
+1. **Create** missing VMs up to `replicas`: pick a Proxmox node by the pool's
+   [`placement`](vmnodepool.md#placement), record the VM in the node pool's
    status, clone the template there, set CPU, memory, network and tags, grow the boot
    disk, upload a cloud-init ISO and attach it, start the VM, and wait for its QEMU
    guest agent to report its addresses.
@@ -43,7 +44,9 @@ and placement, and then keeps the pool's VMs in line with the spec:
    destroy them with their disks, and delete their ISOs and Nodes.
 4. **[Scale for pending pods](vmnodepool.md#scaling-for-pending-pods)**, for VMNodePools that
    ask for it: add VMs for pods that can't be scheduled anywhere, within `limits`, and
-   [remove them](vmnodepool.md#empty-nodes) once their nodes have been empty for a while.
+   [remove them](vmnodepool.md#empty-nodes) once their nodes have been empty for a while. If you
+   allow it, also remove [underused nodes](vmnodepool.md#underused-nodes) by moving their pods.
+   [Budgets](vmnodepool.md#disruption) say how many may go at once, and when.
 
 **HostConfig controller.** Works out which hosts are new or out of date, runs Ansible on
 them in a Job, and records each host's result. See

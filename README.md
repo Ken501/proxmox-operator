@@ -153,6 +153,7 @@ methods, such as kOps, is under consideration for the future; see the [roadmap](
 3. [Quickstart](docs/getting-started/quickstart.md): your first CloudInitConfig and
    VMNodePool.
 4. [Join machines to the cluster](docs/guides/join-hosts.md) with a HostConfig.
+5. [Let nodes follow the load](docs/guides/scale-with-the-load.md), from zero and back.
 
 New to operators or Proxmox? Start with the [Introduction](docs/introduction.md) and the
 [Tutorial](docs/getting-started/tutorial.md).

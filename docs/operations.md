@@ -68,7 +68,7 @@ The operator serves Prometheus metrics on the port `metrics` of its Service. Its
 |---|---|
 | `proxmox_operator_resource_ready{kind,name,reason}` | 1 when the resource's `Ready` condition is True, else 0; `reason` is the condition's |
 | `proxmox_operator_vms{vmnodepool,phase}` | VMs by phase |
-| `proxmox_operator_vms_desired{vmnodepool}` | `spec.replicas` |
+| `proxmox_operator_vms_desired{vmnodepool}` | VMs the pool should have: `spec.replicas`, or more when pending pods needed them |
 | `proxmox_operator_vms_cpu_cores{vmnodepool}`, `proxmox_operator_vms_memory_bytes{vmnodepool}` | what the VMs have in total |
 | `proxmox_operator_vm_created_timestamp_seconds{vmnodepool,vm,vmid,proxmox_node,phase}` | one series per VM: when it was created |
 | `proxmox_operator_vm_ready_seconds{vmnodepool}` | histogram: time from a VM's creation until it's Ready |

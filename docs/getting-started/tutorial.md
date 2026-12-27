@@ -221,6 +221,7 @@ gone from Proxmox.
 - `kubectl describe` and the `Ready` condition tell you what the operator is doing.
 - The operator keeps reality in line with what you wrote.
 
-Next: [How it works](../concepts/overview.md),
+Next: [Let nodes follow the load](../guides/scale-with-the-load.md),
+[How it works](../concepts/overview.md),
 [Join machines you already have](../guides/join-hosts.md), or
 [Operate it](../operations.md).

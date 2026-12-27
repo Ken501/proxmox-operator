@@ -104,5 +104,6 @@ test cluster first.
 ## Where to go next
 
 1. [Tutorial](getting-started/tutorial.md): from nothing to VMs that are Kubernetes nodes.
-2. [How it works](concepts/overview.md): the same ideas in more depth.
-3. [FAQ](faq.md).
+2. [Let nodes follow the load](guides/scale-with-the-load.md): add and remove them automatically.
+3. [How it works](concepts/overview.md): the same ideas in more depth.
+4. [FAQ](faq.md).

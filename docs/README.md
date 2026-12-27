@@ -4,7 +4,7 @@ proxmox-operator is a Kubernetes operator that creates and manages Proxmox VE vi
 machines from custom resources. You describe *how* VMs are built once, describe pools of VMs,
 and the operator keeps those pools at their size. It can also configure the VMs with Ansible
 and join them to your cluster. On request, it adds
-VMs when pods can't be scheduled.
+VMs when pods can't be scheduled, and removes them when they are no longer needed.
 
 ## Where to start
 
@@ -13,6 +13,7 @@ VMs when pods can't be scheduled.
 | understand what this is, from zero | [Introduction](introduction.md) |
 | know what you manage and what the operator manages | [Plan your cluster](getting-started/plan-your-cluster.md) |
 | try it, step by step | [Tutorial](getting-started/tutorial.md) |
+| have nodes come and go with the load | [Let nodes follow the load](guides/scale-with-the-load.md) |
 | install it, knowing Kubernetes and Proxmox | [Install the operator](getting-started/installation.md) |
 | look up a word | [Glossary](glossary.md) |
 | fix something | [Troubleshooting](troubleshooting.md) |
@@ -44,6 +45,7 @@ VMs when pods can't be scheduled.
 **Guides**
 
 - [Join machines to the cluster](guides/join-hosts.md) with a HostConfig, step by step.
+- [Let nodes follow the load](guides/scale-with-the-load.md): VMs come when pods need them, and go again.
 
 **Reference**
 
@@ -54,7 +56,8 @@ VMs when pods can't be scheduled.
 
 **Operating**
 
-- [Operations](operations.md): health, metrics, backup, upgrades, rotating credentials.
+- [Operations](operations.md): health, logs, metrics, notifications, high
+  availability, backup, upgrades, rotating credentials and pausing.
 - [Troubleshooting](troubleshooting.md): symptoms and fixes.
 - [FAQ](faq.md)
 - [Security](security.md): who can do what, the pod's security defaults, running as another UID/GID,
@@ -90,7 +93,13 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | Removing empty VMs, in pools that add them for pending pods | Done |
 | Removing underused VMs, by moving their pods to other nodes | Done |
 | Budgets: how many VMs may go at once, and when | Done |
+| Choosing Proxmox nodes: a list, weights, strategies, and limits for memory and VMs per node | Done |
+| Protecting nodes and pods with an annotation, and a dry run for underused nodes | Done |
+| Labels, annotations and a role on the VMs' Kubernetes nodes | Done |
+| Pausing a resource with an annotation | Done |
+| Metrics, alerts and a Grafana dashboard | Done |
 | Notifications through a webhook, in Discord | Done |
+| Signed images and charts, with an SBOM and provenance for the image | Done |
 | High availability: two replicas by default, one active | Done |
 
 The concept pages describe the full design and say where a behaviour is still planned.
