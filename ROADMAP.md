@@ -5,7 +5,6 @@ planned, roughly in order. It isn't a promise, and there are no dates.
 
 ## Next
 
-- **Budgets**: how many nodes may go at once, and when.
 - **Removing nodes that run little**, by moving their pods together.
 
 ## Later

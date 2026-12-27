@@ -248,6 +248,38 @@ volumes to a zone.
 in pools with [`scaling.pendingPods`](#scaling); see [Empty nodes](#empty-nodes). `Never` turns
 that off. Durations combine `h`, `m` and `s`: `1h30m`, `90s`.
 
+`budgets` limit how many VMs the operator may take away at the same time, and when:
+
+```yaml
+disruption:
+  consolidateAfter: 10m
+  budgets:
+    - nodes: "2"                    # never more than 2 at once
+    - nodes: "0"                    # none during working hours
+      schedule: "0 8 * * mon-fri"
+      duration: 10h
+      timeZone: Europe/Madrid
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `nodes` | required | how many VMs may go at the same time: a number, or a percentage of the pool's VMs, rounded up. `"0"` keeps them all |
+| `schedule` | always | when the budget begins to hold, as in a CronJob: minute, hour, day, month, weekday |
+| `duration` | | how long it holds from then on, in hours and minutes; required with `schedule` |
+| `timeZone` | `UTC` | the time zone of the schedule, with its daylight saving time |
+| `reasons` | all | what the budget is about; for now only `Empty` exists |
+
+- Of the budgets that hold at the moment, the strictest counts. Without any, all empty nodes may
+  go at once.
+- To allow removals only at night, let a budget with `nodes: "0"` hold during the day.
+- A node that waits to be removed when a budget begins to hold is used again. A VM that is
+  being deleted already goes.
+- They don't apply to what you ask for yourself: fewer `replicas`, deleting the pool, or turning
+  `pendingPods` off. Nor to failed VMs that are replaced.
+- The condition `ScalingForPendingPods` says how many empty nodes the budgets keep.
+- With a schedule or time zone that doesn't exist, `Ready` is `False` with the reason
+  `InvalidSpec`: the pool then neither removes empty nodes nor creates VMs until you correct it.
+
 ## Scaling for pending pods
 
 With [`scaling.pendingPods`](#scaling), the operator watches for pods the scheduler can't place
@@ -488,7 +520,9 @@ The API server rejects a VMNodePool when:
 - `replicas` is negative or above `limits.maxVMs`;
 - `scaling.pendingPods` is `true` without `limits.maxVMs`;
 - `vm.cores` is outside 1–512;
-- `disruption.consolidateAfter` isn't a duration like `5m` or `Never`.
+- `disruption.consolidateAfter` isn't a duration like `5m` or `Never`;
+- a budget in `disruption.budgets` has only one of `schedule` and `duration`, or a `timeZone`
+  without them.
 
 ## Deleting a VMNodePool
 

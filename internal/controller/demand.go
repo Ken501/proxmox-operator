@@ -102,6 +102,9 @@ func (p *pass) demand(ctx context.Context) {
 		p.recheck = demandRequeue
 	} else if p.podsRead {
 		p.removeEmpty(ctx)
+		if n := p.heldEmpty(); n > 0 {
+			c.Message += fmt.Sprintf("; disruption.budgets keep %d empty node(s) for now", n)
+		}
 	} else {
 		p.keepAll(ctx) // it can't tell whether pods need the nodes
 	}

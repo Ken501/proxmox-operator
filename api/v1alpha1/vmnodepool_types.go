@@ -170,6 +170,57 @@ type Disruption struct {
 	// +kubebuilder:validation:Pattern=`^(([0-9]+(s|m|h))+|Never)$`
 	// +optional
 	ConsolidateAfter string `json:"consolidateAfter,omitempty"`
+
+	// Budgets limit how many VMs the operator may remove at the same time, and when. Of those
+	// that hold at the moment, the strictest counts. Without any, there is no limit. They don't
+	// apply to what you ask for yourself, such as fewer Replicas.
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=20
+	// +optional
+	Budgets []DisruptionBudget `json:"budgets,omitempty"`
+}
+
+// DisruptionReason is why the operator removes a VM by itself.
+// +kubebuilder:validation:Enum=Empty
+type DisruptionReason string
+
+// DisruptionEmpty is the removal of nodes that run nothing.
+const DisruptionEmpty DisruptionReason = "Empty"
+
+// DisruptionBudget limits how many VMs may be on their way out at the same time.
+// +kubebuilder:validation:XValidation:rule="has(self.schedule) == has(self.duration)",message="schedule and duration go together"
+// +kubebuilder:validation:XValidation:rule="!has(self.timeZone) || has(self.schedule)",message="timeZone needs a schedule"
+type DisruptionBudget struct {
+	// Nodes is how many VMs may go at the same time: a number, or a percentage of the
+	// pool's VMs, rounded up. `0` keeps them all.
+	// +kubebuilder:validation:Pattern=`^([0-9]{1,5}|[0-9]{1,2}%|100%)$`
+	Nodes string `json:"nodes"`
+
+	// Schedule is when the budget begins to hold, as in a CronJob: `0 8 * * mon-fri`, or
+	// `@daily`. Without it, the budget always holds.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=100
+	// +kubebuilder:validation:XValidation:rule="!self.contains('TZ') && !self.contains('@every')",message="use timeZone for the time zone, and a time instead of @every"
+	// +optional
+	Schedule string `json:"schedule,omitempty"`
+
+	// Duration is how long the budget holds from then on, in hours and minutes: `10h`, `1h30m`.
+	// +kubebuilder:validation:Pattern=`^([0-9]{1,4}h)?([0-9]{1,5}m)?$`
+	// +kubebuilder:validation:MinLength=2
+	// +optional
+	Duration string `json:"duration,omitempty"`
+
+	// TimeZone of the schedule, for example `Europe/Madrid`. Default: UTC.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	TimeZone string `json:"timeZone,omitempty"`
+
+	// Reasons the budget is about. Default: all.
+	// +listType=set
+	// +kubebuilder:validation:MaxItems=5
+	// +optional
+	Reasons []DisruptionReason `json:"reasons,omitempty"`
 }
 
 // VMPhase is where a VM is in its life.

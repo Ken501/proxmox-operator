@@ -23,11 +23,17 @@ const (
 	// removingPause is how long a node stays cordoned before its VM is deleted. A pod that the
 	// scheduler was just placing shows up in that time.
 	removingPause = 10 * time.Second
-	// emptyCheck is how often the pods on a node pool's nodes are read.
-	emptyCheck = time.Minute
+	// emptyPause is how often the pods on a node pool's nodes are read.
+	emptyPause = time.Minute
 	// defaultConsolidateAfter is the API's default.
 	defaultConsolidateAfter = 5 * time.Minute
 )
+
+// emptyCheck is a look for the empty nodes of a node pool.
+type emptyCheck struct {
+	next time.Time
+	held int // empty nodes that stay because of the budgets
+}
 
 // consolidateAfter returns how long a node must be empty before it goes; ok is false for never.
 func consolidateAfter(np *v1alpha1.VMNodePool) (after time.Duration, ok bool) {
@@ -58,6 +64,9 @@ func (p *pass) removeEmpty(ctx context.Context) {
 	after, on := consolidateAfter(np)
 	spare := target(np) - int(ptrValue(np.Spec.Replicas))
 	if !on || p.DrainTimeout <= 0 || p.waiting || spare <= 0 {
+		p.mu.Lock()
+		delete(p.emptyChecks, np.Name)
+		p.mu.Unlock()
 		p.keepAll(ctx)
 		return
 	}
@@ -69,10 +78,10 @@ func (p *pass) removeEmpty(ctx context.Context) {
 		p.recheckIn(wait)
 		return
 	}
-	next := emptyCheck
+	next, held := emptyPause, 0
 	defer func() {
 		p.mu.Lock()
-		p.emptyChecks[np.Name] = p.now().Add(next)
+		p.emptyChecks[np.Name] = emptyCheck{next: p.now().Add(next), held: held}
 		p.mu.Unlock()
 		p.recheckIn(next)
 	}()
@@ -105,8 +114,15 @@ func (p *pass) removeEmpty(ctx context.Context) {
 		empty[i] = errs[i] == nil && !slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool { return movable(&pod) })
 	})
 
-	for i, at := range vms {
-		e, node := &np.Status.VMs[at], found[i]
+	// The nodes that are cordoned already come first, so that the budgets don't change their mind.
+	order := make([]int, len(vms))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cordonedFirst(found[a]) - cordonedFirst(found[b]) })
+	most := p.mayRemove(v1alpha1.DisruptionEmpty, len(vms)) - (len(np.Status.VMs) - len(vms))
+	for _, i := range order {
+		e, node := &np.Status.VMs[vms[i]], found[i]
 		if errs[i] != nil {
 			log.Info("couldn't read the pods on node "+e.Name+"; trying again", "error", errs[i].Error())
 			continue
@@ -126,7 +142,13 @@ func (p *pass) removeEmpty(ctx context.Context) {
 			p.uncordon(ctx, node)
 			continue
 		}
+		if most <= 0 {
+			held++
+			p.uncordon(ctx, node)
+			continue
+		}
 		spare--
+		most--
 		since, cordoned := removingSince(node)
 		if !cordoned {
 			if err := p.cordonEmpty(ctx, node); err != nil {
@@ -150,9 +172,25 @@ func (p *pass) untilEmptyCheck() time.Duration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.emptyChecks == nil {
-		p.emptyChecks = map[string]time.Time{}
+		p.emptyChecks = map[string]emptyCheck{}
 	}
-	return p.emptyChecks[p.nodePool.Name].Sub(p.now())
+	return p.emptyChecks[p.nodePool.Name].next.Sub(p.now())
+}
+
+// heldEmpty returns how many empty nodes the budgets kept at the last look.
+func (p *pass) heldEmpty() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.emptyChecks[p.nodePool.Name].held
+}
+
+func cordonedFirst(node *corev1.Node) int {
+	if node != nil {
+		if _, ours := removingSince(node); ours {
+			return 0
+		}
+	}
+	return 1
 }
 
 // mayGo reports whether a node may be removed once it is empty: it has been Ready long enough

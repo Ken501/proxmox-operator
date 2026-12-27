@@ -2,6 +2,9 @@
 package main
 
 import (
+	// Budgets have time zones, which then don't depend on the image.
+	_ "time/tzdata"
+
 	"context"
 	"flag"
 	"os"
