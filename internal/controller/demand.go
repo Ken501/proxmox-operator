@@ -81,7 +81,7 @@ func (p *pass) demand(ctx context.Context) {
 	}
 	np := p.nodePool
 	if !scalesForPods(np) {
-		np.Status.DesiredReplicas = 0
+		np.Status.DesiredReplicas, np.Status.NodeOffer = 0, nil
 		p.keepAll(ctx)
 		meta.RemoveStatusCondition(&np.Status.Conditions, v1alpha1.ConditionScaling)
 		return
@@ -123,6 +123,7 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 		return metav1.Condition{}, err
 	}
 	p.podsRead = true
+	p.forgetTried(pods)
 	if len(pods) == 0 {
 		return metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonActive, Message: "no pods are waiting for a VM"}, nil
 	}
@@ -154,15 +155,24 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 			return metav1.Condition{}, err
 		}
 	}
+	var vms, without int
+	if len(mine) > 0 {
+		if vms, without = fit.Pack(own.node, mine, own.coming, own.room); vms > 0 && own.coming == 0 {
+			// Whether a VM helped can only be told once all have arrived.
+			if mine = p.withoutTried(mine, left); len(mine) > 0 {
+				vms, without = fit.Pack(own.node, mine, own.coming, own.room)
+			}
+		}
+	}
 	p.waiting = len(mine) > 0
 	p.tell(pods, left)
 	if len(mine) == 0 {
 		return metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonActive, Message: "no pods are waiting for a VM of this pool" + describeLeft(left)}, nil
 	}
 
-	vms, without := fit.Pack(own.node, mine, own.coming, own.room)
 	if vms > 0 {
-		np.Status.DesiredReplicas += int32(vms) //nolint:gosec // at most maxVMs
+		p.triedFor(mine, own.coming == 0)
+		np.Status.DesiredReplicas += int32(vms)
 		text := fmt.Sprintf("adding %d VM(s) for %d pending pod(s), such as %s/%s", vms, len(mine), mine[0].Namespace, mine[0].Name)
 		ctrl.LoggerFrom(ctx).Info(text, "reason", "ScalingUp", "desiredReplicas", np.Status.DesiredReplicas)
 		record(p.Recorder, np, normal, "ScalingUp", text)
@@ -279,6 +289,12 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 		c.shape.Labels[rolePrefix+role] = "" // set once the node has joined
 	}
 
+	if np.Name == p.nodePool.Name {
+		p.learnOffer(nodes)
+	}
+	if o := np.Status.NodeOffer; o != nil && sameSize(o, &vm) {
+		c.shape.Offer = o.Allocatable
+	}
 	for _, i := range activeVMs(np.Status.VMs) {
 		at := slices.IndexFunc(nodes, func(n corev1.Node) bool {
 			return n.Name == np.Status.VMs[i].Name && n.Labels[nodePoolLabel] == np.Name
@@ -287,9 +303,6 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 			continue
 		}
 		node := &nodes[at]
-		if c.shape.Sample == nil && node.Labels[cpuLabel] == size[cpuLabel] && node.Labels[memoryLabel] == size[memoryLabel] {
-			c.shape.Sample = node
-		}
 		if p.now().Sub(readySince(node)) >= nodeSettle {
 			c.ready = append(c.ready, node)
 		}

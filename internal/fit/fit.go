@@ -34,9 +34,9 @@ type Shape struct {
 	// PerVM are the labels whose value differs between the VMs of the pool. What a pod asks
 	// of them can't be judged for a VM that doesn't exist yet.
 	PerVM []string
-	// Sample is a node of the pool that has joined with this size, nil when there is none. What
-	// it offers to pods is then known, and otherwise estimated.
-	Sample *corev1.Node
+	// Offer is what nodes of this shape have offered to pods, nil when there was none yet. It is
+	// then estimated.
+	Offer corev1.ResourceList
 	// DaemonSets are the cluster's; the ones that will run on the VMs take their share.
 	DaemonSets []appsv1.DaemonSet
 }
@@ -51,11 +51,8 @@ var evictionThreshold = resource.MustParse("100Mi")
 // pod runs on it. It has no name, and its allocatable resources are what is left for pods.
 func (s Shape) Node() *corev1.Node {
 	labels := map[string]string{corev1.LabelOSStable: "linux", corev1.LabelArchStable: "amd64"} // what Proxmox VE runs on
-	var free corev1.ResourceList
-	if s.Sample != nil {
-		maps.Copy(labels, s.Sample.Labels)
-		free = s.Sample.Status.Allocatable.DeepCopy()
-	} else {
+	free := s.Offer.DeepCopy()
+	if free == nil {
 		free = s.estimate()
 	}
 	maps.Copy(labels, s.Labels)
@@ -64,9 +61,8 @@ func (s Shape) Node() *corev1.Node {
 	}
 	node := &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{Labels: labels},
-		// The sample's own taints may only be there for a while, for example while it drains.
-		Spec:   corev1.NodeSpec{Taints: s.Taints},
-		Status: corev1.NodeStatus{Allocatable: free},
+		Spec:       corev1.NodeSpec{Taints: s.Taints},
+		Status:     corev1.NodeStatus{Allocatable: free},
 	}
 	for _, ds := range s.DaemonSets {
 		pod := &corev1.Pod{Spec: ds.Spec.Template.Spec}

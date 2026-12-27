@@ -138,19 +138,15 @@ func TestNode(t *testing.T) {
 		t.Error("the size of an unknown disk was made up")
 	}
 
-	// A node that has joined says what is really there. Its own labels and taints don't count.
-	sample := &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "a-1", Labels: map[string]string{"pool": "old", "arch": "x", corev1.LabelHostname: "a-1", "example.com/host": "h"}},
-		Spec:       corev1.NodeSpec{Taints: []corev1.Taint{{Key: "draining", Effect: corev1.TaintEffectNoSchedule}}},
-		Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{
-			corev1.ResourceCPU: resource.MustParse("3500m"), corev1.ResourceMemory: resource.MustParse("7Gi"), corev1.ResourcePods: resource.MustParse("50"),
-		}},
+	// Nodes that have joined showed what is really there.
+	offer := corev1.ResourceList{
+		corev1.ResourceCPU: resource.MustParse("3500m"), corev1.ResourceMemory: resource.MustParse("7Gi"), corev1.ResourcePods: resource.MustParse("50"),
 	}
 	ds := func(name, cpu string, change ...func(*corev1.Pod)) appsv1.DaemonSet {
 		return appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: appsv1.DaemonSetSpec{Template: corev1.PodTemplateSpec{Spec: pod(cpu, "128Mi", change...).Spec}}}
 	}
 	s := shape(func(s *Shape) {
-		s.Sample = sample
+		s.Offer = offer
 		s.DaemonSets = []appsv1.DaemonSet{
 			ds("everywhere", "500m"),
 			ds("elsewhere", "1", func(p *corev1.Pod) { p.Spec.NodeSelector = map[string]string{"pool": "b"} }),
@@ -160,14 +156,14 @@ func TestNode(t *testing.T) {
 	if cpu, pods := amount(n, corev1.ResourceCPU), amount(n, corev1.ResourcePods); cpu != 3000 || pods != 49 {
 		t.Errorf("CPU = %d, pods = %d, want 3000 and 49 after one DaemonSet", cpu, pods)
 	}
-	if l := n.Labels; l["pool"] != "a" || l["arch"] != "x" || l[corev1.LabelHostname] != "" || l["example.com/host"] != "" {
+	if l := n.Labels; l["pool"] != "a" || l[corev1.LabelHostname] != "" {
 		t.Errorf("labels = %v", l)
 	}
 	if len(n.Spec.Taints) != 0 {
 		t.Errorf("taints = %v", n.Spec.Taints)
 	}
-	if got := sample.Status.Allocatable.Cpu().String(); got != "3500m" {
-		t.Errorf("the sample was changed: %s", got)
+	if got := offer.Cpu().String(); got != "3500m" {
+		t.Errorf("the offer was changed: %s", got)
 	}
 }
 

@@ -343,6 +343,45 @@ spec:
                   more when pending pods needed them.
                 format: int32
                 type: integer
+              nodeOffer:
+                description: |-
+                  NodeOffer is what the pool's Kubernetes nodes have offered to pods. With Scaling, it tells
+                  what a new VM will offer, also while the pool has none.
+                properties:
+                  allocatable:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: Allocatable is the least that a node of this size
+                      offered.
+                    type: object
+                  cores:
+                    description: Cores, Memory and DiskSize are the VM size it is
+                      about, as in the spec.
+                    format: int32
+                    type: integer
+                  diskSize:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: DiskSize of the VM.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  memory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: Memory of the VM.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                required:
+                - allocatable
+                - cores
+                - memory
+                type: object
               observedGeneration:
                 description: ObservedGeneration is the generation the status was computed
                   for.

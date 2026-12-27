@@ -388,6 +388,24 @@ _Appears in:_
 | `model` _string_ | Model is the emulated network card. | virtio | Enum: [virtio e1000 e1000e rtl8139 vmxnet3] <br />Optional: \{\} <br /> |
 
 
+#### NodeOffer
+
+
+
+NodeOffer is what nodes of one VM size offer to pods.
+
+
+
+_Appears in:_
+- [VMNodePoolStatus](#vmnodepoolstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `cores` _integer_ | Cores, Memory and DiskSize are the VM size it is about, as in the spec. |  |  |
+| `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory of the VM. |  |  |
+| `diskSize` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | DiskSize of the VM. |  | Optional: \{\} <br /> |
+
+
 #### Placement
 
 
@@ -602,6 +620,7 @@ _Appears in:_
 | `readyReplicas` _integer_ | ReadyReplicas is the number of VMs in the Ready phase. |  | Optional: \{\} <br /> |
 | `desiredReplicas` _integer_ | DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or<br />more when pending pods needed them. |  | Optional: \{\} <br /> |
 | `resources` _[PoolResources](#poolresources)_ | Resources are the resources the pool's VMs have in total; Limits are checked<br />against them. |  | Optional: \{\} <br /> |
+| `nodeOffer` _[NodeOffer](#nodeoffer)_ | NodeOffer is what the pool's Kubernetes nodes have offered to pods. With Scaling, it tells<br />what a new VM will offer, also while the pool has none. |  | Optional: \{\} <br /> |
 | `vms` _[VMStatus](#vmstatus) array_ | VMs are the pool's VMs. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
