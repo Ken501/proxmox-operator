@@ -421,7 +421,7 @@ type VMNodePoolStatus struct {
 
 	// Conditions describe the pool's state. `Ready` is true when every VM is Ready
 	// and the pool has all the VMs it should have. `ScalingForPendingPods` says what
-	// Scaling does.
+	// Scaling does, and `OutOfRoom` that no Proxmox node can take another VM.
 	// +listType=map
 	// +listMapKey=type
 	// +optional

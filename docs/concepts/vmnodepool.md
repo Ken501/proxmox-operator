@@ -379,7 +379,8 @@ whether a new VM of a pool would take it:
 Then it packs the pods onto as few VMs as possible, counts the VMs that are still on their way,
 and adds the rest within `limits`. A VM whose node has been `NotReady` for 5 minutes no longer
 counts as on its way, so that its pods get another one. When several pools fit, the one with the smallest VMs
-gets the pod.
+gets the pod. When Proxmox has no room for a VM of that pool, [another one](#when-there-is-no-room)
+takes over.
 
 **No VM is added** for a pod when the operator can't tell that it would help:
 
@@ -399,6 +400,24 @@ An event on the pod says why (`kubectl describe pod`), and so does the condition
 How long it takes depends on your storage and on the HostConfig: a VM is cloned, boots, is
 configured and joins. A HostConfig has one run at a time, so VMs that boot during a run join
 with the next one.
+
+### When there is no room
+
+When no Proxmox node can take another VM of a pool, because of
+[`placement`](#placement) or because its Proxmox nodes are offline, the pool has the condition
+`OutOfRoom`, with the reason for each node. After a minute, its pending pods go to the next pool that
+fits, such as one with larger VMs or on other Proxmox nodes.
+
+- VMs of the first pool that are being created already keep the pods they have a place for. Only the
+  others go elsewhere.
+- Pods that fit no other pool wait until there is room.
+- The operator looks for room about once a minute. When it is back, the pool gets new pods
+  again. Pods that already get a VM of another pool stay with it, so there is no second VM for
+  them. If that VM doesn't help within 30 minutes, the first pool takes them back.
+
+You don't have to turn this on: it needs two pools with `pendingPods` that both take the pod. To keep a
+pod on one pool, let it select that pool's label `pvekit.dev/vmnodepool`. Reaching a pool's `limits`
+isn't a lack of room: once the pool has all the VMs it may have, other pools take the next pods anyway.
 
 ### Empty nodes
 
@@ -620,12 +639,14 @@ the pool's totals, which `limits` are checked against.
 | `Ready` | False | `Paused` | it is [paused](../operations.md#pausing); the rest of the message says how it is otherwise |
 | `Ready` | Unknown | `ProxmoxError` | the API couldn't be reached; retried with backoff |
 | `ScalingForPendingPods` | True | `Active` | the pool adds VMs for pending pods; the message says what is going on |
-| `ScalingForPendingPods` | False | `LimitReached` | pending pods need more VMs than `limits` allow |
+| `ScalingForPendingPods` | False | `LimitReached` | pending pods need more VMs than `limits` allow, or VMs can't be created now; the message says why |
 | `ScalingForPendingPods` | False | `NotAllowed` | the Helm value `scaleForPendingPods` is off |
 | `ScalingForPendingPods` | False | `NotJoined` | no HostConfig joins the pool's VMs to Kubernetes, or it is paused |
 | `ScalingForPendingPods` | Unknown | `ReadError` | pods or nodes couldn't be read; tried again |
+| `OutOfRoom` | True | `NoRoom` | no Proxmox node can take another VM of the pool; the message says why for each |
+| `OutOfRoom` | True | `PodsElsewhere` | there is room again, and the pods that wait get VMs of the pools in the message |
 
-`ScalingForPendingPods` only exists with `scaling.pendingPods`.
+`ScalingForPendingPods` only exists with `scaling.pendingPods`, and `OutOfRoom` only while it is true.
 
 A message names the first ten VMs at most and says how many more there are. `status.vms` has
 the `message` of each VM.

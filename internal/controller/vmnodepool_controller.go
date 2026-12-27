@@ -214,6 +214,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 	p.sync(ctx)
 	p.demand(ctx)
 	p.scale(ctx)
+	p.afterScaling(ctx)
 	if deletes(nodePool.Status.VMs, base.Status.VMs) {
 		// Stored before anything is deleted: another replica that takes over in the middle
 		// then knows that these VMs are meant to go.

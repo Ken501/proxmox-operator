@@ -14,6 +14,11 @@ const (
 	// ConditionScaling is true when a VMNodePool can add VMs for pending pods. It only
 	// exists with spec.scaling.pendingPods.
 	ConditionScaling = "ScalingForPendingPods"
+
+	// ConditionOutOfRoom is true while no Proxmox node can take another VM of a VMNodePool
+	// that scales for pending pods. It only exists then. Pods that need a new VM go to
+	// other pools once it has been true for a minute.
+	ConditionOutOfRoom = "OutOfRoom"
 )
 
 // Condition reasons.
@@ -48,6 +53,8 @@ const (
 	ReasonNotAllowed              = "NotAllowed"
 	ReasonNotJoined               = "NotJoined"
 	ReasonReadError               = "ReadError"
+	ReasonNoRoom                  = "NoRoom"
+	ReasonPodsElsewhere           = "PodsElsewhere"
 )
 
 // Finalizer keeps a VMNodePool until its VMs are deleted.

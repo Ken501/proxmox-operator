@@ -396,7 +396,7 @@ spec:
                 description: |-
                   Conditions describe the pool's state. `Ready` is true when every VM is Ready
                   and the pool has all the VMs it should have. `ScalingForPendingPods` says what
-                  Scaling does.
+                  Scaling does, and `OutOfRoom` that no Proxmox node can take another VM.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
