@@ -97,6 +97,24 @@ _Appears in:_
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
 
 
+#### ConsolidationPolicy
+
+_Underlying type:_ _string_
+
+ConsolidationPolicy is which nodes the operator removes by itself.
+
+_Validation:_
+- Enum: [WhenEmpty WhenEmptyOrUnderutilized]
+
+_Appears in:_
+- [Disruption](#disruption)
+
+| Field | Description |
+| --- | --- |
+| `WhenEmpty` | WhenEmpty removes nodes that run nothing.<br /> |
+| `WhenEmptyOrUnderutilized` | WhenEmptyOrUnderutilized also removes nodes whose pods all have room on other nodes.<br /> |
+
+
 #### Disruption
 
 
@@ -110,6 +128,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
+| `consolidationPolicy` _[ConsolidationPolicy](#consolidationpolicy)_ | ConsolidationPolicy is which nodes the operator removes: only those that run nothing, or<br />also those whose pods all have room on other nodes. It then evicts these pods, one node<br />of the pool at a time. | WhenEmpty | Enum: [WhenEmpty WhenEmptyOrUnderutilized] <br />Optional: \{\} <br /> |
 | `consolidateAfter` _string_ | ConsolidateAfter is how long a node must run nothing but DaemonSet pods before<br />the operator deletes its VM. It applies to pools with Scaling.PendingPods, which never<br />shrink below Replicas this way. `Never` turns it off. | 5m | Pattern: `^(([0-9]+(s\|m\|h))+\|Never)$` <br />Optional: \{\} <br /> |
 | `budgets` _[DisruptionBudget](#disruptionbudget) array_ | Budgets limit how many VMs the operator may remove at the same time, and when. Of those<br />that hold at the moment, the strictest counts. Without any, there is no limit. They don't<br />apply to what you ask for yourself, such as fewer Replicas. |  | MaxItems: 20 <br />Optional: \{\} <br /> |
 
@@ -131,7 +150,7 @@ _Appears in:_
 | `schedule` _string_ | Schedule is when the budget begins to hold, as in a CronJob: `0 8 * * mon-fri`, or<br />`@daily`. Without it, the budget always holds. |  | MaxLength: 100 <br />MinLength: 1 <br />Optional: \{\} <br /> |
 | `duration` _string_ | Duration is how long the budget holds from then on, in hours and minutes: `10h`, `1h30m`. |  | MinLength: 2 <br />Pattern: `^([0-9]\{1,4\}h)?([0-9]\{1,5\}m)?$` <br />Optional: \{\} <br /> |
 | `timeZone` _string_ | TimeZone of the schedule, for example `Europe/Madrid`. Default: UTC. |  | MaxLength: 64 <br />MinLength: 1 <br />Optional: \{\} <br /> |
-| `reasons` _[DisruptionReason](#disruptionreason) array_ | Reasons the budget is about. Default: all. |  | Enum: [Empty] <br />MaxItems: 5 <br />Optional: \{\} <br /> |
+| `reasons` _[DisruptionReason](#disruptionreason) array_ | Reasons the budget is about. Default: all. |  | Enum: [Empty Underutilized] <br />MaxItems: 5 <br />Optional: \{\} <br /> |
 
 
 #### DisruptionReason
@@ -141,14 +160,15 @@ _Underlying type:_ _string_
 DisruptionReason is why the operator removes a VM by itself.
 
 _Validation:_
-- Enum: [Empty]
+- Enum: [Empty Underutilized]
 
 _Appears in:_
 - [DisruptionBudget](#disruptionbudget)
 
 | Field | Description |
 | --- | --- |
-| `Empty` |  |
+| `Empty` | DisruptionEmpty is the removal of nodes that run nothing.<br /> |
+| `Underutilized` | DisruptionUnderutilized is the removal of nodes whose pods have room on other nodes.<br /> |
 
 
 #### Host
@@ -729,6 +749,7 @@ _Appears in:_
 | `startedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | StartedAt is when the operator last started the VM. |  | Optional: \{\} <br /> |
 | `drainStartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | DrainStartedAt is when the operator began to drain the VM's Kubernetes node. |  | Optional: \{\} <br /> |
 | `emptySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | EmptySince is since when the VM's Kubernetes node has run nothing but DaemonSet pods,<br />in pools whose empty nodes are removed. |  | Optional: \{\} <br /> |
+| `underusedSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnderusedSince is since when all pods on the VM's Kubernetes node have had room on other<br />nodes, in pools whose underused nodes are removed. |  | Optional: \{\} <br /> |
 | `message` _string_ | Message explains the phase, for example why the VM failed. |  | Optional: \{\} <br /> |
 
 

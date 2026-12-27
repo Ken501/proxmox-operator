@@ -119,6 +119,7 @@ type VMNodePoolReconciler struct {
 	failedVMIDs map[int]time.Time  // VMID → when creating a VM with it last failed
 	unseen      map[int]unseenDisks
 	emptyChecks map[string]emptyCheck // node pool → the last look for empty nodes
+	moves       map[string]try        // VM → how often its node was being emptied
 }
 
 // vmTask is a Proxmox task that works on a VM.

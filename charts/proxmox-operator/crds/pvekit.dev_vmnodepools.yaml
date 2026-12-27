@@ -107,6 +107,7 @@ spec:
                               a VM by itself.
                             enum:
                             - Empty
+                            - Underutilized
                             type: string
                           maxItems: 5
                           type: array
@@ -146,6 +147,16 @@ spec:
                       the operator deletes its VM. It applies to pools with Scaling.PendingPods, which never
                       shrink below Replicas this way. `Never` turns it off.
                     pattern: ^(([0-9]+(s|m|h))+|Never)$
+                    type: string
+                  consolidationPolicy:
+                    default: WhenEmpty
+                    description: |-
+                      ConsolidationPolicy is which nodes the operator removes: only those that run nothing, or
+                      also those whose pods all have room on other nodes. It then evicts these pods, one node
+                      of the pool at a time.
+                    enum:
+                    - WhenEmpty
+                    - WhenEmptyOrUnderutilized
                     type: string
                 type: object
               kubernetes:
@@ -532,6 +543,12 @@ spec:
                     startedAt:
                       description: StartedAt is when the operator last started the
                         VM.
+                      format: date-time
+                      type: string
+                    underusedSince:
+                      description: |-
+                        UnderusedSince is since when all pods on the VM's Kubernetes node have had room on other
+                        nodes, in pools whose underused nodes are removed.
                       format: date-time
                       type: string
                     vmid:

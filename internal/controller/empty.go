@@ -100,6 +100,7 @@ func (p *pass) removeEmpty(ctx context.Context) {
 	found := make([]*corev1.Node, len(vms))
 	empty := make([]bool, len(vms))
 	errs := make([]error, len(vms))
+	busy := make([]busyNode, len(vms))
 	inParallel(len(vms), func(i int) {
 		at := slices.IndexFunc(nodes.Items, func(n corev1.Node) bool { return n.Name == np.Status.VMs[vms[i]].Name })
 		if at < 0 {
@@ -111,7 +112,13 @@ func (p *pass) removeEmpty(ctx context.Context) {
 		}
 		var pods corev1.PodList
 		errs[i] = p.Reader.List(ctx, &pods, client.MatchingFields{"spec.nodeName": found[i].Name})
-		empty[i] = errs[i] == nil && !slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool { return movable(&pod) })
+		busy[i] = busyNode{vm: &np.Status.VMs[vms[i]], node: found[i]}
+		for j := range pods.Items {
+			if movable(&pods.Items[j]) {
+				busy[i].pods = append(busy[i].pods, &pods.Items[j])
+			}
+		}
+		empty[i] = errs[i] == nil && len(busy[i].pods) == 0
 	})
 
 	// The nodes that are cordoned already come first, so that the budgets don't change their mind.
@@ -120,11 +127,20 @@ func (p *pass) removeEmpty(ctx context.Context) {
 		order[i] = i
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return cordonedFirst(found[a]) - cordonedFirst(found[b]) })
-	most := p.mayRemove(v1alpha1.DisruptionEmpty, len(vms)) - (len(np.Status.VMs) - len(vms))
+	going := len(np.Status.VMs) - len(vms)
+	most := p.mayRemove(v1alpha1.DisruptionEmpty, len(vms)) - going
+	mostUnderused := p.mayRemove(v1alpha1.DisruptionUnderutilized, len(vms)) - going
+	var used []busyNode
 	for _, i := range order {
 		e, node := &np.Status.VMs[vms[i]], found[i]
 		if errs[i] != nil {
 			log.Info("couldn't read the pods on node "+e.Name+"; trying again", "error", errs[i].Error())
+			continue
+		}
+		moved := isMoving(e, node) // its pods have left because the operator evicted them
+		if removesUnderused(np) && e.Phase == v1alpha1.VMPhaseReady && len(busy[i].pods) > 0 && (moved || cordonedFirst(node) == 1) {
+			e.EmptySince = nil
+			used = append(used, busy[i])
 			continue
 		}
 		if e.Phase != v1alpha1.VMPhaseReady || !empty[i] {
@@ -134,7 +150,7 @@ func (p *pass) removeEmpty(ctx context.Context) {
 		if e.EmptySince == nil {
 			e.EmptySince = &metav1.Time{Time: p.now()}
 		}
-		if wait := after - p.now().Sub(e.EmptySince.Time); wait > 0 {
+		if wait := after - p.now().Sub(e.EmptySince.Time); wait > 0 && !moved {
 			next = min(next, wait)
 			continue
 		}
@@ -142,13 +158,15 @@ func (p *pass) removeEmpty(ctx context.Context) {
 			p.uncordon(ctx, node)
 			continue
 		}
-		if most <= 0 {
+		if !moved && most <= 0 || moved && mostUnderused <= 0 {
 			held++
 			p.uncordon(ctx, node)
+			e.UnderusedSince = nil
 			continue
 		}
 		spare--
 		most--
+		mostUnderused--
 		since, cordoned := removingSince(node)
 		if !cordoned {
 			if err := p.cordonEmpty(ctx, node); err != nil {
@@ -163,9 +181,10 @@ func (p *pass) removeEmpty(ctx context.Context) {
 			continue
 		}
 		p.event(ctx, e, normal, "ScalingDown", "deleting VM %s (VMID %d): its node has run nothing since %s", e.Name, e.VMID, e.EmptySince.UTC().Format(time.RFC3339))
-		e.Phase, e.Message, e.EmptySince = v1alpha1.VMPhaseDeleting, "its node was empty", nil
+		e.Phase, e.Message, e.EmptySince, e.UnderusedSince = v1alpha1.VMPhaseDeleting, "its node was empty", nil, nil
 		np.Status.DesiredReplicas--
 	}
+	next = min(next, p.emptyUnderused(ctx, used, after, min(spare, mostUnderused)))
 }
 
 func (p *pass) untilEmptyCheck() time.Duration {
@@ -231,20 +250,20 @@ func (p *pass) uncordon(ctx context.Context, node *corev1.Node) {
 		p.recheckIn(removingPause)
 		return
 	}
-	ctrl.LoggerFrom(ctx).Info("keeping node " + node.Name + ", which was about to be removed because it was empty")
+	ctrl.LoggerFrom(ctx).Info("keeping node " + node.Name + ", which was about to be removed")
 }
 
-// keep forgets that a VM's node was empty.
+// keep forgets that a VM's node was empty or underused.
 func (p *pass) keep(ctx context.Context, e *v1alpha1.VMStatus, node *corev1.Node) {
 	p.uncordon(ctx, node)
-	e.EmptySince = nil
+	e.EmptySince, e.UnderusedSince = nil, nil
 }
 
-// keepAll does that for all VMs. Only those with EmptySince can have been cordoned.
+// keepAll does that for all VMs. Only those with one of the two times can have been cordoned.
 func (p *pass) keepAll(ctx context.Context) {
 	for i := range p.nodePool.Status.VMs {
 		e := &p.nodePool.Status.VMs[i]
-		if e.EmptySince == nil || e.Phase == v1alpha1.VMPhaseDeleting {
+		if e.EmptySince == nil && e.UnderusedSince == nil || e.Phase == v1alpha1.VMPhaseDeleting {
 			continue
 		}
 		node, err := p.kubeNode(ctx, e.Name)
