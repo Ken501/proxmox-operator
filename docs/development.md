@@ -357,6 +357,8 @@ Security problems that can be used against a running installation don't start he
 The issues are the plan, so that anyone, a person or an agent, can go on where someone else
 stopped. Nothing that matters may only be in a chat or in someone's head.
 
+- **First:** issues from users with `needs triage`, see
+  [Reviewing issues from users](#reviewing-issues-from-users).
 - **What's next:** [milestones](https://github.com/Ken501/proxmox-operator/milestones), in the
   order of their numbers. Bugs come before features. Issues without a milestone aren't planned
   yet.
