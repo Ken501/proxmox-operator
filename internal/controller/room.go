@@ -1,0 +1,107 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/api/resource"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/proxmox"
+)
+
+// Which Proxmox nodes can take another VM.
+
+// surroundings is what the choice of a node depends on besides the node pool itself.
+type surroundings struct {
+	storages []proxmox.Storage
+	pools    []v1alpha1.VMNodePool // the others
+}
+
+func (p *pass) lookAround(ctx context.Context) (surroundings, error) {
+	var s surroundings
+	var err error
+	if s.storages, err = p.Proxmox.Storages(ctx); err != nil {
+		return s, fmt.Errorf("listing storages: %w", err)
+	}
+	if p.nodePool.Spec.Placement.MinFreeMemory == nil {
+		return s, nil
+	}
+	var list v1alpha1.VMNodePoolList
+	if err := p.List(ctx, &list); err != nil {
+		return s, fmt.Errorf("listing VMNodePools: %w", err)
+	}
+	s.pools = slices.DeleteFunc(list.Items, func(np v1alpha1.VMNodePool) bool { return np.Name == p.nodePool.Name })
+	return s, nil
+}
+
+// withRoom returns the Proxmox nodes that can take another VM of the node pool. When there is
+// none, it returns why. Nodes that can't be used anyway are left to pickNode.
+func (p *pass) withRoom(s surroundings) ([]proxmox.Resource, error) {
+	where := p.nodePool.Spec.Placement
+	var fit []proxmox.Resource
+	var why []string
+	for _, node := range p.nodes {
+		if !online(p.nodes, node.Node) || len(where.Nodes) > 0 && !slices.Contains(where.Nodes, node.Node) {
+			continue
+		}
+		if msg := p.noRoom(node, s); msg != "" {
+			why = append(why, node.Node+": "+msg)
+			continue
+		}
+		fit = append(fit, node)
+	}
+	if len(fit) == 0 && len(why) > 0 {
+		return nil, fmt.Errorf("no Proxmox node can take another VM: %s", strings.Join(why, "; "))
+	}
+	return fit, nil
+}
+
+// noRoom returns why a Proxmox node can't take another VM, "" when it can.
+func (p *pass) noRoom(node proxmox.Resource, s surroundings) string {
+	for _, id := range []string{p.cic.Spec.Storage, p.cic.Spec.ISOStorage} {
+		if i := slices.IndexFunc(s.storages, func(st proxmox.Storage) bool { return st.Storage == id }); i >= 0 && !s.storages[i].AvailableOn(node.Node) {
+			return fmt.Sprintf("storage %s isn't available there", id)
+		}
+	}
+	keep := p.nodePool.Spec.Placement.MinFreeMemory
+	if keep == nil {
+		return ""
+	}
+	if node.MaxMem <= 0 {
+		return "Proxmox doesn't say how much memory it has"
+	}
+	left := int64(node.MaxMem) - int64(node.Mem) - p.promised(node.Node, s)
+	if need := p.nodePool.Spec.VM.Memory.Value() + keep.Value(); left < need {
+		return fmt.Sprintf("%s of memory left, %s needed (%s for the VM, and placement.minFreeMemory)", inMiB(max(0, left)), inMiB(need), p.nodePool.Spec.VM.Memory.String())
+	}
+	return ""
+}
+
+// promised returns the memory that the operator's VMs on a Proxmox node were given and don't use
+// yet. A VM that was just created uses almost none.
+func (p *pass) promised(node string, s surroundings) int64 {
+	var sum int64
+	for _, np := range append([]v1alpha1.VMNodePool{*p.nodePool}, s.pools...) {
+		for _, e := range np.Status.VMs {
+			given, used, on := np.Spec.VM.Memory.Value(), int64(0), e.Node
+			if i := slices.IndexFunc(p.guests, func(g proxmox.Resource) bool { return g.VMID == proxmox.Int(e.VMID) }); i >= 0 {
+				g := p.guests[i]
+				on, used = g.Node, int64(g.Mem)
+				if e.Phase != v1alpha1.VMPhaseCreating && g.MaxMem > 0 { // until then it may still have the template's
+					given = int64(g.MaxMem)
+				}
+			}
+			if on == node {
+				sum += max(0, given-used)
+			}
+		}
+	}
+	return sum
+}
+
+func inMiB(bytes int64) string {
+	return resource.NewQuantity(bytes>>20<<20, resource.BinarySI).String()
+}

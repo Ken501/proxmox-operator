@@ -38,6 +38,8 @@ type pass struct {
 	problem *metav1.Condition
 
 	nodes []proxmox.Resource
+	// guests are all VMs and containers that the operator's token sees.
+	guests []proxmox.Resource
 	// vms are the node pool's VMs found in Proxmox, by VMID.
 	vms map[int]*observedVM
 	// offline are VMs in the operator's pool that can't be read because their Proxmox node
@@ -88,7 +90,7 @@ func (p *pass) observe(ctx context.Context) error {
 	if p.nodes, err = p.Proxmox.Resources(ctx, proxmox.ResourceNode); err != nil {
 		return fmt.Errorf("listing nodes: %w", err)
 	}
-	p.nodes = slices.Clone(p.nodes)
+	p.nodes, p.guests = slices.Clone(p.nodes), resources
 	p.seen, p.seenNames, p.templateNames = map[int]bool{}, map[string]bool{}, map[int32]string{}
 	others, err := p.otherPools(ctx)
 	if err != nil {
@@ -430,12 +432,26 @@ func (p *pass) scale(ctx context.Context) {
 	for _, e := range vms {
 		taken[int(e.VMID)] = true
 	}
+	if missing <= 0 || starting >= maxNew {
+		p.busy = p.busy || missing > 0 // the rest follow as soon as these are up
+		return
+	}
+	around, err := p.lookAround(ctx)
+	if err != nil {
+		p.errs = append(p.errs, err)
+		return
+	}
 	for ; missing > 0 && starting < maxNew; missing-- {
 		if msg := p.exceedsLimits(); msg != "" {
 			p.limit = msg
 			return
 		}
-		node, err := pickNode(p.nodes, p.nodePool.Spec.Placement, p.nodePool.Status.VMs, p.recentlyFailed())
+		nodes, err := p.withRoom(around)
+		if err != nil {
+			p.limit = err.Error()
+			return
+		}
+		node, err := pickNode(nodes, p.nodePool.Spec.Placement, p.nodePool.Status.VMs, p.recentlyFailed())
 		if err != nil {
 			p.limit = err.Error()
 			return

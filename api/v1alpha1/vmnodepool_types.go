@@ -145,6 +145,12 @@ type Placement struct {
 	// +kubebuilder:validation:MaxProperties=100
 	// +optional
 	Weights map[string]NodeWeight `json:"weights,omitempty"`
+
+	// MinFreeMemory is how much memory must stay free on a Proxmox node once a new VM has got
+	// its memory. Nodes with less aren't used. `0` only makes sure that the VM fits. When it
+	// isn't set, memory isn't checked.
+	// +optional
+	MinFreeMemory *resource.Quantity `json:"minFreeMemory,omitempty"`
 }
 
 // NodeWeight is how strongly a Proxmox node is preferred.
