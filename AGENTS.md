@@ -7,6 +7,26 @@ doesn't read `AGENTS.md` by itself, read it before you start.
 [docs/development.md](docs/development.md) the layout, commands, tests and conventions. This page
 has the rules that are easy to miss.
 
+## Start here
+
+When you work on this repository for its maintainers, look at the issues in this order, each time
+before you start something new:
+
+1. **[`needs triage`](https://github.com/Ken501/proxmox-operator/issues?q=is%3Aopen+label%3A%22needs+triage%22+sort%3Acreated-asc):**
+   requests and bugs from users that nobody has looked at. Review each one thoroughly, as
+   [Reviewing issues from users](docs/development.md#reviewing-issues-from-users) says. If it makes
+   sense and can be done, `accepted` replaces the label.
+2. **[`in progress`](https://github.com/Ken501/proxmox-operator/issues?q=is%3Aopen+label%3A%22in+progress%22):**
+   work that somebody may have left. The last comment says how far it is.
+3. **[Milestones](https://github.com/Ken501/proxmox-operator/milestones)** in the order of their
+   numbers, bugs first. Then other issues with
+   [`accepted`](https://github.com/Ken501/proxmox-operator/issues?q=is%3Aopen+label%3Aaccepted).
+
+```bash
+gh issue list --label "needs triage"
+gh issue list --label "in progress"
+```
+
 ## Agents
 
 - You are held to the same standard as a person: run the tests, read your own change, and say
@@ -36,6 +56,8 @@ If a change doesn't meet one of them, don't merge it: say so in the pull request
   field's section, the conditions table and the validation list. Update the project
   status table in `docs/README.md` when a feature lands.
 - Field doc comments are user-facing: what it does, unit, default, what unset means.
+- Describe the operator on its own terms, also in code comments, issues and pull requests: don't
+  explain or compare it with other projects. The one mention in the README's introduction stays the only one.
 - Docs describe what the code does. A planned behaviour is marked as planned.
 
 ## Code
@@ -81,9 +103,6 @@ If a change doesn't meet one of them, don't merge it: say so in the pull request
   the issue. Docs, CI and dependency updates don't need an issue.
 - One topic per pull request. Fixes and features are never in the same one: they get
   different releases.
-- Issues labelled `needs triage` come from users. Review them as
-  [Reviewing issues from users](docs/development.md#reviewing-issues-from-users) says before you
-  start something new.
 - Label both as [docs/development.md](docs/development.md#issues-and-labels) says: one type,
   each area it touches and, on the pull request, exactly one `release:*` label. Don't make up
   labels.

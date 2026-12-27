@@ -63,6 +63,7 @@ VMs when pods can't be scheduled.
 **Contributing**
 
 - [Contributing](../CONTRIBUTING.md): how to report, suggest and change things.
+- [Rules for this repository](../AGENTS.md), for people and AI agents: where to start and what to keep to.
 - [Development](development.md): building, testing, generating code and docs, releases.
 - [Roadmap](../ROADMAP.md) and [governance](../GOVERNANCE.md)
 
