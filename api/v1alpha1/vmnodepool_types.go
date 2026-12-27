@@ -133,11 +133,17 @@ type VMSpec struct {
 // Placement chooses the Proxmox nodes VMs run on.
 type Placement struct {
 	// Nodes are the Proxmox nodes VMs may run on. When empty, any node the operator
-	// can see may be used. The operator spreads a pool's VMs across these nodes,
-	// preferring the node with the most free memory.
+	// can see may be used.
 	// +listType=set
 	// +optional
 	Nodes []string `json:"nodes,omitempty"`
+
+	// Strategy says which of the Proxmox nodes that can take a new VM gets it. `Spread`, the
+	// default, takes the one with the fewest VMs of the pool, then the one with the most free
+	// memory. `Pack` takes the one with the most VMs of the pool, as long as the memory of a
+	// new one fits. `MostFreeMemory` and `MostFreeCPU` take the one with the most of it left.
+	// +optional
+	Strategy PlacementStrategy `json:"strategy,omitempty"`
 
 	// Weights prefer some Proxmox nodes over others: one with the weight 3 gets about three
 	// times as many of the pool's VMs as one with the weight 1, which is the default. A node with
@@ -159,6 +165,18 @@ type Placement struct {
 	// +optional
 	MaxVMsPerNode *int32 `json:"maxVMsPerNode,omitempty"`
 }
+
+// PlacementStrategy says which Proxmox node gets a new VM.
+// +kubebuilder:validation:Enum=Spread;Pack;MostFreeMemory;MostFreeCPU
+type PlacementStrategy string
+
+// The placement strategies.
+const (
+	PlacementSpread         PlacementStrategy = "Spread"
+	PlacementPack           PlacementStrategy = "Pack"
+	PlacementMostFreeMemory PlacementStrategy = "MostFreeMemory"
+	PlacementMostFreeCPU    PlacementStrategy = "MostFreeCPU"
+)
 
 // NodeWeight is how strongly a Proxmox node is preferred.
 // +kubebuilder:validation:Minimum=0

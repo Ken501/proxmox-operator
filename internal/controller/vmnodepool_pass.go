@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -387,10 +388,19 @@ func (p *pass) scale(ctx context.Context) {
 			}
 			return deletionRank(e)
 		}
+		perNode := map[string]int{}
+		for _, i := range active {
+			perNode[vms[i].Node]++
+		}
 		victims := slices.Clone(active)
 		slices.SortStableFunc(victims, func(a, b int) int {
 			if d := rank(vms[a]) - rank(vms[b]); d != 0 {
 				return d
+			}
+			if p.nodePool.Spec.Placement.Strategy == v1alpha1.PlacementPack { // empty the Proxmox node with the fewest
+				if d := cmp.Or(perNode[vms[a].Node]-perNode[vms[b].Node], strings.Compare(vms[a].Node, vms[b].Node)); d != 0 {
+					return d
+				}
 			}
 			return createdAt(vms[b], p.now()).Compare(createdAt(vms[a], p.now())) // newest first
 		})
@@ -451,7 +461,7 @@ func (p *pass) scale(ctx context.Context) {
 			p.limit = err.Error()
 			return
 		}
-		node, err := pickNode(nodes, p.nodePool.Spec.Placement, p.nodePool.Status.VMs, p.recentlyFailed())
+		node, err := pickNode(nodes, p.nodePool.Spec.Placement, p.nodePool.Status.VMs, p.recentlyFailed(), p.left(nodes, around))
 		if err != nil {
 			p.limit = err.Error()
 			return

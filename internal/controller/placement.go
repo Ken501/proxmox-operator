@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -34,9 +35,10 @@ func ParseVMIDRange(s string) (*VMIDRange, error) {
 
 // pickNode chooses the Proxmox node for a new VM: among the online nodes the node pool
 // allows, the one with the fewest of the node pool's VMs for its weight, then the most free
-// memory. Nodes with the weight 0 come after the others, and those in failed, where creating a
-// VM failed recently, last, the oldest failure first.
-func pickNode(nodes []proxmox.Resource, where v1alpha1.Placement, vms []v1alpha1.VMStatus, failed map[string]time.Time) (string, error) {
+// memory. Other strategies than Spread choose differently; free is what the nodes have left of
+// what the strategy goes by. Nodes with the weight 0 come after the others, and those in failed,
+// where creating a VM failed recently, last, the oldest failure first.
+func pickNode(nodes []proxmox.Resource, where v1alpha1.Placement, vms []v1alpha1.VMStatus, failed map[string]time.Time, free map[string]float64) (string, error) {
 	perNode := map[string]int{}
 	for _, vm := range vms {
 		if vm.Phase != v1alpha1.VMPhaseDeleting {
@@ -61,9 +63,19 @@ func pickNode(nodes []proxmox.Resource, where v1alpha1.Placement, vms []v1alpha1
 		if (x == 0) != (y == 0) {
 			return y - x
 		}
-		// How full each would be with one more VM, for its weight, as x and y share the VMs. Among
-		// nodes with the weight 0, all count the same.
-		if d := (perNode[a.Node]+1)*max(y, 1) - (perNode[b.Node]+1)*max(x, 1); d != 0 {
+		x, y = max(x, 1), max(y, 1) // among nodes with the weight 0, all count the same
+		switch where.Strategy {
+		case v1alpha1.PlacementPack:
+			if d := cmp.Or(y-x, perNode[b.Node]-perNode[a.Node]); d != 0 {
+				return d
+			}
+		case v1alpha1.PlacementMostFreeMemory, v1alpha1.PlacementMostFreeCPU:
+			if d := cmp.Compare(max(0, free[b.Node])*float64(y), max(0, free[a.Node])*float64(x)); d != 0 {
+				return d
+			}
+		}
+		// How full each would be with one more VM, for its weight, as x and y share the VMs.
+		if d := (perNode[a.Node]+1)*y - (perNode[b.Node]+1)*x; d != 0 {
 			return d
 		}
 		if d := (b.MaxMem - b.Mem) - (a.MaxMem - a.Mem); d != 0 {

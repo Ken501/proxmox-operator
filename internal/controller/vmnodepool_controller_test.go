@@ -354,7 +354,7 @@ func TestVMNodePoolAvoidsFailingNode(t *testing.T) {
 	nodePool.Spec.Replicas = ptr(int32(1))
 	create(t, nodePool)
 
-	first, err := pickNode(pveNodes(t, pve), v1alpha1.Placement{}, nil, nil)
+	first, err := pickNode(pveNodes(t, pve), v1alpha1.Placement{}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestVMNodePoolAvoidsFailingNode(t *testing.T) {
 		failed[n.Node] = now.Add(-time.Duration(i) * time.Minute)
 	}
 	last := nodes[len(nodes)-1].Node
-	if n, err := pickNode(nodes, v1alpha1.Placement{}, nil, failed); err != nil || n != last {
+	if n, err := pickNode(nodes, v1alpha1.Placement{}, nil, failed, nil); err != nil || n != last {
 		t.Errorf("pickNode = %s, %v; want %s", n, err, last)
 	}
 }

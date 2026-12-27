@@ -493,10 +493,31 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `nodes` _string array_ | Nodes are the Proxmox nodes VMs may run on. When empty, any node the operator<br />can see may be used. The operator spreads a pool's VMs across these nodes,<br />preferring the node with the most free memory. |  | Optional: \{\} <br /> |
+| `nodes` _string array_ | Nodes are the Proxmox nodes VMs may run on. When empty, any node the operator<br />can see may be used. |  | Optional: \{\} <br /> |
+| `strategy` _[PlacementStrategy](#placementstrategy)_ | Strategy says which of the Proxmox nodes that can take a new VM gets it. `Spread`, the<br />default, takes the one with the fewest VMs of the pool, then the one with the most free<br />memory. `Pack` takes the one with the most VMs of the pool, as long as the memory of a<br />new one fits. `MostFreeMemory` and `MostFreeCPU` take the one with the most of it left. |  | Enum: [Spread Pack MostFreeMemory MostFreeCPU] <br />Optional: \{\} <br /> |
 | `weights` _object (keys:string, values:[NodeWeight](#nodeweight))_ | Weights prefer some Proxmox nodes over others: one with the weight 3 gets about three<br />times as many of the pool's VMs as one with the weight 1, which is the default. A node with<br />the weight 0 is only used when no other one can be. They only affect new VMs. |  | MaxProperties: 100 <br />Optional: \{\} <br /> |
 | `minFreeMemory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | MinFreeMemory is how much memory must stay free on a Proxmox node once a new VM has got<br />its memory. Nodes with less aren't used. `0` only makes sure that the VM fits. When it<br />isn't set, memory isn't checked. |  | Optional: \{\} <br /> |
 | `maxVMsPerNode` _integer_ | MaxVMsPerNode is how many of the pool's VMs may be on one Proxmox node. Nodes that have as<br />many aren't used for new ones. VMs that are being deleted count until they are gone.<br />Lowering it doesn't delete any. |  | Minimum: 1 <br />Optional: \{\} <br /> |
+
+
+#### PlacementStrategy
+
+_Underlying type:_ _string_
+
+PlacementStrategy says which Proxmox node gets a new VM.
+
+_Validation:_
+- Enum: [Spread Pack MostFreeMemory MostFreeCPU]
+
+_Appears in:_
+- [Placement](#placement)
+
+| Field | Description |
+| --- | --- |
+| `Spread` |  |
+| `Pack` |  |
+| `MostFreeMemory` |  |
+| `MostFreeCPU` |  |
 
 
 #### Playbook

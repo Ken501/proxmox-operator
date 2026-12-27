@@ -13,17 +13,31 @@ type Int int64
 
 // UnmarshalJSON accepts 1, "1" and null.
 func (i *Int) UnmarshalJSON(b []byte) error {
+	f, err := parseNumber(b)
+	*i = Int(f)
+	return err
+}
+
+// Float is a fraction the API sends either as a JSON number or as a string.
+type Float float64
+
+// UnmarshalJSON accepts 0.5, "0.5" and null.
+func (f *Float) UnmarshalJSON(b []byte) error {
+	n, err := parseNumber(b)
+	*f = Float(n)
+	return err
+}
+
+func parseNumber(b []byte) (float64, error) {
 	b = bytes.Trim(b, `"`)
 	if len(b) == 0 || string(b) == "null" {
-		*i = 0
-		return nil
+		return 0, nil
 	}
 	f, err := strconv.ParseFloat(string(b), 64)
 	if err != nil {
-		return fmt.Errorf("proxmox: %q is not a number", b)
+		return 0, fmt.Errorf("proxmox: %q is not a number", b)
 	}
-	*i = Int(f)
-	return nil
+	return f, nil
 }
 
 // Version is the API's version information.
@@ -60,6 +74,8 @@ type Resource struct {
 	MaxCPU Int `json:"maxcpu"`
 	MaxMem Int `json:"maxmem"`
 	Mem    Int `json:"mem"`
+	// CPU is the used share of MaxCPU, from 0 to 1.
+	CPU Float `json:"cpu"`
 	// Storage.
 	Storage string `json:"storage"`
 }

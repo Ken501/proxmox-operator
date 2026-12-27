@@ -150,9 +150,9 @@ A pool has a single VM size. For several sizes, create several VMNodePools.
 `nodes` lists the Proxmox nodes VMs may run on; empty means any node the operator can
 see. Each node in the list must exist (`NodeNotFound` otherwise). New VMs go to the
 online node with the fewest VMs of this pool, and among those to the one with the most
-free memory. A node where creating a VM of this pool failed in the last 30 minutes is only used
-when there is no other, unless Proxmox was only busy (a lock was taken). The template is cloned from that node when it has one, otherwise across
-nodes (see [CloudInitConfig → template](cloudinitconfig.md#template-required)).
+free memory; `strategy` changes that. A node where creating a VM of this pool failed in the last
+30 minutes is only used when there is no other, unless Proxmox was only busy (a lock was taken).
+The template is cloned from that node when it has one, otherwise across nodes (see [CloudInitConfig → template](cloudinitconfig.md#template-required)).
 
 `weights` prefer some of these nodes over others:
 
@@ -172,6 +172,25 @@ placement:
 - They don't allow a node that `nodes` leaves out. Each node must exist (`NodeNotFound`
   otherwise), so take a node out of `weights` too when you remove it from Proxmox.
 - They only affect new VMs. The ones that exist stay where they are.
+
+`strategy` says which of the Proxmox nodes that can take a new VM gets it:
+
+| Strategy | A new VM goes to the node with | Use it to |
+|---|---|---|
+| `Spread` (default) | the fewest VMs of this pool, then the most free memory | lose as few VMs as possible with a Proxmox node |
+| `Pack` | the most VMs of this pool, while the memory of a new one fits | keep other Proxmox nodes free |
+| `MostFreeMemory` | the most memory left | even out memory |
+| `MostFreeCPU` | the most cores left | even out CPU load |
+
+- The strategies choose among the nodes that `nodes`, `minFreeMemory` and `maxVMsPerNode` leave. A
+  node where creating a VM of the pool failed lately comes last with all of them.
+- `Pack` always checks that the memory of a new VM fits, also without `minFreeMemory`. When the pool
+  shrinks, VMs on the Proxmox node with the fewest go first.
+- `MostFreeMemory` counts memory as `minFreeMemory` does. `MostFreeCPU` goes by the load that Proxmox
+  reports at that moment, and VMs that aren't up yet count with all of their cores.
+- With `weights`, `Pack` fills the nodes with the highest weight first. The other two multiply what
+  is left by the weight.
+- They only affect new VMs, and which ones go when `replicas` is lowered. Running VMs aren't moved.
 
 `minFreeMemory` keeps memory free on the Proxmox nodes:
 

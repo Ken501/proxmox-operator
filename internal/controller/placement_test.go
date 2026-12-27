@@ -55,7 +55,7 @@ func TestNodeWeights(t *testing.T) {
 		var err error
 		for range tt.vms {
 			var node string
-			if node, err = pickNode(tt.nodes, tt.where, vms, tt.failed); err != nil {
+			if node, err = pickNode(tt.nodes, tt.where, vms, tt.failed, nil); err != nil {
 				break
 			}
 			got[node]++
