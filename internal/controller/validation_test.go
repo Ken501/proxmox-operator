@@ -141,13 +141,17 @@ func TestVMNodePoolValidation(t *testing.T) {
 			},
 		},
 		{
+			name:   "vmNameTemplate with the address",
+			mutate: func(s *v1alpha1.VMNodePoolSpec) { s.VMNameTemplate = "{ip}-worker-{random}" },
+		},
+		{
 			name:   "vmNameTemplate that is one placeholder",
 			mutate: func(s *v1alpha1.VMNodePoolSpec) { s.VMNameTemplate = "{random}" },
 		},
 		{
 			name:    "vmNameTemplate with the same name for all",
 			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.VMNameTemplate = "{pool}-{proxmoxNode}" },
-			wantErr: "needs {random} or {vmid}",
+			wantErr: "needs {random}, {vmid} or {ip}",
 		},
 		{
 			name:    "vmNameTemplate with an unknown placeholder",
