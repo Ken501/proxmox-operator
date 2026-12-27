@@ -96,6 +96,28 @@ func TestLoopSmallerThanExpected(t *testing.T) {
 	}
 }
 
+// A node that has been gone for long isn't on its way anymore.
+func TestLoopDeadNode(t *testing.T) {
+	const name = "loop-dead"
+	_, r, pass := emptySetup(t, name, 1, 1, nil)
+	node := nodeOf(t, name, 0)
+	node.Status.Conditions[0].Status = corev1.ConditionUnknown
+	node.Status.Conditions[0].LastTransitionTime = metav1.NewTime(r.Now())
+	if err := k8sClient.Status().Update(context.Background(), node); err != nil {
+		t.Fatal(err)
+	}
+	pod := waitingPod(t, name+"-pod", name, r.Now(), requesting("1"))
+	defer removeNow(t, pod)
+	pass(2 * time.Minute)
+	if n := vmsLeft(t, name); n != 1 {
+		t.Fatalf("%d VMs; a node that is only restarting must not be replaced", n)
+	}
+	pass(10 * time.Minute)
+	if n := vmsLeft(t, name); n != 2 {
+		t.Errorf("%d VMs, want another one for the pods of a dead node", n)
+	}
+}
+
 // Whatever keeps the pod off the new nodes, here a taint that the pool doesn't know about, the
 // VMs come less and less often.
 func TestLoopUnknownReason(t *testing.T) {
