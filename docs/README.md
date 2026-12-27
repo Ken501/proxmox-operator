@@ -10,11 +10,11 @@ VMs when pods can't be scheduled, and removes them when they are no longer neede
 
 | You want to | Read |
 |---|---|
-| understand what this is, from zero | [Introduction](introduction.md) |
-| know what you manage and what the operator manages | [Plan your cluster](getting-started/plan-your-cluster.md) |
+| understand what this is, and why you would use it | [Introduction](introduction.md) |
+| know what you need first | [Prerequisites](getting-started/installation.md#prerequisites) |
 | try it, step by step | [Tutorial](getting-started/tutorial.md) |
 | have nodes come and go with the load | [Let nodes follow the load](guides/scale-with-the-load.md) |
-| install it, knowing Kubernetes and Proxmox | [Install the operator](getting-started/installation.md) |
+| install it | [Install the operator](getting-started/installation.md) |
 | look up a word | [Glossary](glossary.md) |
 | fix something | [Troubleshooting](troubleshooting.md) |
 
@@ -22,14 +22,9 @@ VMs when pods can't be scheduled, and removes them when they are no longer neede
 
 **Getting started**
 
-- [Plan your cluster](getting-started/plan-your-cluster.md): who manages what, where the
-  operator runs, addresses, and replacing workers you already have.
-
-1. [Prepare Proxmox](getting-started/proxmox-setup.md): a least-privilege user, its API
-   token and the storage the operator needs.
-2. [Install the operator](getting-started/installation.md) with Helm.
-3. [Quickstart](getting-started/quickstart.md): your first CloudInitConfig and VMNodePool.
-4. [Tutorial](getting-started/tutorial.md): all of it in one go, up to working Kubernetes
+1. [Install the operator](getting-started/installation.md): what you need first, the Proxmox token and the Helm chart.
+2. [Quickstart](getting-started/quickstart.md): your first CloudInitConfig and VMNodePool.
+3. [Tutorial](getting-started/tutorial.md): all of it in one go, up to working Kubernetes
    nodes.
 
 **Concepts**

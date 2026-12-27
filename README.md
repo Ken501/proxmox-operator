@@ -134,8 +134,12 @@ methods, such as kOps, is under consideration for the future; see the [roadmap](
 
 ## Getting started
 
-1. [Prepare Proxmox](docs/getting-started/proxmox-setup.md): a least-privilege user and
-   API token.
+You need a running Proxmox VE with a cloud-init template, and a running Kubernetes cluster with at least one
+control plane node, better two. You manage those and etcd yourself, and this documentation assumes you know both
+systems. The [prerequisites](docs/getting-started/installation.md#prerequisites) have the full list.
+
+1. [Create the Proxmox token](docs/getting-started/installation.md#1-create-the-proxmox-token): one block of
+   commands, with only the rights the operator needs.
 2. [Install the operator](docs/getting-started/installation.md):
 
    ```bash
@@ -155,8 +159,7 @@ methods, such as kOps, is under consideration for the future; see the [roadmap](
 4. [Join machines to the cluster](docs/guides/join-hosts.md) with a HostConfig.
 5. [Let nodes follow the load](docs/guides/scale-with-the-load.md), from zero and back.
 
-New to operators or Proxmox? Start with the [Introduction](docs/introduction.md) and the
-[Tutorial](docs/getting-started/tutorial.md).
+For the whole way in one go, follow the [Tutorial](docs/getting-started/tutorial.md).
 
 The [documentation](docs/README.md) covers the concepts, every field of the resources,
 configuration and [security](docs/security.md): the operator's pod meets the
