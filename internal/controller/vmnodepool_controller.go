@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -337,15 +338,16 @@ func (r *VMNodePoolReconciler) check(ctx context.Context, nodePool *v1alpha1.VMN
 		return configCond, &c, &cic, nil
 	}
 
-	if len(nodePool.Spec.Placement.Nodes) > 0 {
+	where := nodePool.Spec.Placement
+	if named := slices.Concat(where.Nodes, slices.Sorted(maps.Keys(where.Weights))); len(named) > 0 {
 		nodes, err := r.Proxmox.Resources(ctx, proxmox.ResourceNode)
 		if err != nil {
 			c := unknown(v1alpha1.ReasonProxmoxError, "listing nodes: %v", err)
 			return configCond, &c, &cic, err
 		}
 		var missing []string
-		for _, want := range nodePool.Spec.Placement.Nodes {
-			if !slices.ContainsFunc(nodes, func(n proxmox.Resource) bool { return n.Node == want }) {
+		for _, want := range named {
+			if !slices.Contains(missing, want) && !slices.ContainsFunc(nodes, func(n proxmox.Resource) bool { return n.Node == want }) {
 				missing = append(missing, want)
 			}
 		}

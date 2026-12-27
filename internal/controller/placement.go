@@ -33,9 +33,10 @@ func ParseVMIDRange(s string) (*VMIDRange, error) {
 }
 
 // pickNode chooses the Proxmox node for a new VM: among the online nodes the node pool
-// allows, the one with the fewest of the node pool's VMs, then the most free memory. Nodes
-// in failed, where creating a VM failed recently, come last, the oldest failure first.
-func pickNode(nodes []proxmox.Resource, allowed []string, vms []v1alpha1.VMStatus, failed map[string]time.Time) (string, error) {
+// allows, the one with the fewest of the node pool's VMs for its weight, then the most free
+// memory. Nodes with the weight 0 come after the others, and those in failed, where creating a
+// VM failed recently, last, the oldest failure first.
+func pickNode(nodes []proxmox.Resource, where v1alpha1.Placement, vms []v1alpha1.VMStatus, failed map[string]time.Time) (string, error) {
 	perNode := map[string]int{}
 	for _, vm := range vms {
 		if vm.Phase != v1alpha1.VMPhaseDeleting {
@@ -44,7 +45,7 @@ func pickNode(nodes []proxmox.Resource, allowed []string, vms []v1alpha1.VMStatu
 	}
 	var candidates []proxmox.Resource
 	for _, n := range nodes {
-		if online(nodes, n.Node) && (len(allowed) == 0 || slices.Contains(allowed, n.Node)) {
+		if online(nodes, n.Node) && (len(where.Nodes) == 0 || slices.Contains(where.Nodes, n.Node)) {
 			candidates = append(candidates, n)
 		}
 	}
@@ -56,7 +57,13 @@ func pickNode(nodes []proxmox.Resource, allowed []string, vms []v1alpha1.VMStatu
 		if d := failed[a.Node].Compare(failed[b.Node]); d != 0 {
 			return d
 		}
-		if d := perNode[a.Node] - perNode[b.Node]; d != 0 {
+		x, y := weightOf(where, a.Node), weightOf(where, b.Node)
+		if (x == 0) != (y == 0) {
+			return y - x
+		}
+		// How full each would be with one more VM, for its weight, as x and y share the VMs. Among
+		// nodes with the weight 0, all count the same.
+		if d := (perNode[a.Node]+1)*max(y, 1) - (perNode[b.Node]+1)*max(x, 1); d != 0 {
 			return d
 		}
 		if d := (b.MaxMem - b.Mem) - (a.MaxMem - a.Mem); d != 0 {
@@ -68,6 +75,14 @@ func pickNode(nodes []proxmox.Resource, allowed []string, vms []v1alpha1.VMStatu
 		return strings.Compare(a.Node, b.Node)
 	})
 	return candidates[0].Node, nil
+}
+
+// weightOf returns the weight of a Proxmox node, 1 when it has none.
+func weightOf(where v1alpha1.Placement, node string) int {
+	if w, ok := where.Weights[node]; ok {
+		return int(w)
+	}
+	return 1
 }
 
 func online(nodes []proxmox.Resource, node string) bool {

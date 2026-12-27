@@ -138,7 +138,19 @@ type Placement struct {
 	// +listType=set
 	// +optional
 	Nodes []string `json:"nodes,omitempty"`
+
+	// Weights prefer some Proxmox nodes over others: one with the weight 3 gets about three
+	// times as many of the pool's VMs as one with the weight 1, which is the default. A node with
+	// the weight 0 is only used when no other one can be. They only affect new VMs.
+	// +kubebuilder:validation:MaxProperties=100
+	// +optional
+	Weights map[string]NodeWeight `json:"weights,omitempty"`
 }
+
+// NodeWeight is how strongly a Proxmox node is preferred.
+// +kubebuilder:validation:Minimum=0
+// +kubebuilder:validation:Maximum=100
+type NodeWeight int32
 
 // KubernetesNode sets the labels and taints of the nodes VMs register as.
 type KubernetesNode struct {
