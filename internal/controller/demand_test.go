@@ -304,14 +304,18 @@ func TestPendingPodsFromZero(t *testing.T) {
 		name     string
 		selector map[string]string
 		want     int32
+		moreThan map[string]string
 	}{
-		{"other-role", map[string]string{rolePrefix + "gpu": ""}, 0},
-		{"unknown", map[string]string{"example.com/tier": "web"}, 0},
-		{"proxmox-node", map[string]string{proxmoxNodeLabel: "pve1"}, 0},
-		{"role", map[string]string{rolePrefix + defaultRole: ""}, 1},
-		{"pool", map[string]string{nodePoolLabel: name}, 1},
-		{"own", map[string]string{"example.com/tier": "batch"}, 1},
-		{"size", map[string]string{cpuLabel: "2"}, 1},
+		{"other-role", map[string]string{rolePrefix + "gpu": ""}, 0, nil},
+		{"unknown", map[string]string{"example.com/tier": "web"}, 0, nil},
+		{"proxmox-node", map[string]string{proxmoxNodeLabel: "pve1"}, 0, nil},
+		{"role", map[string]string{rolePrefix + defaultRole: ""}, 1, nil},
+		{"pool", map[string]string{nodePoolLabel: name}, 1, nil},
+		{"own", map[string]string{"example.com/tier": "batch"}, 1, nil},
+		{"size", map[string]string{cpuLabel: "2"}, 1, nil},
+		{"minimum", nil, 1, map[string]string{cpuLabel: "1", memoryLabel: "1000"}},
+		{"minimum-cpu", nil, 0, map[string]string{cpuLabel: "2"}},
+		{"minimum-memory", nil, 0, map[string]string{cpuLabel: "1", memoryLabel: "900000"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			np := getNodePool(t, name)
@@ -322,6 +326,14 @@ func TestPendingPodsFromZero(t *testing.T) {
 			pod := podOn(t, "", "demand-zero-"+tt.name, func(p *corev1.Pod) {
 				requesting("1")(p)
 				p.Spec.NodeSelector = tt.selector
+				if tt.moreThan == nil {
+					return
+				}
+				var term corev1.NodeSelectorTerm
+				for key, n := range tt.moreThan {
+					term.MatchExpressions = append(term.MatchExpressions, corev1.NodeSelectorRequirement{Key: key, Operator: corev1.NodeSelectorOpGt, Values: []string{n}})
+				}
+				p.Spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{term}}}}
 			})
 			pod.Status.Conditions = []corev1.PodCondition{{
 				Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, LastTransitionTime: metav1.NewTime(time.Now().Add(-time.Minute)),

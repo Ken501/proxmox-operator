@@ -76,15 +76,15 @@ spec:
               disruption:
                 default: {}
                 description: |-
-                  Disruption controls when the operator removes VMs it added for pending pods.
+                  Disruption controls when the operator removes VMs that aren't needed.
                   Planned: it has no effect yet.
                 properties:
                   consolidateAfter:
                     default: 5m
                     description: |-
                       ConsolidateAfter is how long a node must run nothing but DaemonSet pods before
-                      the operator drains it and deletes its VM. The pool never shrinks below
-                      Replicas. `Never` turns scale-down off. Planned: it has no effect yet.
+                      the operator deletes its VM. It applies to pools with Scaling.PendingPods, which never
+                      shrink below Replicas this way. `Never` turns it off.
                     pattern: ^(([0-9]+(s|m|h))+|Never)$
                     type: string
                 type: object
@@ -396,6 +396,12 @@ spec:
                     drainStartedAt:
                       description: DrainStartedAt is when the operator began to drain
                         the VM's Kubernetes node.
+                      format: date-time
+                      type: string
+                    emptySince:
+                      description: |-
+                        EmptySince is since when the VM's Kubernetes node has run nothing but DaemonSet pods,
+                        in pools whose empty nodes are removed.
                       format: date-time
                       type: string
                     message:

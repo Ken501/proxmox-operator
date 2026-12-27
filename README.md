@@ -7,7 +7,7 @@ You describe once how VMs are built (a template, storage, network and cloud-init
 **CloudInitConfig**, and pools of VMs in **VMNodePools**. The operator keeps each pool at
 its size. A **HostConfig** configures those VMs, or any other machine, over SSH with
 Ansible, and joins them to your cluster with kubeadm. On request, it adds VMs when
-pods can't be scheduled; removing empty ones is planned.
+pods can't be scheduled, and removes them when they are empty.
 
 ```yaml
 apiVersion: pvekit.dev/v1alpha1
@@ -42,7 +42,7 @@ Early development; the API is `v1alpha1`. Today the operator keeps each VMNodePo
 its size: it clones, configures and starts VMs with their cloud-init, reports their
 addresses from the QEMU guest agent, and deletes them when the pool shrinks or goes
 away. HostConfigs run Ansible playbooks on machines and join them to the cluster.
-Scaling for pending pods is next. The
+Pools can follow the load, down to zero VMs. The
 [project status](docs/README.md#project-status) tracks each feature.
 
 ## Supported clusters

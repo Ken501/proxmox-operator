@@ -92,7 +92,7 @@ maxNewVMs: 3
 # -- Move the pods off a VM's Kubernetes node before the VM is deleted, and delete the node
 # afterwards. PodDisruptionBudgets are respected. For that the operator may evict pods, and
 # change and delete nodes. With false, VMs are deleted with their pods still running, and you
-# remove the nodes yourself.
+# remove the nodes yourself; VMs whose nodes are empty then stay as well.
 drainNodes: true
 # -- How long the pods may take to leave. After that the VM is deleted anyway, even when a
 # PodDisruptionBudget still holds a pod. Raise it for applications that take long to stop.
@@ -105,7 +105,8 @@ drainTimeout: 10m
 # and gets no role and no annotations.
 labelNodes: true
 
-# -- Allow VMNodePools to add VMs for pods that can't be scheduled. Each VMNodePool still has to
+# -- Allow VMNodePools to add VMs for pods that can't be scheduled, and to remove them once their
+# nodes are empty. Each VMNodePool still has to
 # ask for it with scaling.pendingPods, and to set limits.maxVMs. For that the operator may read
 # the pods of all namespaces, with their environment variables, and nodes, DaemonSets and
 # volumes. Leave it off when your pools have a fixed size, to do without these permissions.
