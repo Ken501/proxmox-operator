@@ -30,13 +30,13 @@ func hashInput() (*v1alpha1.VMNodePool, *v1alpha1.CloudInitConfig) {
 func TestConfigHash(t *testing.T) {
 	key := bytes.Repeat([]byte{1}, hashKeySize)
 	np, cic := hashInput()
-	base := configHash(key, np, cic)
+	base := configHash(key, np, poolSize(np), cic)
 	// A new version of the operator must not give existing configurations another hash: all
 	// VMs would look out of date.
 	if want := "60b624ce1e26"; base != want {
 		t.Errorf("hash = %s, want %s", base, want)
 	}
-	if configHash(bytes.Repeat([]byte{2}, hashKeySize), np, cic) == base {
+	if configHash(bytes.Repeat([]byte{2}, hashKeySize), np, poolSize(np), cic) == base {
 		t.Error("the hash doesn't depend on the key")
 	}
 	for name, tt := range map[string]struct {
@@ -74,7 +74,7 @@ func TestConfigHash(t *testing.T) {
 	} {
 		np, cic := hashInput()
 		tt.change(np, cic)
-		if same := configHash(key, np, cic) == base; same != tt.same {
+		if same := configHash(key, np, poolSize(np), cic) == base; same != tt.same {
 			t.Errorf("%s: same hash = %v, want %v", name, same, tt.same)
 		}
 	}

@@ -346,7 +346,7 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 		c.shape.Taints = k.Taints
 	}
 	maps.Copy(c.shape.Labels, hc.Spec.KubeadmJoin.Labels)
-	size := vmLabels(np, v1alpha1.VMStatus{}, vm.Cores, mib(vm.Memory))
+	size := vmLabels(np, v1alpha1.VMStatus{}, poolSize(np))
 	maps.Copy(c.shape.Labels, size)
 	if role := roleOf(np); p.LabelNodes && role != "" {
 		c.shape.Labels[rolePrefix+role] = "" // set once the node has joined

@@ -87,7 +87,7 @@ func (p *pass) forgetTried(pending []*corev1.Pod) {
 func (p *pass) learnOffer(nodes []corev1.Node) {
 	np := p.nodePool
 	vm := &np.Spec.VM
-	size := vmLabels(np, v1alpha1.VMStatus{}, vm.Cores, mib(vm.Memory))
+	size := vmLabels(np, v1alpha1.VMStatus{}, poolSize(np))
 	var least corev1.ResourceList
 	for i := range nodes {
 		node := &nodes[i]

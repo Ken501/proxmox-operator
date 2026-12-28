@@ -52,3 +52,31 @@ func TestVMKeepsItsSize(t *testing.T) {
 		}
 	}
 }
+
+// A VM gets the size it was planned with, also when the node pool gets another one while Proxmox
+// still clones. Its limits were checked with that size.
+func TestVMSizeWhileCreating(t *testing.T) {
+	const name = "vm-size-early"
+	pve := newFakeProxmox()
+	r := newNodePoolReconciler(pve)
+	pool := validVMNodePool(name, readyConfig(t, pve, name+"-config", nil).Name)
+	pool.Spec.Replicas = ptr(int32(1))
+	create(t, pool)
+	for len(getNodePool(t, name).Status.VMs) == 0 {
+		mustReconcile(t, r, name)
+	}
+	np := getNodePool(t, name)
+	if e := np.Status.VMs[0]; e.Phase != v1alpha1.VMPhaseCreating || e.Cores != 2 {
+		t.Fatalf("VM = %+v, want one that is being created with 2 cores", e)
+	}
+	np.Spec.VM.Cores = 4
+	update(t, &np)
+	pve.completeClones()
+	for range 6 {
+		mustReconcile(t, r, name)
+	}
+	e := getNodePool(t, name).Status.VMs[0]
+	if got := pve.vms[int(e.VMID)].cfg["cores"]; got != "2" || e.Cores != 2 {
+		t.Errorf("the VM has %s cores in Proxmox and %d in the status, want 2", got, e.Cores)
+	}
+}

@@ -188,7 +188,7 @@ func (p *pass) checkRoom(ctx context.Context) {
 			ctrl.LoggerFrom(ctx).Info("couldn't look for room on the Proxmox nodes; trying again", "error", err.Error())
 			return
 		}
-		if _, _, err := p.place(around); err != nil {
+		if _, _, err := p.place(around, poolSize(np)); err != nil {
 			why = err.Error()
 		} else if names := p.working(); len(names) > 0 {
 			// Taking the pods back now would give them a second VM.
