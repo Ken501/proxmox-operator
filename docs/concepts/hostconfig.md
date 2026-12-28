@@ -96,6 +96,8 @@ configured once its keys are known, normally right after it is `Ready`.
   addresses is enough.
 - The keys are read again after the VM was powered off. If a playbook replaces a VM's host keys,
   shut the VM down: the operator starts it again and learns the new ones.
+- A machine that answers with another key is refused, and nothing is configured on it. Its message in
+  `status.hosts` says so after a few minutes: the Job tries three times.
 
 **Machines you list in `hosts`**: without `knownHosts` any host key is accepted, so nothing detects
 a machine that impersonates one. Set it when the network between the cluster and the hosts isn't

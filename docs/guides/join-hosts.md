@@ -186,7 +186,7 @@ Without `kubeadm reset`, the machine still counts as joined and won't join again
 | `couldn't connect over SSH` | wrong address, user or key, or a firewall. Try the same login from a pod |
 | `Running`, but the Job's pod is `Pending` | no node accepts it: see [Running on the control plane](../reference/configuration.md#running-on-the-control-plane) |
 | `Missing sudo password` in the log | the user has no passwordless sudo |
-| `Host key verification failed` | the host's key isn't the one in `knownHosts`. For a VM of a VMNodePool: its keys were replaced after the operator learned them; shut the VM down, and the operator starts it again and learns the new ones |
+| `refused: its SSH host key isn't a known one` | nothing was configured on it. The host's key isn't the one in `knownHosts`, or another machine answers at its address; the log shows the key it sent. For a VM of a VMNodePool: its keys were replaced after the operator learned them; shut the VM down, and the operator starts it again and learns the new ones |
 | `the run ended without a result` | the Job hit `timeout`, or its image couldn't be pulled: `kubectl -n proxmox-operator describe job <job>` |
 | kubeadm preflight errors | the log lists them: too little memory or CPU, or a port in use |
 | `NodesNotReady` for minutes | the network plugin isn't running on the node: `kubectl describe node <node>` |

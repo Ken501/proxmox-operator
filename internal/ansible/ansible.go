@@ -230,12 +230,21 @@ const (
 	ResultUnreachable = "unreachable"
 )
 
+// HostKeyTask is the task that fails when a host's SSH host key isn't a known one.
+const HostKeyTask = "Check the SSH host key"
+
 // HostResult is how a run went on one host.
 type HostResult struct {
 	// Result is one of the Result constants.
 	Result string
 	// Task is the task the host failed on, possibly cut short.
 	Task string
+}
+
+// WrongHostKey reports whether the host was refused because of its SSH host key.
+func (r HostResult) WrongHostKey() bool {
+	// run.sh cuts long names short
+	return r.Result == ResultFailed && r.Task != "" && strings.HasPrefix(HostKeyTask, r.Task)
 }
 
 // ParseResults reads the termination message run.sh leaves: each host's result.
