@@ -167,8 +167,57 @@ func TestNodeJoined(t *testing.T) {
 		before, after *bool
 		want          bool
 	}{{nil, nil, false}, {nil, ptr(false), false}, {nil, ptr(true), true}, {ptr(false), ptr(true), true}, {ptr(true), ptr(true), false}, {ptr(true), ptr(false), false}} {
-		if got := nodeJoined.Update(event.UpdateEvent{ObjectOld: hc(tc.before), ObjectNew: hc(tc.after)}); got != tc.want {
+		if got := poolCares.Update(event.UpdateEvent{ObjectOld: hc(tc.before), ObjectNew: hc(tc.after)}); got != tc.want {
 			t.Errorf("from %v to %v = %v", ptrValue(tc.before), ptrValue(tc.after), got)
+		}
+	}
+}
+
+// A node pool looks again when it gets, loses or shares a HostConfig that joins its VMs, and not
+// with every other change of one.
+func TestPoolCaresAboutHostConfig(t *testing.T) {
+	hc := func(mutate ...func(*v1alpha1.HostConfig)) *v1alpha1.HostConfig {
+		c := &v1alpha1.HostConfig{Spec: v1alpha1.HostConfigSpec{VMNodePoolRef: &v1alpha1.VMNodePoolReference{Name: "a"}, KubeadmJoin: &v1alpha1.KubeadmJoin{}}}
+		for _, m := range mutate {
+			m(c)
+		}
+		return c
+	}
+	paused := func(c *v1alpha1.HostConfig) { c.Annotations = map[string]string{v1alpha1.PausedAnnotation: "true"} }
+	rerun := func(c *v1alpha1.HostConfig) { c.Annotations = map[string]string{"pvekit.dev/rerun": "1"} }
+	noJoin := func(c *v1alpha1.HostConfig) { c.Spec.KubeadmJoin = nil }
+	noPool := func(c *v1alpha1.HostConfig) { c.Spec.VMNodePoolRef = nil }
+	otherPool := func(c *v1alpha1.HostConfig) { c.Spec.VMNodePoolRef.Name = "b" }
+	deleting := func(c *v1alpha1.HostConfig) { c.DeletionTimestamp = ptr(metav1.Now()) }
+	for name, tc := range map[string]struct {
+		before, after *v1alpha1.HostConfig
+		want          bool
+	}{
+		"created":              {nil, hc(), true},
+		"created paused":       {nil, hc(paused), false},
+		"created without join": {nil, hc(noJoin), false},
+		"created without pool": {nil, hc(noPool), false},
+		"paused":               {hc(), hc(paused), true},
+		"resumed":              {hc(paused), hc(), true},
+		"joins now":            {hc(noJoin), hc(), true},
+		"another pool":         {hc(), hc(otherPool), true},
+		"no pool any more":     {hc(), hc(noPool), true},
+		"being deleted":        {hc(), hc(deleting), true},
+		"deleted":              {hc(), nil, true},
+		"run again":            {hc(), hc(rerun), false},
+		"never had a pool":     {hc(noPool), hc(noPool, rerun), false},
+	} {
+		var got bool
+		switch {
+		case tc.before == nil:
+			got = poolCares.Create(event.CreateEvent{Object: tc.after})
+		case tc.after == nil:
+			got = poolCares.Delete(event.DeleteEvent{Object: tc.before})
+		default:
+			got = poolCares.Update(event.UpdateEvent{ObjectOld: tc.before, ObjectNew: tc.after})
+		}
+		if got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
 	}
 }

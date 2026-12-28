@@ -216,11 +216,16 @@ func (p *pass) wantFewer(n int) int {
 func joinOf(np *v1alpha1.VMNodePool, configs []v1alpha1.HostConfig) *v1alpha1.HostConfig {
 	for i := range configs {
 		hc := &configs[i]
-		if ref := hc.Spec.VMNodePoolRef; ref != nil && ref.Name == np.Name && hc.Spec.KubeadmJoin != nil && hc.DeletionTimestamp.IsZero() && !isPaused(hc) {
+		if ref := hc.Spec.VMNodePoolRef; ref != nil && ref.Name == np.Name && joins(hc) {
 			return hc
 		}
 	}
 	return nil
+}
+
+// joins reports whether a HostConfig joins its node pool's VMs to Kubernetes.
+func joins(hc *v1alpha1.HostConfig) bool {
+	return hc.Spec.VMNodePoolRef != nil && hc.Spec.KubeadmJoin != nil && hc.DeletionTimestamp.IsZero() && !isPaused(hc)
 }
 
 // unschedulable returns since when the scheduler has had no place for a pod.
