@@ -26,6 +26,7 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&CloudInitConfig{}, &CloudInitConfigList{},
 		&VMNodePool{}, &VMNodePoolList{},
 		&HostConfig{}, &HostConfigList{},
+		&VMTemplate{}, &VMTemplateList{},
 	)
 	metav1.AddToGroupVersion(scheme, GroupVersion)
 	return nil
