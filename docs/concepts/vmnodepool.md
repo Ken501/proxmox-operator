@@ -118,6 +118,7 @@ A template can contain lower-case letters, digits, `-` and these placeholders:
 |---|---|---|
 | `{random}` | five random characters | `7xk2p` |
 | `{vmid}` | the VM's ID in Proxmox | `112` |
+| `{ip}` | the VM's address at its first boot, see below | `192-0-2-15` |
 | `{proxmoxNode}` | the Proxmox node the VM is created on | `pve1` |
 | `{pool}` | the VMNodePool's name | `workers` |
 | `{config}` | the CloudInitConfig's name | `ubuntu` |
@@ -127,18 +128,37 @@ A template can contain lower-case letters, digits, `-` and these placeholders:
 | `vmNameTemplate` | A VM's name |
 |---|---|
 | `"{pool}-{random}"` | `workers-7xk2p`, as without a template |
+| `"{ip}-worker-{random}"` | `192-0-2-15-worker-7xk2p` |
 | `"{proxmoxNode}-worker-{random}"` | `pve1-worker-7xk2p` |
 | `"worker-{vmid}"` | `worker-112` |
 | `"{pool}-{cpu}c-{memory}m-{random}"` | `workers-4c-8192m-7xk2p` |
 
-- It needs `{random}` or `{vmid}`, so that no two VMs get the same name. Proxmox gives the VMID of a
-  deleted VM to a new one, so with `{vmid}` alone names come back; with `{random}` they don't.
+- It needs `{random}`, `{vmid}` or `{ip}`, so that no two VMs get the same name. The VMID and the
+  address of a deleted VM can go to a new one, and its name with them. With `{random}` they don't.
 - In the values, capitals become lower case, and characters that a hostname can't have, such as
   dots, become `-`.
 - A name has at most 63 characters. When a template makes a longer one, or without `{random}` one
   that another VM has, no VM is created, and the `Ready` condition says why (`LimitReached`).
 - The name stays when a value changes, for example when the VM moves to another Proxmox node. The
   [labels](#kubernetes) are kept up to date.
+
+With `{ip}`, a VM gets its name while it boots for the first time:
+
+1. It is created with `vm` and its VMID in place of the address: `vm112-worker-7xk2p`.
+2. At its first boot it sets its host name, with the address of its first network interface, IPv4
+   if it has one.
+3. The operator checks that the name fits the address, and renames the VM in Proxmox and in
+   `status.vms`. `initialName` keeps the first name, which the cloud-init ISO has.
+4. Then the VM is `Ready`, and a HostConfig can join it to Kubernetes under its final name.
+
+- The name stays when the address changes, because a Kubernetes node can't be renamed. If your DHCP
+  server gives a VM another address later, the name shows the old one. `status.vms` and
+  `kubectl get nodes -o wide` show the current one.
+- Dots and colons become `-`. An address counts as 39 characters for the limit of 63, because an
+  IPv6 address can be that long. That leaves 24 for the rest.
+- The image needs `ip`, `awk` and `hostnamectl`, which the usual cloud images have.
+- A VM that doesn't change its host name doesn't become `Ready`; `message` in `status.vms` says so.
+- Names in `vmNames` are used as they are.
 
 ### `limits`
 
@@ -327,7 +347,7 @@ Where to find each value, and whether you can use it in a name:
 | CloudInitConfig | `{config}` | label `pvekit.dev/cloudinitconfig` | | when the pool gets another one |
 | cores | `{cpu}` | label `pvekit.dev/cpu` | | when changed in Proxmox |
 | memory in MiB | `{memory}` | label `pvekit.dev/memory` | | when changed in Proxmox |
-| IP addresses | | `status.addresses` | `addresses` | with DHCP |
+| IP addresses | `{ip}`, the first one | `status.addresses` | `addresses` | with DHCP |
 | role | | label `node-role.kubernetes.io/<role>` | | with `kubernetes.role` |
 | template | | annotation `pvekit.dev/template` | | no |
 | configuration hash | | annotation `pvekit.dev/config-hash` | | no |
@@ -698,8 +718,8 @@ The API server rejects a VMNodePool when:
 - its name isn't a DNS label of at most 57 characters;
 - `cloudInitConfigRef.name` is empty;
 - a name in `vmNames`, or `vmNamePrefix`, isn't a DNS label, or `vmNames` repeats one;
-- `vmNameTemplate` has an unknown placeholder or neither `{random}` nor `{vmid}`, or is set together
-  with `vmNamePrefix`;
+- `vmNameTemplate` has an unknown placeholder or none of `{random}`, `{vmid}` and `{ip}`, or is set
+  together with `vmNamePrefix`;
 - `replicas` is negative or above `limits.maxVMs`;
 - `scaling.pendingPods` is `true` without `limits.maxVMs`;
 - `vm.cores` is outside 1–512;

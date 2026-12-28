@@ -29,6 +29,8 @@ const isoPrefix = "pvekit-"
 const (
 	descCluster  = "pvekit.dev/cluster"
 	descNodePool = "pvekit.dev/vmnodepool"
+	// descNamePattern is the name a VM gets at its first boot, with {ip} for its address.
+	descNamePattern = "pvekit.dev/name-pattern"
 )
 
 // suffixChars are the characters of VM name suffixes: no vowels, so no words.
@@ -37,7 +39,7 @@ const suffixChars = "bcdfghjklmnpqrstvwxz2456789"
 // maxNameLength is how long a hostname, and so a VM's name, can be.
 const maxNameLength = 63
 
-// namePlaceholders are what spec.vmNameTemplate can contain, besides {random}.
+// namePlaceholders are what spec.vmNameTemplate can contain, besides {random} and {ip}.
 var namePlaceholders = map[string]func(np *v1alpha1.VMNodePool, node string, vmid int) string{
 	"{pool}":   func(np *v1alpha1.VMNodePool, _ string, _ int) string { return np.Name },
 	"{config}": func(np *v1alpha1.VMNodePool, _ string, _ int) string { return np.Spec.CloudInitConfigRef.Name },
@@ -49,26 +51,56 @@ var namePlaceholders = map[string]func(np *v1alpha1.VMNodePool, node string, vmi
 	"{vmid}":        func(_ *v1alpha1.VMNodePool, _ string, vmid int) string { return strconv.Itoa(vmid) },
 }
 
-const randomPlaceholder = "{random}"
+const (
+	randomPlaceholder = "{random}"
+	ipPlaceholder     = "{ip}"
+	maxIPLength       = 39 // of an IPv6 address
+)
 
 // nameTemplate returns the template of a pool's generated names.
 func nameTemplate(np *v1alpha1.VMNodePool) string {
 	return cmp.Or(np.Spec.VMNameTemplate, cmp.Or(np.Spec.VMNamePrefix, np.Name)+"-"+randomPlaceholder)
 }
 
-// generateName fills in a pool's template for a VM.
-func generateName(np *v1alpha1.VMNodePool, node string, vmid int) (string, error) {
-	name := nameTemplate(np)
+// generateName fills in a pool's template for a VM. A template with {ip} also gives a pattern: the
+// name that the VM gets once it has an address. Until then, vm and its VMID stand for that.
+func generateName(np *v1alpha1.VMNodePool, node string, vmid int) (name, pattern string, err error) {
+	name = nameTemplate(np)
 	for placeholder, value := range namePlaceholders {
 		if strings.Contains(name, placeholder) {
 			name = strings.ReplaceAll(name, placeholder, hostnamePart(value(np, node, vmid)))
 		}
 	}
 	name = strings.ReplaceAll(name, randomPlaceholder, randomSuffix())
-	if len(name) > maxNameLength {
-		return "", fmt.Errorf("vmNameTemplate makes the name %s, which has %d characters; at most %d are allowed", name, len(name), maxNameLength)
+	if strings.Contains(name, ipPlaceholder) {
+		pattern = name
+		if n := len(withIP(pattern, strings.Repeat("0", maxIPLength))); n > maxNameLength {
+			return "", "", fmt.Errorf("vmNameTemplate makes the name %s, which can have %d characters with an IPv6 address; at most %d are allowed", name, n, maxNameLength)
+		}
+		name = withIP(pattern, "vm"+strconv.Itoa(vmid))
 	}
-	return name, nil
+	if len(name) > maxNameLength {
+		return "", "", fmt.Errorf("vmNameTemplate makes the name %s, which has %d characters; at most %d are allowed", name, len(name), maxNameLength)
+	}
+	return name, pattern, nil
+}
+
+// withIP fills in the address in the pattern of a name.
+func withIP(pattern, ip string) string {
+	return strings.ReplaceAll(pattern, ipPlaceholder, hostnamePart(ip))
+}
+
+// initialName is the name a VM was created with.
+func initialName(e v1alpha1.VMStatus) string { return cmp.Or(e.InitialName, e.Name) }
+
+// nameFromISO returns the name a VM was created with from its CD drive, or "".
+func nameFromISO(drive string) string {
+	_, file, _ := strings.Cut(volumeOf(drive), ":iso/"+isoPrefix)
+	name, ok := strings.CutSuffix(file, ".iso")
+	if !ok {
+		return ""
+	}
+	return name
 }
 
 // hostnamePart makes a value fit for a hostname: lower case, with - for everything that isn't a

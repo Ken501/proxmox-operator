@@ -30,6 +30,10 @@ func TestGenerateName(t *testing.T) {
 		{template: "{proxmoxNode}-{random}", node: "PVE_1.", want: "pve-1-" + random},
 		{template: "{proxmoxNode}{vmid}", node: long, want: long + "112"},
 		{template: "{proxmoxNode}-{vmid}", node: long, wantErr: "64 characters; at most 63"},
+		{template: "{ip}-worker-{random}", want: "vm112-worker-" + random},
+		{template: "{ip}", want: "vm112"},
+		{template: "{ip}{proxmoxNode}", node: long[:24], want: "vm112" + long[:24]},
+		{template: "{ip}{proxmoxNode}", node: long[:25], wantErr: "64 characters with an IPv6 address"},
 	} {
 		np := &v1alpha1.VMNodePool{ObjectMeta: metav1.ObjectMeta{Name: "workers"}}
 		np.Spec.VMNamePrefix, np.Spec.VMNameTemplate = tt.prefix, tt.template
@@ -42,12 +46,15 @@ func TestGenerateName(t *testing.T) {
 		if tt.node != "" {
 			node = tt.node
 		}
-		got, err := generateName(np, node, 112)
+		got, pattern, err := generateName(np, node, 112)
 		if tt.wantErr != "" {
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Errorf("%q: error = %v, want %q", tt.template, err, tt.wantErr)
 			}
 			continue
+		}
+		if strings.Contains(tt.template, "{ip}") != (pattern != "") {
+			t.Errorf("%q: pattern = %q", tt.template, pattern)
 		}
 		if err != nil || !regexp.MustCompile("^"+tt.want+"$").MatchString(got) {
 			t.Errorf("%q: name = %q, %v; want %s", tt.template, got, err, tt.want)
@@ -61,7 +68,7 @@ func TestNamePlaceholdersDocumented(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, placeholder := range append([]string{randomPlaceholder}, slices.Sorted(maps.Keys(namePlaceholders))...) {
+	for _, placeholder := range append([]string{randomPlaceholder, ipPlaceholder}, slices.Sorted(maps.Keys(namePlaceholders))...) {
 		if !strings.Contains(string(docs), "| `"+placeholder+"` |") {
 			t.Errorf("%s isn't in the table of docs/concepts/vmnodepool.md", placeholder)
 		}

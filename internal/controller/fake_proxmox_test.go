@@ -31,11 +31,12 @@ type fakeProxmox struct {
 	tasks map[string]proxmox.TaskStatus
 	// err fails every call; cloneErr fails clones; agentErr fails guest agent calls.
 	err, cloneErr, agentErr error
-	guestIPs                []string // when set, what the guest agent of every VM reports
-	badNode                 string   // when set, cloneErr only fails clones to this node
-	leftover                int      // a free VMID that clones fail with: an old disk image is left
-	staleStorage            bool     // nodes don't see the disks of VMs yet
-	disksErr                error    // fails listing the disks of VMs
+	hostName                func(vmid int, name string) (string, error) // changes the host name that guest agents report
+	guestIPs                []string                                    // when set, what the guest agent of every VM reports
+	badNode                 string                                      // when set, cloneErr only fails clones to this node
+	leftover                int                                         // a free VMID that clones fail with: an old disk image is left
+	staleStorage            bool                                        // nodes don't see the disks of VMs yet
+	disksErr                error                                       // fails listing the disks of VMs
 	// agentDown makes guest agents not answer, as before they are installed.
 	agentDown bool
 	// downloadErr fails starting a download, badImage the download itself.
@@ -488,6 +489,27 @@ func (f *fakeProxmox) GuestNetworkInterfaces(_ context.Context, node string, vmi
 		}},
 		{Name: "cni0", HardwareAddress: "aa:bb:cc:dd:ee:ff", IPAddresses: []proxmox.GuestIP{{Address: "10.244.0.1", Type: "ipv4"}}},
 	}, nil
+}
+
+// GuestHostName answers like a VM that has named itself after its address, if it was told to.
+func (f *fakeProxmox) GuestHostName(_ context.Context, node string, vmid int) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("GuestHostName %d", vmid); err != nil {
+		return "", err
+	}
+	v, err := f.vm(node, vmid)
+	if err != nil {
+		return "", err
+	}
+	name := nameFromISO(v.cfg["ide2"])
+	if pattern := namePattern(v.cfg); pattern != "" {
+		name = withIP(pattern, fmt.Sprintf("10.0.%d.%d", vmid/256%256, vmid%256))
+	}
+	if f.hostName != nil {
+		return f.hostName(vmid, name)
+	}
+	return name, nil
 }
 
 func (f *fakeProxmox) VMDisks(_ context.Context, node, storage string, vmid int) ([]proxmox.Volume, error) {
