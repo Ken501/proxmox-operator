@@ -183,3 +183,13 @@ func TestWrongHostKey(t *testing.T) {
 		}
 	}
 }
+
+func TestPinned(t *testing.T) {
+	got := joinVariables(Join{KubernetesVersion: "1.36.4"})
+	if want := []string{"kubeadm=1.36.4-*", "kubelet=1.36.4-*"}; !slices.Equal(got["pvekit_kubernetes"].([]string), want) {
+		t.Errorf("pvekit_kubernetes = %v, want %v", got["pvekit_kubernetes"], want)
+	}
+	if want := []string{"containerd", "ca-certificates", "gpg"}; !slices.Equal(got["pvekit_containerd"].([]string), want) {
+		t.Errorf("pvekit_containerd = %v, want %v", got["pvekit_containerd"], want)
+	}
+}

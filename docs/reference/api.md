@@ -414,6 +414,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `apiServerEndpoint` _string_ | APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.<br />When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`<br />namespace, which kubeadm creates. |  | Pattern: `^[^:/\s]+:[0-9]\{1,5\}$` <br />Optional: \{\} <br /> |
 | `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io. It supports Debian and Ubuntu. Set it to false when the image or a<br />playbook already provides them. | true | Optional: \{\} <br /> |
+| `versions` _[NodeVersions](#nodeversions)_ | Versions are what InstallPackages installs. When unset, hosts get the newest patch of<br />the cluster's minor version, and the distribution's containerd. Hosts that joined<br />already keep theirs. |  | Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added<br />too. |  | Optional: \{\} <br /> |
 | `ignorePreflightErrors` _string array_ | IgnorePreflightErrors are kubeadm preflight checks whose errors become warnings. |  | Optional: \{\} <br /> |
 
@@ -505,6 +506,23 @@ _Appears in:_
 | `cores` _integer_ | Cores, Memory and DiskSize are the VM size it is about, as in the spec. |  |  |
 | `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory of the VM. |  |  |
 | `diskSize` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | DiskSize of the VM. |  | Optional: \{\} <br /> |
+
+
+#### NodeVersions
+
+
+
+NodeVersions are the versions of the packages a node gets.
+
+
+
+_Appears in:_
+- [KubeadmJoin](#kubeadmjoin)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `kubernetes` _string_ | Kubernetes is the version of kubeadm and kubelet, for example `1.36.4`. Its minor<br />version must be the cluster's. `Cluster` is the API server's own version. |  | Pattern: `^(Cluster\|[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\})$` <br />Optional: \{\} <br /> |
+| `containerd` _string_ | Containerd is the version of containerd, for example `2.2.1`. The host's distribution<br />must have it. |  | Pattern: `^[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}$` <br />Optional: \{\} <br /> |
 
 
 #### NodeWeight

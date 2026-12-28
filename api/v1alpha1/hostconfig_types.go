@@ -185,6 +185,7 @@ type HostFile struct {
 }
 
 // KubeadmJoin configures how hosts join the cluster the operator runs in.
+// +kubebuilder:validation:XValidation:rule="!has(self.versions) || !has(self.installPackages) || self.installPackages",message="versions needs installPackages"
 type KubeadmJoin struct {
 	// APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.
 	// When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`
@@ -201,6 +202,12 @@ type KubeadmJoin struct {
 	// +optional
 	InstallPackages *bool `json:"installPackages,omitempty"`
 
+	// Versions are what InstallPackages installs. When unset, hosts get the newest patch of
+	// the cluster's minor version, and the distribution's containerd. Hosts that joined
+	// already keep theirs.
+	// +optional
+	Versions *NodeVersions `json:"versions,omitempty"`
+
 	// Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added
 	// too.
 	// +optional
@@ -209,6 +216,24 @@ type KubeadmJoin struct {
 	// IgnorePreflightErrors are kubeadm preflight checks whose errors become warnings.
 	// +optional
 	IgnorePreflightErrors []string `json:"ignorePreflightErrors,omitempty"`
+}
+
+// SameAsCluster as a version is the API server's own.
+const SameAsCluster = "Cluster"
+
+// NodeVersions are the versions of the packages a node gets.
+type NodeVersions struct {
+	// Kubernetes is the version of kubeadm and kubelet, for example `1.36.4`. Its minor
+	// version must be the cluster's. `Cluster` is the API server's own version.
+	// +kubebuilder:validation:Pattern=`^(Cluster|[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})$`
+	// +optional
+	Kubernetes string `json:"kubernetes,omitempty"`
+
+	// Containerd is the version of containerd, for example `2.2.1`. The host's distribution
+	// must have it.
+	// +kubebuilder:validation:Pattern=`^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$`
+	// +optional
+	Containerd string `json:"containerd,omitempty"`
 }
 
 // HostState is where a host is in its configuration.
