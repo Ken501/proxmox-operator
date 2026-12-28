@@ -127,6 +127,10 @@ first. Everything above works today, and the [project status](docs/README.md#pro
 **Tested with Kubernetes 1.36.** Older versions aren't tested, so parts of the operator may not
 work there, even if it installs. Newer versions are added here once they are tested.
 
+**Tested on x86-64 (Intel or AMD) with Proxmox VE 8.4 only.** Proxmox VE 9 and arm64 servers aren't tested,
+and [scaling with the load](docs/guides/scale-with-the-load.md) doesn't work on arm64 yet. If you have
+such servers, your [report](https://github.com/Ken501/proxmox-operator/issues/246) helps.
+
 **Joining machines to a cluster currently works only with clusters made with
 [kubeadm](https://kubernetes.io/docs/reference/setup-tools/kubeadm/).** Creating VMs and
 configuring machines with Ansible works with any cluster. Whether to support other bootstrap
