@@ -9,6 +9,7 @@ import (
 // VMNodePoolSpec describes a pool of identical Proxmox VMs.
 // +kubebuilder:validation:XValidation:rule="!has(self.limits) || !has(self.limits.maxVMs) || !has(self.replicas) || self.replicas <= self.limits.maxVMs",message="replicas must not exceed limits.maxVMs"
 // +kubebuilder:validation:XValidation:rule="!has(self.scaling) || !has(self.scaling.pendingPods) || !self.scaling.pendingPods || (has(self.limits) && has(self.limits.maxVMs))",message="scaling.pendingPods needs limits.maxVMs"
+// +kubebuilder:validation:XValidation:rule="!has(self.vmNameTemplate) || !has(self.vmNamePrefix)",message="set only one of vmNamePrefix and vmNameTemplate"
 type VMNodePoolSpec struct {
 	// CloudInitConfigRef names the CloudInitConfig the VMs are built from.
 	CloudInitConfigRef CloudInitConfigReference `json:"cloudInitConfigRef"`
@@ -37,6 +38,17 @@ type VMNodePoolSpec struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +optional
 	VMNamePrefix string `json:"vmNamePrefix,omitempty"`
+
+	// VMNameTemplate makes the generated names from what is known about a VM, for example
+	// `{proxmoxNode}-worker-{random}`. The placeholders are `{pool}`, `{config}`, `{cpu}`,
+	// `{memory}` (in MiB), `{random}`, `{proxmoxNode}` and `{vmid}`. It needs `{random}` or
+	// `{vmid}`, so that no two VMs get the same name. Use it instead of VMNamePrefix.
+	// Changing it only affects new VMs.
+	// +kubebuilder:validation:MaxLength=150
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid)\})(([-a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid)\})*([a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid)\}))?$`
+	// +kubebuilder:validation:XValidation:rule="self.contains('{random}') || self.contains('{vmid}')",message="vmNameTemplate needs {random} or {vmid}, so that no two VMs get the same name"
+	// +optional
+	VMNameTemplate string `json:"vmNameTemplate,omitempty"`
 
 	// Limits cap the pool's total size. The operator never creates a VM that would
 	// take the pool over any of them.

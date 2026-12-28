@@ -88,12 +88,14 @@ How many VMs the pool always has. Default `0`.
 
 `kubectl scale` changes it.
 
-### `vmNames` and `vmNamePrefix`
+### `vmNames`, `vmNamePrefix` and `vmNameTemplate`
 
 A VM's name is also its hostname and, when it joins Kubernetes, its node name. By default
 it's the node pool's name and five random characters, such as `workers-7xk2p`.
 
 - `vmNamePrefix` replaces the first part: `vmNamePrefix: worker` gives `worker-7xk2p`.
+- `vmNameTemplate` makes the whole name from what is known about the VM, see below. Set only one of
+  the two.
 - `vmNames` lists exact names. A new VM takes the first one that no VM of the operator has.
   When all are taken, it gets a generated name.
 
@@ -104,11 +106,39 @@ spec:
   vmNamePrefix: worker
 ```
 
-Both only affect new VMs: a VM keeps its name for life. When a VM with a name from the list
+They only affect new VMs: a VM keeps its name for life. When a VM with a name from the list
 is deleted, the VM that replaces it takes the name again. Names must be DNS labels, and
 listed ones are at most 63 characters. Don't list the name of a machine the operator doesn't
 manage: two hosts would have the same name, and `kubeadm join` fails while a node with that
 name is Ready.
+
+A template can contain lower-case letters, digits, `-` and these placeholders:
+
+| Placeholder | Value | Example |
+|---|---|---|
+| `{random}` | five random characters | `7xk2p` |
+| `{vmid}` | the VM's ID in Proxmox | `112` |
+| `{proxmoxNode}` | the Proxmox node the VM is created on | `pve1` |
+| `{pool}` | the VMNodePool's name | `workers` |
+| `{config}` | the CloudInitConfig's name | `ubuntu` |
+| `{cpu}` | the VM's cores | `4` |
+| `{memory}` | the VM's memory in MiB | `8192` |
+
+| `vmNameTemplate` | A VM's name |
+|---|---|
+| `"{pool}-{random}"` | `workers-7xk2p`, as without a template |
+| `"{proxmoxNode}-worker-{random}"` | `pve1-worker-7xk2p` |
+| `"worker-{vmid}"` | `worker-112` |
+| `"{pool}-{cpu}c-{memory}m-{random}"` | `workers-4c-8192m-7xk2p` |
+
+- It needs `{random}` or `{vmid}`, so that no two VMs get the same name. Proxmox gives the VMID of a
+  deleted VM to a new one, so with `{vmid}` alone names come back; with `{random}` they don't.
+- In the values, capitals become lower case, and characters that a hostname can't have, such as
+  dots, become `-`.
+- A name has at most 63 characters. When a template makes a longer one, or without `{random}` one
+  that another VM has, no VM is created, and the `Ready` condition says why (`LimitReached`).
+- The name stays when a value changes, for example when the VM moves to another Proxmox node. The
+  [labels](#kubernetes) are kept up to date.
 
 ### `limits`
 
@@ -283,6 +313,29 @@ the values in the VM's description in Proxmox when it creates the VM, so VMs of 
 don't have them. The hash is keyed with the
 [Secret `proxmox-operator-hash-key`](hostconfig.md#how-a-run-works): with a new key, new VMs get
 another hash for the same configuration.
+
+#### Everything known about a VM
+
+Where to find each value, and whether you can use it in a name:
+
+| Value | In a name | On the Kubernetes node | In `status.vms` | Changes later |
+|---|---|---|---|---|
+| name | | the node's name | `name`, `nodeName` | no |
+| VMID | `{vmid}` | label `pvekit.dev/vmid` | `vmid` | no |
+| Proxmox node | `{proxmoxNode}` | label `pvekit.dev/proxmox-node` | `node` | when the VM moves |
+| node pool | `{pool}` | label `pvekit.dev/vmnodepool` | | no |
+| CloudInitConfig | `{config}` | label `pvekit.dev/cloudinitconfig` | | when the pool gets another one |
+| cores | `{cpu}` | label `pvekit.dev/cpu` | | when changed in Proxmox |
+| memory in MiB | `{memory}` | label `pvekit.dev/memory` | | when changed in Proxmox |
+| IP addresses | | `status.addresses` | `addresses` | with DHCP |
+| role | | label `node-role.kubernetes.io/<role>` | | with `kubernetes.role` |
+| template | | annotation `pvekit.dev/template` | | no |
+| configuration hash | | annotation `pvekit.dev/config-hash` | | no |
+| operator version that created it | | annotation `pvekit.dev/created-by` | | no |
+| phase, and why | | | `phase`, `message` | yes |
+| created, last started | | | `createdAt`, `startedAt` | `startedAt` |
+
+`kubectl get vmnodepool workers -o yaml` shows `status.vms`.
 
 To spread an application over the Proxmox nodes, so that it survives the loss of one:
 
@@ -645,6 +698,8 @@ The API server rejects a VMNodePool when:
 - its name isn't a DNS label of at most 57 characters;
 - `cloudInitConfigRef.name` is empty;
 - a name in `vmNames`, or `vmNamePrefix`, isn't a DNS label, or `vmNames` repeats one;
+- `vmNameTemplate` has an unknown placeholder or neither `{random}` nor `{vmid}`, or is set together
+  with `vmNamePrefix`;
 - `replicas` is negative or above `limits.maxVMs`;
 - `scaling.pendingPods` is `true` without `limits.maxVMs`;
 - `vm.cores` is outside 1–512;

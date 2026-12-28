@@ -476,8 +476,12 @@ func (p *pass) scale(ctx context.Context) {
 			p.errs = append(p.errs, err)
 			return
 		}
+		name, err := p.uniqueName(node, vmid)
+		if err != nil {
+			p.limit = err.Error()
+			return
+		}
 		taken[vmid] = true
-		name := p.uniqueName()
 		p.nodePool.Status.VMs = append(p.nodePool.Status.VMs, v1alpha1.VMStatus{
 			Name:      name,
 			VMID:      int32(vmid), //nolint:gosec // VMIDs fit
@@ -510,22 +514,25 @@ func deletionRank(e v1alpha1.VMStatus) int {
 
 // uniqueName returns a name for a new VM that no other VM has: the first free one of
 // spec.vmNames, otherwise a generated one.
-func (p *pass) uniqueName() string {
+func (p *pass) uniqueName(node string, vmid int) (string, error) {
 	taken := func(name string) bool {
 		return p.seenNames[name] || slices.ContainsFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name })
 	}
 	for _, name := range p.nodePool.Spec.VMNames {
 		if !taken(name) {
-			return name
+			return name, nil
 		}
 	}
-	prefix := p.nodePool.Spec.VMNamePrefix
-	if prefix == "" {
-		prefix = p.nodePool.Name
-	}
 	for {
-		if name := vmName(prefix); !taken(name) {
-			return name
+		name, err := generateName(p.nodePool, node, vmid)
+		if err != nil {
+			return "", err
+		}
+		if !taken(name) {
+			return name, nil
+		}
+		if !strings.Contains(nameTemplate(p.nodePool), randomPlaceholder) {
+			return "", fmt.Errorf("vmNameTemplate makes the name %s, which another VM has; add {random}", name)
 		}
 	}
 }
