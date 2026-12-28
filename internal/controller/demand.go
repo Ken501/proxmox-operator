@@ -211,9 +211,9 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 		}
 	}
 	var vms, without int
-	of := ""
+	plan := ""
 	if len(mine) > 0 && len(own.kinds) > 1 {
-		if mine, vms, without, of, err = p.chooseSizes(ctx, own, mine, placesIn(pools, own, places), ties, left); err != nil {
+		if mine, vms, without, plan, err = p.chooseSizes(ctx, own, mine, placesIn(pools, own, places), ties, left); err != nil {
 			return metav1.Condition{}, err
 		}
 	} else if len(mine) > 0 {
@@ -237,7 +237,7 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	if vms > 0 {
 		p.tryPods, p.tryAgain = mine, own.coming == 0
 		np.Status.DesiredReplicas += int32(vms)
-		text := fmt.Sprintf("adding %d VM(s)%s for %d pending pod(s), such as %s/%s", vms, of, len(mine), mine[0].Namespace, mine[0].Name)
+		text := fmt.Sprintf("adding %d VM(s) for %d pending pod(s), such as %s/%s%s", vms, len(mine), mine[0].Namespace, mine[0].Name, plan)
 		ctrl.LoggerFrom(ctx).Info(text, "reason", "ScalingUp", "desiredReplicas", np.Status.DesiredReplicas)
 		record(p.Recorder, np, normal, "ScalingUp", text)
 	}
@@ -477,8 +477,8 @@ func freePlaces(np *v1alpha1.VMNodePool, nodes []proxmox.Resource) int64 {
 	return free
 }
 
-// takers returns the kinds of VMs that each pod fits on, by their place among those of all pools. The pods that
-// fit on none go to left.
+// takers returns the kinds of VMs that each pod fits on, by their place among those of all pools.
+// The pods that fit on none go to left.
 func takers(pools []*candidate, pods []*corev1.Pod, volumes fit.Volumes, left map[*corev1.Pod]string) map[*corev1.Pod][]int {
 	// Pods that must share a VM need a pool that takes them all, so each of them is looked up.
 	all := slices.ContainsFunc(pods, fit.MustJoin)

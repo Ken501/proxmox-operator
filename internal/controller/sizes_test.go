@@ -12,6 +12,8 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/fit"
@@ -131,6 +133,17 @@ func TestSizesWithoutRoom(t *testing.T) {
 	}
 	if _, c := scaling(t, name); !strings.Contains(c.Message, "no Proxmox node has room for a VM of a size that it fits on now") {
 		t.Errorf("condition = %+v, want why the large pod waits", c)
+	}
+	result, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: name}})
+	if err != nil || result.RequeueAfter > demandRequeue {
+		t.Errorf("the next check is in %s (%v), want one soon", result.RequeueAfter, err)
+	}
+	pve.nodes[0].Mem = 0
+	for range 5 {
+		mustReconcile(t, r, name)
+	}
+	if got := coresOf(t, pve, name); !strings.HasPrefix(got, "8") {
+		t.Errorf("cores = %q, want a large VM once there is room", got)
 	}
 	removeNow(t, append(pods, large...)...)
 }

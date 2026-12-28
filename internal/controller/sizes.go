@@ -141,9 +141,9 @@ func (c *candidate) planned() []int {
 func sizeOfPlan(v v1alpha1.PlannedVMs) vmSize { return vmSize{v.Cores, mib(v.Memory)} }
 
 // chooseSizes plans the VMs that the pods need. It returns the pods that are left to wait for
-// them, how many VMs that is more than before and which, and how many pods the limits leave
-// without a VM.
-func (p *pass) chooseSizes(ctx context.Context, c *candidate, pods []*corev1.Pod, places map[*corev1.Pod][]int, ties fit.Ties, left map[*corev1.Pod]string) (mine []*corev1.Pod, more, without int, of string, err error) {
+// them, how many VMs that is more than before, how many pods the limits leave without a VM, and
+// the plan as text.
+func (p *pass) chooseSizes(ctx context.Context, c *candidate, pods []*corev1.Pod, places map[*corev1.Pod][]int, ties fit.Ties, left map[*corev1.Pod]string) (mine []*corev1.Pod, more, without int, plan string, err error) {
 	np := p.nodePool
 	coming := c.sizes(func(k kind) int { return k.coming }, c.may)
 	before := c.planned()
@@ -193,7 +193,7 @@ func (p *pass) chooseSizes(ctx context.Context, c *candidate, pods []*corev1.Pod
 	more = max(0, sum(add)-sum(before))
 	c.coming = sum(coming.Coming) + sum(add) - more
 	np.Status.DesiredReplicas = int32(p.fixed() + sum(add) - more) //nolint:gosec // the caller adds more
-	return pods, more, len(rest), " (" + strings.Join(sizes, ", ") + ")", nil
+	return pods, more, len(rest), "; to create now: " + strings.Join(sizes, ", "), nil
 }
 
 // kindsWithoutRoom returns the kinds of VMs that no Proxmox node can take now.
