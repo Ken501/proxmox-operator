@@ -867,6 +867,8 @@ _Appears in:_
 | `initialName` _string_ | InitialName is the name the VM was created with, when it got another one at its first<br />boot, see VMNameTemplate. Its cloud-init ISO is named after it. |  | Optional: \{\} <br /> |
 | `vmid` _integer_ | VMID of the VM in Proxmox. |  |  |
 | `node` _string_ | Node is the Proxmox node the VM runs on. |  |  |
+| `cores` _integer_ | Cores is how many CPU cores the VM has in Proxmox, once it is configured. VMs keep their<br />size when the pool gets another one. |  | Optional: \{\} <br /> |
+| `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is how much memory the VM has in Proxmox, once it is configured. |  | Optional: \{\} <br /> |
 | `phase` _[VMPhase](#vmphase)_ | Phase is where the VM is in its life. |  | Enum: [Creating Starting Joining Ready Deleting Failed] <br /> |
 | `addresses` _string array_ | Addresses are the IP addresses of the VM's first network interface, as its<br />QEMU guest agent reports them: IPv4 first, without loopback and link-local<br />addresses. |  | Optional: \{\} <br /> |
 | `hostKeys` _string array_ | HostKeys are the VM's public SSH host keys, as its QEMU guest agent reports them.<br />HostConfigs only accept these. |  | Optional: \{\} <br /> |
