@@ -1,0 +1,91 @@
+# The documentation website. build.py builds it from docs/.
+
+[project]
+site_name = "proxmox-operator"
+site_url = "https://ken501.github.io/proxmox-operator/"
+site_description = "A Kubernetes operator that creates, configures and removes Proxmox VE virtual machines, as the nodes that your pods need."
+repo_url = "https://github.com/Ken501/proxmox-operator"
+repo_name = "Ken501/proxmox-operator"
+edit_uri = "edit/main/docs/"
+copyright = "Apache License 2.0"
+
+nav = [
+  { "Home" = "README.md" },
+  { "Introduction" = "introduction.md" },
+  { "Getting started" = [
+    { "Install the operator" = "getting-started/installation.md" },
+    { "Quickstart" = "getting-started/quickstart.md" },
+    { "Tutorial" = "getting-started/tutorial.md" },
+  ] },
+  { "Concepts" = [
+    { "How it works" = "concepts/overview.md" },
+    { "CloudInitConfig" = "concepts/cloudinitconfig.md" },
+    { "VMNodePool" = "concepts/vmnodepool.md" },
+    { "HostConfig" = "concepts/hostconfig.md" },
+  ] },
+  { "Guides" = [
+    { "Let nodes follow the load" = "guides/scale-with-the-load.md" },
+    { "Join machines to the cluster" = "guides/join-hosts.md" },
+  ] },
+  { "Reference" = [
+    { "API" = "reference/api.md" },
+    { "Configuration" = "reference/configuration.md" },
+  ] },
+  { "Operating" = [
+    { "Operations" = "operations.md" },
+    { "Troubleshooting" = "troubleshooting.md" },
+    { "Security" = "security.md" },
+    { "FAQ" = "faq.md" },
+    { "Glossary" = "glossary.md" },
+  ] },
+  { "Development" = "development.md" },
+]
+
+[project.theme]
+language = "en"
+custom_dir = "overrides"
+favicon = "assets/favicon.svg"
+# System fonts: nothing is loaded from other sites
+font = false
+features = [
+  "content.action.edit",
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[project.theme.icon]
+logo = "lucide/server"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]

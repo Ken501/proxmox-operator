@@ -54,7 +54,8 @@ If a change doesn't meet one of them, don't merge it: say so in the pull request
 - The same pull request updates the resource's concept page
   (in `docs/concepts/`): examples, the
   field's section, the conditions table and the validation list. Update the project
-  status table in `docs/README.md` when a feature lands.
+  status table in `docs/README.md` when a feature lands. A new page also goes into the menu in
+  `website/zensical.toml`.
 - Field doc comments are user-facing: what it does, unit, default, what unset means.
 - Describe the operator on its own terms, also in code comments, issues and pull requests: don't
   explain it through another project. The project that inspired it is only mentioned in the README's

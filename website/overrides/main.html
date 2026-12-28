@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+
+{# The browser refuses anything from another site, also if the theme asks for it one day. #}
+{% block extrahead %}
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
+{% endblock %}

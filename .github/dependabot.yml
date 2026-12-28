@@ -26,6 +26,18 @@ updates:
     labels:
       - dependencies
       - release:patch
+  # The generator of the documentation website
+  - package-ecosystem: pip
+    directory: /website
+    schedule:
+      interval: monthly
+    labels:
+      - dependencies
+      - release:skip
+    groups:
+      website:
+        patterns:
+          - "*"
   - package-ecosystem: github-actions
     directory: /
     schedule:

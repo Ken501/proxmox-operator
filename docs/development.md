@@ -25,6 +25,7 @@ setup-envtest) into `./bin` at pinned versions. `make help` lists the targets.
 | `test/chart/` | the chart's Pod Security test |
 | `test/e2e/` | the end-to-end test against Proxmox |
 | `test/kind/` | the end-to-end test of HostConfig in kind |
+| `website/` | builds the [documentation website](#the-documentation-website) from `docs/` |
 
 ## Changing the API
 
@@ -242,6 +243,23 @@ versions go out of support. It also updates:
 - `hack/crd-ref-docs.yaml`.
 
 Never write that a version works, or should work, without having tested it.
+
+## The documentation website
+
+[ken501.github.io/proxmox-operator](https://ken501.github.io/proxmox-operator/) is built from `docs/`
+with [Zensical](https://zensical.org/). The Markdown files are the only source, and stay readable on
+GitHub. Every pull request builds the site, and every merge to `main` publishes it with GitHub Pages.
+`make website` builds it into `website/build/site`.
+
+- **A new page** needs an entry in the menu, `nav` in `website/zensical.toml`. Without it, the build fails.
+- **Links** are relative, as on GitHub. The build fails when a page or heading doesn't exist, and
+  leads links to files outside `docs/` to GitHub.
+- **The front page** is `website/overrides/home.html`, followed by `docs/README.md` from "Where to start" on.
+- **Nothing is loaded from other sites**, and the browser is told to refuse it. The library for diagrams
+  comes from the npm registry when the site is built; its version and checksum are in `website/build.py`,
+  and are updated by hand.
+- **The generator** is pinned with checksums in `website/requirements.txt`. To change it by hand, edit
+  `requirements.in` and run `pip-compile --generate-hashes --strip-extras --no-header requirements.in` in `website/`.
 
 ## Pull requests
 
