@@ -219,6 +219,7 @@ status:
 |---|---|---|---|
 | `Ready` | True | `Ready` | template and storages exist and are usable |
 | `Ready` | False | `TemplateNotFound` | no template matches, or the token has no grant on it |
+| `Ready` | False | `TemplateNotUsable` | the template has the tag `pvekit`, which marks the operator's own VMs. Its clones would start without their settings, so remove the tag from the template |
 | `Ready` | False | `StorageNotFound` | a storage doesn't exist, is disabled or the token has no grant on it |
 | `Ready` | False | `StorageContentMissing` | `storage` doesn't allow `images`, or `isoStorage` doesn't allow `iso` |
 | `Ready` | False | `InvalidUserData` | `userData` isn't a valid YAML mapping, or sets the user that `user` also sets |

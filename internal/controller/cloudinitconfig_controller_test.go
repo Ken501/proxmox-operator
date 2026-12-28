@@ -60,6 +60,25 @@ func TestCloudInitConfigReconcile(t *testing.T) {
 			wantMessage: `named "debian-13"`,
 		},
 		{
+			name: "template with the operator's own tag",
+			mutate: func(_ *v1alpha1.CloudInitConfigSpec, f *fakeProxmox) {
+				f.vms[9001].cfg["tags"] = "golden;" + managedTag
+			},
+			wantStatus:    metav1.ConditionFalse,
+			wantReason:    v1alpha1.ReasonTemplateNotUsable,
+			wantMessage:   `template 9001 (`,
+			wantTemplates: []v1alpha1.TemplateRef{{Node: "pve1", VMID: 9000}, {Node: "pve2", VMID: 9001}},
+		},
+		{
+			name: "another template with that tag doesn't matter",
+			mutate: func(s *v1alpha1.CloudInitConfigSpec, f *fakeProxmox) {
+				s.Template = v1alpha1.TemplateSelector{VMID: ptr(int32(9000))}
+				f.vms[9001].cfg["tags"] = managedTag
+			},
+			wantStatus: metav1.ConditionTrue,
+			wantReason: v1alpha1.ReasonReady,
+		},
+		{
 			name:        "missing storage",
 			mutate:      func(s *v1alpha1.CloudInitConfigSpec, _ *fakeProxmox) { s.Storage = "ceph" },
 			wantStatus:  metav1.ConditionFalse,
