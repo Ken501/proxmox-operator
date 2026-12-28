@@ -16,7 +16,7 @@ Neither probe checks Proxmox: an unreachable API shows in the resources' conditi
 At a glance:
 
 ```bash
-kubectl get cloudinitconfigs,vmnodepools,hostconfigs
+kubectl get vmtemplates,cloudinitconfigs,vmnodepools,hostconfigs
 kubectl -n proxmox-operator logs deploy/proxmox-operator --since=10m
 ```
 

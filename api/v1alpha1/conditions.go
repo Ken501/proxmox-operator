@@ -49,10 +49,17 @@ const (
 	ReasonNotAllowed              = "NotAllowed"
 	ReasonNotJoined               = "NotJoined"
 	ReasonReadError               = "ReadError"
+	ReasonBuilding                = "Building"
+	ReasonBuildFailed             = "BuildFailed"
+	ReasonInUse                   = "InUse"
+	ReasonNameTaken               = "NameTaken"
 )
 
 // Finalizer keeps a VMNodePool until its VMs are deleted.
 const Finalizer = "pvekit.dev/vms"
+
+// TemplateFinalizer keeps a VMTemplate until its templates in Proxmox are deleted.
+const TemplateFinalizer = "pvekit.dev/templates"
 
 // RerunAnnotation on a HostConfig configures all its hosts again when its value changes.
 const RerunAnnotation = "pvekit.dev/rerun"
