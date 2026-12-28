@@ -414,18 +414,23 @@ func nodePoolOfHostConfig(_ context.Context, obj client.Object) []reconcile.Requ
 	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: ref.Name}}}
 }
 
-// nodeJoined lets the updates of a HostConfig through that show a host's Kubernetes node
-// Ready for the first time, or again.
-var nodeJoined = predicate.Funcs{
-	CreateFunc:  func(event.CreateEvent) bool { return false },
-	DeleteFunc:  func(event.DeleteEvent) bool { return false },
+// poolCares lets the events of a HostConfig through that matter to its node pool: whether it joins
+// the VMs to Kubernetes, without which no VM is added for pending pods, and a host's Kubernetes
+// node that is Ready for the first time, or again.
+var poolCares = predicate.Funcs{
+	CreateFunc:  func(e event.CreateEvent) bool { return joins(e.Object.(*v1alpha1.HostConfig)) },
+	DeleteFunc:  func(e event.DeleteEvent) bool { return joins(e.Object.(*v1alpha1.HostConfig)) },
 	GenericFunc: func(event.GenericEvent) bool { return false },
 	UpdateFunc: func(e event.UpdateEvent) bool {
+		was, is := e.ObjectOld.(*v1alpha1.HostConfig), e.ObjectNew.(*v1alpha1.HostConfig)
+		if joins(was) != joins(is) || joins(is) && was.Spec.VMNodePoolRef.Name != is.Spec.VMNodePoolRef.Name {
+			return true
+		}
 		before := map[string]bool{}
-		for _, h := range e.ObjectOld.(*v1alpha1.HostConfig).Status.Hosts {
+		for _, h := range was.Status.Hosts {
 			before[h.Name] = ptrValue(h.NodeReady)
 		}
-		return slices.ContainsFunc(e.ObjectNew.(*v1alpha1.HostConfig).Status.Hosts, func(h v1alpha1.HostStatus) bool {
+		return slices.ContainsFunc(is.Status.Hosts, func(h v1alpha1.HostStatus) bool {
 			return ptrValue(h.NodeReady) && !before[h.Name]
 		})
 	},
@@ -448,8 +453,9 @@ func (r *VMNodePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		))).
 		// A config's status matters too: node pools wait for it to be Ready.
 		Watches(&v1alpha1.CloudInitConfig{}, handler.EnqueueRequestsFromMapFunc(r.nodePoolsForConfig)).
-		// A node that has just joined gets its role and annotations.
-		Watches(&v1alpha1.HostConfig{}, handler.EnqueueRequestsFromMapFunc(nodePoolOfHostConfig), builder.WithPredicates(nodeJoined)).
+		// Without a HostConfig that joins the VMs, no VM is added for pending pods; and a node that
+		// has just joined gets its role and annotations.
+		Watches(&v1alpha1.HostConfig{}, handler.EnqueueRequestsFromMapFunc(nodePoolOfHostConfig), builder.WithPredicates(poolCares)).
 		Named("vmnodepool")
 	if r.ScaleForPods {
 		b = b.Watches(&corev1.Pod{}, r.podHandler())
