@@ -644,6 +644,10 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		p.busy = true
 		return
 	}
+	if e.TakenAddress != "" {
+		p.holdTaken(ctx, e, obs)
+		return
+	}
 	if p.cic == nil {
 		// Without a Ready config nothing new is configured; running VMs are still
 		// followed.
@@ -838,6 +842,9 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 		addrs, err = p.guestAddresses(ctx, node, vmid, cfg)
 	}
 	unnamed := ""
+	if err == nil && len(addrs) > 0 && len(e.Addresses) == 0 && p.CheckAddresses && p.refuseTaken(ctx, e, node, vmid, addrs) {
+		return
+	}
 	if err == nil && len(addrs) > 0 {
 		unnamed = p.takeName(ctx, e, node, vmid, cfg, addrs)
 	}

@@ -65,6 +65,12 @@ rules:
     resources: ["persistentvolumeclaims", "persistentvolumes"]
     verbs: ["get"]
   {{- end }}
+  {{- if .Values.checkAddresses }}
+  # Which addresses the cluster already uses
+  - apiGroups: [""]
+    resources: ["services", "nodes"]
+    verbs: ["list"]
+  {{- end }}
   - apiGroups: ["", "events.k8s.io"]
     resources: ["events"]
     verbs: ["create", "patch"]

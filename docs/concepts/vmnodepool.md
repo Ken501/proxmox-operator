@@ -645,6 +645,25 @@ that have ended don't protect a node.
 
 A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replaced.
 
+## Addresses that are taken
+
+When the DHCP range contains an address that the cluster uses itself, a new VM can get it. Two machines then
+answer for it, and whatever had it first is disturbed. With the Helm value `checkAddresses: true`, the operator
+compares the first addresses of each new VM with those of `LoadBalancer` Services and of the cluster's nodes,
+before a HostConfig touches it. If one is taken:
+
+- the VM is powered off at once and becomes `Failed`. Its `message`, and the event `VMFailed`, say which address it
+  is and what has it. `takenAddress` in `status.vms` has it too;
+- ten minutes after its start, the VM is replaced. The DHCP server usually keeps the address reserved for the old
+  one, so the new VM gets another.
+
+This is a safety net, not a replacement for a correct DHCP range:
+
+- the address is disturbed for some seconds, from the VM's boot until its guest agent answers;
+- a VM that is up already isn't checked again, so choose the addresses of new Services outside the range;
+- addresses the operator can't know aren't compared: `externalIPs` of Services, a virtual address of the control
+  plane, and other machines on the network.
+
 ## Events
 
 `kubectl describe vmnodepool <name>` shows what happened:

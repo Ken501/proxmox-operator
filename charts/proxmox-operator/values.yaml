@@ -112,6 +112,13 @@ labelNodes: true
 # volumes. Leave it off when your pools have a fixed size, to do without these permissions.
 scaleForPendingPods: false
 
+# -- Power off a new VM when the DHCP server gave it an address that a LoadBalancer Service or
+# another node of the cluster already has. Without this, both answer for the address, and the
+# Service or node is disturbed. The VM is replaced ten minutes after its start. For that the
+# operator may list the Services of all namespaces, and nodes. It's a safety net: leave such
+# addresses out of the DHCP range anyway.
+checkAddresses: false
+
 # -- Allow building Proxmox VM templates from cloud images, as VMTemplates describe them. The
 # Proxmox token then needs more rights, see docs/concepts/vmtemplate.md. A VMTemplate makes a
 # Proxmox node download from a URL, so only let people create them who may do that. With false,

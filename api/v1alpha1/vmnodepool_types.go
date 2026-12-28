@@ -353,6 +353,11 @@ type VMStatus struct {
 	// +optional
 	Addresses []string `json:"addresses,omitempty"`
 
+	// TakenAddress is an address that the VM got although the cluster already used it. The VM is
+	// kept off, and replaced later.
+	// +optional
+	TakenAddress string `json:"takenAddress,omitempty"`
+
 	// HostKeys are the VM's public SSH host keys, as its QEMU guest agent reports them.
 	// HostConfigs only accept these.
 	// +optional
