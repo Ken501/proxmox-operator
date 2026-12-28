@@ -137,6 +137,22 @@ func TestTemplateBuild(t *testing.T) {
 	if len(cic.Status.Templates) != 3 {
 		t.Errorf("the CloudInitConfig found %+v", cic.Status.Templates)
 	}
+	// A clone inherits the template's tags and hardware, and still gets the pool's settings.
+	pool := validVMNodePool("tpl-build-pool", cic.Name)
+	pool.Spec.Replicas = ptr(int32(1))
+	create(t, pool)
+	pools := newNodePoolReconciler(tt.pve)
+	for range 6 {
+		mustReconcile(t, pools, pool.Name)
+		tt.pve.completeClones()
+	}
+	vms := getNodePool(t, pool.Name).Status.VMs
+	if len(vms) != 1 {
+		t.Fatalf("VMs = %+v, want one", vms)
+	}
+	if cfg := tt.pve.vms[int(vms[0].VMID)].cfg; cfg["cores"] != "2" || cfg["memory"] != "2048" || !strings.HasPrefix(cfg["net0"], "virtio") || strings.Contains(cfg["tags"], templateTag) {
+		t.Errorf("the VM's configuration = %v, want the pool's", cfg)
+	}
 	// Nothing more to do
 	tt.pve.calls = nil
 	tt.pass(3)

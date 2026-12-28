@@ -25,7 +25,8 @@ import (
 )
 
 const (
-	// templateTag is the Proxmox tag on every template the operator builds, next to managedTag.
+	// templateTag is the Proxmox tag on every template the operator builds. They don't have
+	// managedTag: a clone inherits the tags, and would count as configured already.
 	templateTag = "pvekit-template"
 	// Description keys that record which VMTemplate a template belongs to, and its image.
 	descVMTemplate = "pvekit.dev/vmtemplate"
@@ -478,7 +479,7 @@ func (p *templatePass) importImage(ctx context.Context, t *v1alpha1.BuiltTemplat
 		return err
 	}
 	upid, err := p.Proxmox.CreateVMFromImage(ctx, t.Node, proxmox.ImageOptions{
-		VMID: vmid, Name: p.vmt.Name, Pool: p.Pool, Tags: managedTag + ";" + templateTag,
+		VMID: vmid, Name: p.vmt.Name, Pool: p.Pool, Tags: templateTag,
 		Description: fmt.Sprintf("Managed by proxmox-operator. Don't edit or delete this template by hand: change or delete the VMTemplate.\n\n%s: %s\n%s: %s\n%s: %s\n",
 			descCluster, p.ClusterID, descVMTemplate, p.vmt.Name, descImage, t.Checksum),
 		Storage: p.vmt.Spec.Storage, Image: p.vmt.Spec.ImageStorage + ":import/" + p.imageFile(t),
