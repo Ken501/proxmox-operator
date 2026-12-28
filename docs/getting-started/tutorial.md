@@ -3,58 +3,30 @@
 You'll create two VMs from Kubernetes, look at what the operator did, turn the VMs into
 nodes of your cluster, break something to see it repaired, and clean up.
 
-New to these ideas? Read the [Introduction](../introduction.md) first. For a cluster you'll
-keep, also read [Plan your cluster](plan-your-cluster.md).
-
 ## What you need
 
 | What | How to check |
 |---|---|
-| A Proxmox VE 8 or later server, and `root` on it | `pveversion` |
-| A Kubernetes cluster made with kubeadm, whose pods can reach Proxmox | `kubectl -n kube-public get configmap cluster-info` |
+| Everything in the [prerequisites](installation.md#prerequisites) | the list there |
+| A cluster made with kubeadm | `kubectl -n kube-public get configmap cluster-info` |
 | `kubectl` with administrator access to it | `kubectl auth can-i '*' '*'` prints `yes` |
-| [Helm](https://helm.sh) 3.8 or later | `helm version` |
 | Room for two VMs of 2 cores and 4 GiB each | the Proxmox web UI |
-| A network with DHCP where the VMs reach the Kubernetes API server | |
 
-The commands run in two places. Each step says which: **Proxmox** (a root shell on a
-Proxmox node) or **your computer**.
+The examples use a template named `ubuntu-24.04`, the storage `local-lvm` and the bridge `vmbr0`. Replace them with
+yours.
 
-## 1. Make a VM template
+## 1. Install the operator
 
-*On Proxmox.* A template is a VM that is only used to make copies. This makes one from
-Ubuntu's official cloud image. Skip it if you have one.
-
-```bash
-wget https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
-qm create 9000 --name ubuntu-24.04 --memory 2048 --cores 2 \
-  --net0 virtio,bridge=vmbr0 --scsihw virtio-scsi-pci
-qm set 9000 --scsi0 local-lvm:0,import-from="$PWD/noble-server-cloudimg-amd64.img"
-qm set 9000 --boot order=scsi0 --serial0 socket --vga serial0
-qm template 9000
-```
-
-`9000` is the template's *VMID*, the number Proxmox knows it by. Use another if it's
-taken. `local-lvm` and `vmbr0` are Proxmox's default storage and network names; replace
-them if yours differ.
-
-## 2. Give the operator access to Proxmox
-
-*On Proxmox.* Follow [Prepare Proxmox](proxmox-setup.md). It creates a user that can only
-manage VMs in one pool. You end up with a token ID and a token secret.
-
-## 3. Install the operator
-
-*On your computer.* Follow [Install the operator](installation.md). When you're done,
-this shows one pod that is `Running`:
+Follow [Install the operator](installation.md), which also creates the Proxmox token. When
+you're done, this shows two pods that are `Running`:
 
 ```bash
 kubectl -n proxmox-operator get pods
 ```
 
-## 4. Create an SSH key
+## 2. Create an SSH key
 
-*On your computer.* Later the operator logs in to the VMs with this key. The public half
+Later the operator logs in to the VMs with this key. The public half
 goes into the VMs, and the private half into a Kubernetes Secret.
 
 ```bash
@@ -66,7 +38,7 @@ cat ./operator-ssh.pub
 
 Copy the line the last command prints.
 
-## 5. Describe how the VMs are built
+## 3. Describe how the VMs are built
 
 Save this as `config.yaml`, with your public key in it:
 
@@ -101,7 +73,7 @@ ubuntu   ubuntu-24.04   local-lvm   True    5s
 created yet: this is only the recipe. If it's `False`, see
 [Troubleshooting](../troubleshooting.md#cloudinitconfig-isnt-ready).
 
-## 6. Create two VMs
+## 4. Create two VMs
 
 Save this as `pool.yaml`:
 
@@ -138,7 +110,7 @@ kubectl describe vmnodepool workers
 
 The events at the end list each step: a clone, a start, and "is up" with the address.
 
-## 7. Turn them into Kubernetes nodes
+## 5. Turn them into Kubernetes nodes
 
 Save this as `hosts.yaml`:
 
@@ -175,7 +147,7 @@ When `READY` is `True`, your cluster has two more nodes:
 kubectl get nodes -l pvekit.dev/vmnodepool=workers
 ```
 
-## 8. Run something on them
+## 6. Run something on them
 
 ```bash
 kubectl create deployment hello --image=registry.k8s.io/pause:3.10 --replicas=2
@@ -183,9 +155,9 @@ kubectl patch deployment hello -p '{"spec":{"template":{"spec":{"nodeSelector":{
 kubectl get pods -l app=hello -o wide
 ```
 
-The `NODE` column shows your new VMs. `workload: tutorial` is the label from step 6.
+The `NODE` column shows your new VMs. `workload: tutorial` is the label from step 4.
 
-## 9. Watch it repair itself
+## 7. Watch it repair itself
 
 In the Proxmox web UI, stop one of the two VMs and choose *Remove*. The operator checks
 Proxmox every five minutes, so within that time:
@@ -199,7 +171,7 @@ action from you.
 
 The operator also deletes the Kubernetes node of the VM you removed.
 
-## 10. Clean up
+## 8. Clean up
 
 The order matters: stop using the nodes, then delete the VMs.
 
@@ -221,6 +193,7 @@ gone from Proxmox.
 - `kubectl describe` and the `Ready` condition tell you what the operator is doing.
 - The operator keeps reality in line with what you wrote.
 
-Next: [How it works](../concepts/overview.md),
+Next: [Let nodes follow the load](../guides/scale-with-the-load.md),
+[How it works](../concepts/overview.md),
 [Join machines you already have](../guides/join-hosts.md), or
 [Operate it](../operations.md).

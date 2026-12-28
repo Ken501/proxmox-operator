@@ -39,6 +39,11 @@ type fakeProxmox struct {
 	disksErr                error                                       // fails listing the disks of VMs
 	// agentDown makes guest agents not answer, as before they are installed.
 	agentDown bool
+	// downloadErr fails starting a download, badImage the download itself.
+	downloadErr error
+	badImage    bool
+	// keepImages is a token that may not delete on storages.
+	keepImages bool
 	// slow leaves the tasks of configuration changes, resizes, power changes and
 	// deletions running until completeTasks. Their effects show at once.
 	onStop  func(vmid int) // called before a VM is stopped
@@ -536,11 +541,64 @@ func (f *fakeProxmox) UploadISO(_ context.Context, node, storage, filename strin
 	return f.task("imgcopy", node), nil
 }
 
+func (f *fakeProxmox) DownloadImage(_ context.Context, node, storage string, d proxmox.Download) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("DownloadImage %s %s:import/%s", node, storage, d.Filename); err != nil {
+		return "", err
+	}
+	if f.downloadErr != nil {
+		return "", f.downloadErr
+	}
+	upid := f.task("download", node)
+	if f.badImage {
+		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: "checksum mismatch: got 'a', expect 'b'"}
+		return upid, nil
+	}
+	f.isos[node+"/"+storage+":import/"+d.Filename] = []byte(d.URL)
+	return upid, nil
+}
+
+func (f *fakeProxmox) CreateVMFromImage(_ context.Context, node string, o proxmox.ImageOptions) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("CreateVMFromImage %s %d", node, o.VMID); err != nil {
+		return "", err
+	}
+	if _, ok := f.isos[node+"/"+o.Image]; !ok {
+		return "", notFound("volume " + o.Image)
+	}
+	if f.vms[o.VMID] != nil {
+		return "", &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: fmt.Sprintf("VM %d already exists", o.VMID)}
+	}
+	f.vms[o.VMID] = &fakeVM{vmid: o.VMID, node: node, pool: o.Pool, cfg: proxmox.VMConfig{
+		"name": o.Name, "description": o.Description, "tags": o.Tags, "scsi0": fmt.Sprintf("%s:vm-%d-disk-0,size=3584M", o.Storage, o.VMID), "agent": "enabled=1",
+	}}
+	return f.task("qmcreate", node), nil
+}
+
+func (f *fakeProxmox) ConvertToTemplate(_ context.Context, node string, vmid int) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("ConvertToTemplate %d", vmid); err != nil {
+		return "", err
+	}
+	v, err := f.vm(node, vmid)
+	if err != nil {
+		return "", err
+	}
+	v.template, v.cfg["template"] = true, "1"
+	return f.task("qmtemplate", node), nil
+}
+
 func (f *fakeProxmox) DeleteVolume(_ context.Context, node, storage, volid string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.call("DeleteVolume %s %s", node, volid); err != nil {
 		return "", err
+	}
+	if f.keepImages {
+		return "", &proxmox.APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed (/storage/" + storage + ", Datastore.Allocate)"}
 	}
 	if _, ok := f.isos[node+"/"+volid]; !ok {
 		return "", notFound("volume " + volid)

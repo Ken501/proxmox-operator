@@ -1,0 +1,16 @@
+name: I'd like a feature
+description: Suggest something the operator should be able to do. You don't need to build it yourself.
+labels: [enhancement, needs triage]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: What are you trying to achieve, and what is missing or tedious today? Issues are public, so leave out addresses, host names and secrets.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: Optional. An example of the setting you'd like to write helps.
