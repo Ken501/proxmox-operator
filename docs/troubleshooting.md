@@ -51,6 +51,7 @@ The log says `cannot reach the Proxmox VE API`, and resources have the reason
 | Reason | Fix |
 |---|---|
 | `TemplateNotFound` | check the name, that it's a *template*, and that the token has [a grant on it](getting-started/installation.md#adding-templates-storages-or-vlans-later). A template without a grant looks the same as a missing one |
+| `TemplateNotUsable` | the template has the tag `pvekit`, for example because it was made from a VM of the operator. Remove the tag from the template, under *Tags* at the top of its page |
 | `StorageNotFound` | the same, for `storage` or `isoStorage` |
 | `StorageContentMissing` | allow *Disk image* on `storage` and *ISO image* on `isoStorage`, under *Datacenter → Storage* |
 | `InvalidUserData` | `userData` isn't valid YAML, or sets the user that `user` also sets |

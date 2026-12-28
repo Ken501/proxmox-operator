@@ -21,6 +21,7 @@ const (
 	ReasonReady                   = "Ready"
 	ReasonPaused                  = "Paused"
 	ReasonTemplateNotFound        = "TemplateNotFound"
+	ReasonTemplateNotUsable       = "TemplateNotUsable"
 	ReasonStorageNotFound         = "StorageNotFound"
 	ReasonStorageContentMissing   = "StorageContentMissing"
 	ReasonInvalidUserData         = "InvalidUserData"
