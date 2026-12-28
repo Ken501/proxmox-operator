@@ -7,7 +7,8 @@ already run:
 
 **Proxmox VE**
 
-- A working Proxmox VE 8 or later, a single server or a cluster, and `root` on it to create the token.
+- A working Proxmox VE, a single server or a cluster, in a [version and on hardware](#proxmox-ve-and-hardware)
+  that the operator is tested with, and `root` on it to create the token.
 - A VM template with **cloud-init**, such as one made from a distribution's cloud image. Its machine ID must be
   empty, as it is in a cloud image that was never started.
 - A storage for the VMs' disks, and a network where VMs get an address from **DHCP**, with more free addresses
@@ -28,6 +29,17 @@ already run:
 
 - `kubectl` with administrator access to the cluster.
 - [Helm](https://helm.sh) 3.8 or later.
+
+### Proxmox VE and hardware
+
+| | Status |
+|---|---|
+| Proxmox VE 8.4 on x86-64 (Intel or AMD) | tested: on a real cluster |
+| other Proxmox VE 8 versions, and Proxmox VE 9 | **not tested** |
+| arm64 servers, which Proxmox VE supports since 9.2 | **not tested**, and [scaling for pending pods](../concepts/vmnodepool.md#scaling) doesn't work there yet: it expects x86-64 nodes |
+
+The operator's image is also built for arm64, but has never been tested there. If you have arm64 servers and want
+to help, [this issue](https://github.com/Ken501/proxmox-operator/issues/246) says what to look at.
 
 ### Kubernetes versions
 
