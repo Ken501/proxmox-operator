@@ -30,7 +30,7 @@ spec:
 ```
 
 A pool of Kubernetes workers that keeps one node and grows for pending pods up to five
-(its CloudInitConfig sets `kubernetes`):
+(a [HostConfig](hostconfig.md) with `kubeadmJoin` joins its VMs to the cluster):
 
 ```yaml
 apiVersion: pvekit.dev/v1alpha1
@@ -88,12 +88,14 @@ How many VMs the pool always has. Default `0`.
 
 `kubectl scale` changes it.
 
-### `vmNames` and `vmNamePrefix`
+### `vmNames`, `vmNamePrefix` and `vmNameTemplate`
 
 A VM's name is also its hostname and, when it joins Kubernetes, its node name. By default
 it's the node pool's name and five random characters, such as `workers-7xk2p`.
 
 - `vmNamePrefix` replaces the first part: `vmNamePrefix: worker` gives `worker-7xk2p`.
+- `vmNameTemplate` makes the whole name from what is known about the VM, see below. Set only one of
+  the two.
 - `vmNames` lists exact names. A new VM takes the first one that no VM of the operator has.
   When all are taken, it gets a generated name.
 
@@ -104,11 +106,59 @@ spec:
   vmNamePrefix: worker
 ```
 
-Both only affect new VMs: a VM keeps its name for life. When a VM with a name from the list
+They only affect new VMs: a VM keeps its name for life. When a VM with a name from the list
 is deleted, the VM that replaces it takes the name again. Names must be DNS labels, and
 listed ones are at most 63 characters. Don't list the name of a machine the operator doesn't
 manage: two hosts would have the same name, and `kubeadm join` fails while a node with that
 name is Ready.
+
+A template can contain lower-case letters, digits, `-` and these placeholders:
+
+| Placeholder | Value | Example |
+|---|---|---|
+| `{random}` | five random characters | `7xk2p` |
+| `{vmid}` | the VM's ID in Proxmox | `112` |
+| `{ip}` | the VM's address at its first boot, see below | `192-0-2-15` |
+| `{proxmoxNode}` | the Proxmox node the VM is created on | `pve1` |
+| `{pool}` | the VMNodePool's name | `workers` |
+| `{config}` | the CloudInitConfig's name | `ubuntu` |
+| `{cpu}` | the VM's cores | `4` |
+| `{memory}` | the VM's memory in MiB | `8192` |
+
+| `vmNameTemplate` | A VM's name |
+|---|---|
+| `"{pool}-{random}"` | `workers-7xk2p`, as without a template |
+| `"{ip}-worker-{random}"` | `192-0-2-15-worker-7xk2p` |
+| `"{proxmoxNode}-worker-{random}"` | `pve1-worker-7xk2p` |
+| `"worker-{vmid}"` | `worker-112` |
+| `"{pool}-{cpu}c-{memory}m-{random}"` | `workers-4c-8192m-7xk2p` |
+
+- It needs `{random}`, `{vmid}` or `{ip}`, so that no two VMs get the same name. The VMID and the
+  address of a deleted VM can go to a new one, and its name with them. With `{random}` they don't.
+- In the values, capitals become lower case, and characters that a hostname can't have, such as
+  dots, become `-`.
+- A name has at most 63 characters. When a template makes a longer one, or without `{random}` one
+  that another VM has, no VM is created, and the `Ready` condition says why (`LimitReached`).
+- The name stays when a value changes, for example when the VM moves to another Proxmox node. The
+  [labels](#kubernetes) are kept up to date.
+
+With `{ip}`, a VM gets its name while it boots for the first time:
+
+1. It is created with `vm` and its VMID in place of the address: `vm112-worker-7xk2p`.
+2. At its first boot it sets its host name, with the address of its first network interface, IPv4
+   if it has one.
+3. The operator checks that the name fits the address, and renames the VM in Proxmox and in
+   `status.vms`. `initialName` keeps the first name, which the cloud-init ISO has.
+4. Then the VM is `Ready`, and a HostConfig can join it to Kubernetes under its final name.
+
+- The name stays when the address changes, because a Kubernetes node can't be renamed. If your DHCP
+  server gives a VM another address later, the name shows the old one. `status.vms` and
+  `kubectl get nodes -o wide` show the current one.
+- Dots and colons become `-`. An address counts as 39 characters for the limit of 63, because an
+  IPv6 address can be that long. That leaves 24 for the rest.
+- The image needs `ip`, `awk` and `hostnamectl`, which the usual cloud images have.
+- A VM that doesn't change its host name doesn't become `Ready`; `message` in `status.vms` says so.
+- Names in `vmNames` are used as they are.
 
 ### `limits`
 
@@ -284,6 +334,29 @@ don't have them. The hash is keyed with the
 [Secret `proxmox-operator-hash-key`](hostconfig.md#how-a-run-works): with a new key, new VMs get
 another hash for the same configuration.
 
+#### Everything known about a VM
+
+Where to find each value, and whether you can use it in a name:
+
+| Value | In a name | On the Kubernetes node | In `status.vms` | Changes later |
+|---|---|---|---|---|
+| name | | the node's name | `name`, `nodeName` | no |
+| VMID | `{vmid}` | label `pvekit.dev/vmid` | `vmid` | no |
+| Proxmox node | `{proxmoxNode}` | label `pvekit.dev/proxmox-node` | `node` | when the VM moves |
+| node pool | `{pool}` | label `pvekit.dev/vmnodepool` | | no |
+| CloudInitConfig | `{config}` | label `pvekit.dev/cloudinitconfig` | | when the pool gets another one |
+| cores | `{cpu}` | label `pvekit.dev/cpu` | | when changed in Proxmox |
+| memory in MiB | `{memory}` | label `pvekit.dev/memory` | | when changed in Proxmox |
+| IP addresses | `{ip}`, the first one | `status.addresses` | `addresses` | with DHCP |
+| role | | label `node-role.kubernetes.io/<role>` | | with `kubernetes.role` |
+| template | | annotation `pvekit.dev/template` | | no |
+| configuration hash | | annotation `pvekit.dev/config-hash` | | no |
+| operator version that created it | | annotation `pvekit.dev/created-by` | | no |
+| phase, and why | | | `phase`, `message` | yes |
+| created, last started | | | `createdAt`, `startedAt` | `startedAt` |
+
+`kubectl get vmnodepool workers -o yaml` shows `status.vms`.
+
 To spread an application over the Proxmox nodes, so that it survives the loss of one:
 
 ```yaml
@@ -362,6 +435,8 @@ disruption:
   `InvalidSpec`: the pool then neither removes empty nodes nor creates VMs until you correct it.
 
 ## Scaling for pending pods
+
+New to this? [Let nodes follow the load](../guides/scale-with-the-load.md) goes through it step by step.
 
 With [`scaling.pendingPods`](#scaling), the operator watches for pods the scheduler can't place
 (`PodScheduled=False`, reason `Unschedulable`). When one has waited for 10 seconds, it checks
@@ -457,8 +532,8 @@ These nodes stay:
 - all of them with the Helm value `drainNodes: false`, or while no HostConfig joins the pool's VMs.
 
 A short `consolidateAfter` saves more, but the next pod then waits for a new VM more often.
-Choose it longer than the pauses between your jobs. Nodes that run a little stay for now:
-moving their pods together is [planned](https://github.com/Ken501/proxmox-operator/issues/84).
+Choose it longer than the pauses between your jobs. Nodes that run a little stay, unless you also turn on the
+removal of [underused nodes](#underused-nodes).
 
 ## Underused nodes
 
@@ -577,7 +652,10 @@ A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replac
 | `Creating` | Normal | a clone started |
 | `Started` | Normal | a VM was started |
 | `Ready` | Normal | a VM is up; the message has its addresses |
+| `ScalingUp` | Normal | VMs are added for pending pods |
 | `ScalingDown` | Normal | a VM was picked for deletion |
+| `Consolidating` | Normal | the pods of an underused node are being moved to others |
+| `ConsolidationStopped` | Normal | such a node stays after all; the message says why |
 | `Draining` | Normal | the pods of a VM's Kubernetes node are being evicted |
 | `Deleted` | Normal | a VM is gone |
 | `NodeDeleted` | Normal | the Kubernetes node of a VM that is gone was deleted |
@@ -588,6 +666,9 @@ A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replac
 | `VMFailed` | Warning | a VM became `Failed`; the message says why |
 | `ProxmoxError`, `ProxmoxNodeOffline` | Warning | Proxmox, or the node of some VMs, can't be reached |
 | `VMOutsidePool` | Warning | a VM being deleted was moved out of the pool; delete it by hand |
+
+A pending pod that gets no VM has an event of its own: `NoVMAdded`, with the reason. See it with
+`kubectl describe pod`.
 
 ## VM phases
 
@@ -676,6 +757,8 @@ The API server rejects a VMNodePool when:
 - its name isn't a DNS label of at most 57 characters;
 - `cloudInitConfigRef.name` is empty;
 - a name in `vmNames`, or `vmNamePrefix`, isn't a DNS label, or `vmNames` repeats one;
+- `vmNameTemplate` has an unknown placeholder or none of `{random}`, `{vmid}` and `{ip}`, or is set
+  together with `vmNamePrefix`;
 - `replicas` is negative or above `limits.maxVMs`;
 - `scaling.pendingPods` is `true` without `limits.maxVMs`;
 - `vm.cores` is outside 1–512;

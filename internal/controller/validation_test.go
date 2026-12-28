@@ -135,6 +135,50 @@ func TestVMNodePoolValidation(t *testing.T) {
 			wantErr: "spec.vmNamePrefix",
 		},
 		{
+			name: "vmNameTemplate with every placeholder",
+			mutate: func(s *v1alpha1.VMNodePoolSpec) {
+				s.VMNameTemplate = "{pool}-{config}-{cpu}-{memory}x{proxmoxNode}{vmid}-{random}"
+			},
+		},
+		{
+			name:   "vmNameTemplate with the address",
+			mutate: func(s *v1alpha1.VMNodePoolSpec) { s.VMNameTemplate = "{ip}-worker-{random}" },
+		},
+		{
+			name:   "vmNameTemplate that is one placeholder",
+			mutate: func(s *v1alpha1.VMNodePoolSpec) { s.VMNameTemplate = "{random}" },
+		},
+		{
+			name:    "vmNameTemplate with the same name for all",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.VMNameTemplate = "{pool}-{proxmoxNode}" },
+			wantErr: "needs {random}, {vmid} or {ip}",
+		},
+		{
+			name:    "vmNameTemplate with an unknown placeholder",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.VMNameTemplate = "{zone}-{random}" },
+			wantErr: "spec.vmNameTemplate",
+		},
+		{
+			name:    "vmNameTemplate in upper case",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.VMNameTemplate = "Worker-{random}" },
+			wantErr: "spec.vmNameTemplate",
+		},
+		{
+			name:    "vmNameTemplate that ends with a dash",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.VMNameTemplate = "{random}-" },
+			wantErr: "spec.vmNameTemplate",
+		},
+		{
+			name:    "vmNameTemplate with an open brace",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.VMNameTemplate = "{random}-{pool" },
+			wantErr: "spec.vmNameTemplate",
+		},
+		{
+			name:    "vmNameTemplate and vmNamePrefix",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.VMNameTemplate, s.VMNamePrefix = "{random}", "worker" },
+			wantErr: "set only one of vmNamePrefix and vmNameTemplate",
+		},
+		{
 			name:   "no role",
 			mutate: func(s *v1alpha1.VMNodePoolSpec) { s.Kubernetes = &v1alpha1.KubernetesNode{Role: ptr("")} },
 		},

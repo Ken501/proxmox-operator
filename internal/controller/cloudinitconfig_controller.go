@@ -78,6 +78,12 @@ func (r *CloudInitConfigReconciler) check(ctx context.Context, cic *v1alpha1.Clo
 	if len(templates) == 0 {
 		return notReady(v1alpha1.ReasonTemplateNotFound, "no template %s is visible to the operator's API token", describeTemplate(spec.Template)), nil, nil
 	}
+	for _, vm := range vms {
+		// A clone inherits the tags, and would count as configured already.
+		if slices.Contains(tagsOf(vm.Tags), managedTag) && slices.ContainsFunc(templates, func(t v1alpha1.TemplateRef) bool { return int64(t.VMID) == int64(vm.VMID) }) {
+			return notReady(v1alpha1.ReasonTemplateNotUsable, "template %d (%s) has the tag %q, which marks the operator's own VMs: VMs cloned from it would start without their settings; remove the tag from the template", vm.VMID, vm.Name, managedTag), templates, nil
+		}
+	}
 
 	storages, err := r.Proxmox.Storages(ctx)
 	if err != nil {

@@ -1,0 +1,59 @@
+name: Website
+
+# Builds the documentation website on every pull request, which finds broken links, and
+# publishes it with GitHub Pages from main.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: website-${{ github.ref }}
+  # A deployment that has begun is finished
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build the website
+    runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER) || 'ubuntu-latest' }}
+    container:
+      image: mirror.gcr.io/library/python:3.14-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Exactly these versions: the files must have the checksums in requirements.txt
+      - name: Install the generator
+        run: pip install --disable-pip-version-check --root-user-action=ignore --require-hashes -r website/requirements.txt
+
+      - name: Build
+        run: python website/build.py
+
+      - name: Keep it for the deployment
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: website/build/site
+
+  deploy:
+    name: Publish the website
+    if: github.ref == 'refs/heads/main' && github.repository == 'Ken501/proxmox-operator'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

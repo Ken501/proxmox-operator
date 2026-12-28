@@ -13,11 +13,15 @@ rules:
   - apiGroups: ["pvekit.dev"]
     resources: ["vmnodepools"]
     verbs: ["get", "list", "watch", "update", "patch"]
+  # update: the finalizer that deletes a VMTemplate's templates in Proxmox first
   - apiGroups: ["pvekit.dev"]
-    resources: ["vmnodepools/finalizers", "hostconfigs/finalizers"]
+    resources: ["vmtemplates"]
+    verbs: ["get", "list", "watch", "update"]
+  - apiGroups: ["pvekit.dev"]
+    resources: ["vmnodepools/finalizers", "hostconfigs/finalizers", "vmtemplates/finalizers"]
     verbs: ["update"]
   - apiGroups: ["pvekit.dev"]
-    resources: ["cloudinitconfigs/status", "vmnodepools/status", "hostconfigs/status"]
+    resources: ["cloudinitconfigs/status", "vmnodepools/status", "hostconfigs/status", "vmtemplates/status"]
     verbs: ["get", "patch", "update"]
   # The kube-system namespace's UID identifies the cluster in the VMs it owns.
   - apiGroups: [""]
