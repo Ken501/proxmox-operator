@@ -101,12 +101,18 @@ func problemf(reason, format string, args ...any) error {
 	return &problem{reason, fmt.Sprintf(format, args...)}
 }
 
+// waitingForKeys is the message of a host whose VM is Ready, but whose SSH host keys the operator
+// still asks for.
+const waitingForKeys = "waiting for the VM's SSH host keys"
+
 // inputs is a HostConfig with everything it refers to.
 type inputs struct {
 	hosts []ansible.Host
 	// down are hosts whose VM isn't Ready, for example because it restarts. They keep
 	// their status, but aren't configured until the VM is back.
-	down      map[string]bool
+	down map[string]bool
+	// keyless are hosts whose VM is Ready, but whose SSH host keys the operator still asks for.
+	keyless   map[string]bool
 	pool      *v1alpha1.VMNodePool
 	playbooks []string
 	hash      string
@@ -205,7 +211,7 @@ func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostC
 
 // resolve reads what hc refers to: its hosts, playbooks and Secrets.
 func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostConfig) (*inputs, error) {
-	in := &inputs{down: map[string]bool{}}
+	in := &inputs{down: map[string]bool{}, keyless: map[string]bool{}}
 	for _, h := range hc.Spec.Hosts {
 		in.hosts = append(in.hosts, ansible.Host{Name: h.Name, Address: h.Address, Port: h.Port})
 	}
@@ -227,7 +233,8 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 				continue
 			}
 			if ready := vm.Phase == v1alpha1.VMPhaseReady; ready || known {
-				in.down[vm.Name] = !ready
+				in.keyless[vm.Name] = ready && len(vm.HostKeys) == 0 && vm.HostKeysMessage == ""
+				in.down[vm.Name] = !ready || in.keyless[vm.Name]
 				address := vm.Addresses[0]
 				// Keep the known address while the VM still has it: others may come and go
 				for _, h := range hc.Status.Hosts {
@@ -236,7 +243,7 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 					}
 				}
 				labels := vmLabels(&pool, vm, pool.Spec.VM.Cores, mib(pool.Spec.VM.Memory))
-				in.hosts = append(in.hosts, ansible.Host{Name: vm.Name, Address: address, Port: 22, Labels: formatLabels(labels), InstanceID: vm.Name})
+				in.hosts = append(in.hosts, ansible.Host{Name: vm.Name, Address: address, Port: 22, Labels: formatLabels(labels), InstanceID: vm.Name, HostKeys: vm.HostKeys})
 			}
 		}
 	}
@@ -359,6 +366,9 @@ func (r *HostConfigReconciler) syncHosts(hc *v1alpha1.HostConfig, in *inputs) {
 	hosts := make([]v1alpha1.HostStatus, 0, len(in.hosts))
 	for _, h := range in.hosts {
 		st := v1alpha1.HostStatus{Name: h.Name, Address: h.Address, State: v1alpha1.HostPending}
+		if in.keyless[h.Name] {
+			st.Message = waitingForKeys
+		}
 		i := slices.IndexFunc(hc.Status.Hosts, func(s v1alpha1.HostStatus) bool { return s.Name == h.Name })
 		if i >= 0 {
 			old := hc.Status.Hosts[i]
@@ -699,7 +709,7 @@ func (r *HostConfigReconciler) results(ctx context.Context, job *batchv1.Job) (m
 
 // summarize returns the Ready condition and when to look again.
 func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostConfig) (time.Duration, metav1.Condition, error) {
-	var failed, nodes, pending []string
+	var failed, nodes, pending, keyless []string
 	for i := range hc.Status.Hosts {
 		h := &hc.Status.Hosts[i]
 		h.NodeReady = nil
@@ -718,6 +728,9 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 			failed = append(failed, h.Name+": "+h.Message)
 		case v1alpha1.HostPending:
 			pending = append(pending, h.Name)
+			if h.Message == waitingForKeys {
+				keyless = append(keyless, h.Name)
+			}
 		}
 	}
 	run := hc.Status.CurrentRun
@@ -738,6 +751,8 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "the VMNodePool has no Ready VMs yet"), nil
 	case len(pending) > 0 && isPaused(hc):
 		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "not configured yet: %s", list(pending, ", ")), nil
+	case len(keyless) > 0:
+		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "waiting for the SSH host keys of these VMs: %s", list(keyless, ", ")), nil
 	case len(pending) > 0:
 		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "waiting for these VMs to be Ready: %s", list(pending, ", ")), nil
 	case len(nodes) > 0:

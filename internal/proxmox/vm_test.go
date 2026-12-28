@@ -235,6 +235,9 @@ func TestGuestAgent(t *testing.T) {
 		if strings.HasSuffix(r.path, "/get-host-name") {
 			return 200, `{"data":{"result":{"host-name":"web-7xk2p"}}}`
 		}
+		if strings.HasSuffix(r.path, "/file-read") {
+			return 200, `{"data":{"content":"ssh-ed25519 AAAA root@vm\n"}}`
+		}
 		return 200, `{"data":{"result":[{"name":"eth0","hardware-address":"bc:24:11:00:00:01","ip-addresses":[{"ip-address":"10.0.0.5","ip-address-type":"ipv4","prefix":24}]}]}}`
 	})
 	ctx := context.Background()
@@ -244,6 +247,9 @@ func TestGuestAgent(t *testing.T) {
 	}
 	if name, err := c.GuestHostName(ctx, "pve1", 8001); err != nil || name != "web-7xk2p" {
 		t.Errorf("GuestHostName = %q, %v", name, err)
+	}
+	if text, err := c.GuestFile(ctx, "pve1", 8001, "/etc/ssh/a key.pub"); err != nil || text != "ssh-ed25519 AAAA root@vm\n" {
+		t.Errorf("GuestFile = %q, %v", text, err)
 	}
 	if p := (*reqs)[0].path; p != "/api2/json/nodes/pve1/qemu/8001/agent/network-get-interfaces" {
 		t.Errorf("path = %s", p)

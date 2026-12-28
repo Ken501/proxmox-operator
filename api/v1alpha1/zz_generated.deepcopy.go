@@ -953,6 +953,11 @@ func (in *VMStatus) DeepCopyInto(out *VMStatus) {
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.HostKeys != nil {
+		in, out := &in.HostKeys, &out.HostKeys
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.CreatedAt != nil {
 		in, out := &in.CreatedAt, &out.CreatedAt
 		*out = (*in).DeepCopy()

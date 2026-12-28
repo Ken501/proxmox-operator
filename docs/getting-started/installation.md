@@ -67,7 +67,7 @@ DISK_STORAGE=local-lvm         # storage for the VMs' disks
 ISO_STORAGE=operator-cloudinit # storage for cloud-init ISOs (created below)
 BRIDGE=vmbr0                   # bridge the VMs attach to
 VLAN=                          # their VLAN tag, or empty for untagged
-AGENT_PRIV=VM.Monitor          # Proxmox VE 8; on Proxmox VE 9: VM.GuestAgent.Audit
+AGENT_PRIV="VM.Monitor"        # Proxmox VE 8; on 9: "VM.GuestAgent.Audit VM.GuestAgent.FileRead"
 
 pveum pool add "$POOL"
 pvesm add dir "$ISO_STORAGE" --path /var/lib/proxmox-operator/cloudinit --content iso

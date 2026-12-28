@@ -561,6 +561,19 @@ spec:
                         in pools whose empty nodes are removed.
                       format: date-time
                       type: string
+                    hostKeys:
+                      description: |-
+                        HostKeys are the VM's public SSH host keys, as its QEMU guest agent reports them.
+                        HostConfigs only accept these.
+                      items:
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    hostKeysMessage:
+                      description: |-
+                        HostKeysMessage says why the VM's SSH host keys can't be known. HostConfigs then
+                        accept any key from it.
+                      type: string
                     message:
                       description: Message explains the phase, for example why the
                         VM failed.

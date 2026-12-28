@@ -27,6 +27,7 @@ type ProxmoxAPI interface {
 	ShutdownVM(ctx context.Context, node string, vmid int, timeout time.Duration) (string, error)
 	DeleteVM(ctx context.Context, node string, vmid int) (string, error)
 	GuestNetworkInterfaces(ctx context.Context, node string, vmid int) ([]proxmox.GuestInterface, error)
+	GuestFile(ctx context.Context, node string, vmid int, path string) (string, error)
 
 	VMDisks(ctx context.Context, node, storage string, vmid int) ([]proxmox.Volume, error)
 	UploadISO(ctx context.Context, node, storage, filename string, data []byte) (string, error)

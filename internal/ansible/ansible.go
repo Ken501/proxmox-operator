@@ -44,6 +44,9 @@ type Host struct {
 	// InstanceID is the cloud-init instance ID the host must have, so that a run never
 	// configures another machine that has the VM's address. Empty skips the check.
 	InstanceID string
+	// HostKeys are the only SSH host keys that are accepted from the host. Without any, and
+	// without the run's KnownHosts, any key is.
+	HostKeys []string
 }
 
 // Run is what an Ansible run does.
@@ -94,17 +97,28 @@ func Files(r Run) (map[string][]byte, error) {
 	out[PasswdFile] = fmt.Appendf(nil, "root:x:0:0:root:/root:/bin/sh\npvekit:x:%d:%d:pvekit:/tmp:/bin/sh\n", UID, UID)
 
 	hosts := map[string]any{}
+	const checked = "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=" + RunDir + "/known_hosts"
 	sshArgs := "-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known_hosts"
+	known := ""
 	if r.KnownHosts != "" {
-		sshArgs = "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=" + RunDir + "/known_hosts"
-		out["known_hosts"] = []byte(strings.TrimRight(r.KnownHosts, "\n") + "\n")
+		sshArgs, known = checked, strings.TrimRight(r.KnownHosts, "\n")+"\n"
 	}
 	for _, h := range r.Hosts {
 		// Ansible evaluates templates in the inventory, and a VM reports its own address.
 		if !validAddress.MatchString(h.Address) {
 			return nil, fmt.Errorf("host %s: %q is not an IP address or DNS name", h.Name, h.Address)
 		}
-		hosts[h.Name] = map[string]any{"ansible_host": h.Address, "ansible_port": h.Port, "pvekit_host_labels": h.Labels, "pvekit_instance_id": h.InstanceID}
+		vars := map[string]any{"ansible_host": h.Address, "ansible_port": h.Port, "pvekit_host_labels": h.Labels, "pvekit_instance_id": h.InstanceID}
+		if len(h.HostKeys) > 0 {
+			vars["ansible_ssh_common_args"] = checked
+			for _, key := range h.HostKeys {
+				known += knownHostsName(h) + " " + key + "\n"
+			}
+		}
+		hosts[h.Name] = vars
+	}
+	if known != "" {
+		out["known_hosts"] = []byte(known)
 	}
 	inventory := map[string]any{"all": map[string]any{
 		"hosts": hosts,
@@ -165,6 +179,14 @@ func Files(r Run) (map[string][]byte, error) {
 		out[name] = b
 	}
 	return out, nil
+}
+
+// knownHostsName is how a known_hosts file names a host.
+func knownHostsName(h Host) string {
+	if h.Port == 0 || h.Port == 22 {
+		return h.Address
+	}
+	return fmt.Sprintf("[%s]:%d", h.Address, h.Port)
 }
 
 func joinVariables(j Join) map[string]any {

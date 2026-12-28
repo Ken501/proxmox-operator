@@ -104,6 +104,56 @@ func TestFilesKnownHostsAndJoin(t *testing.T) {
 	}
 }
 
+func TestFilesHostKeys(t *testing.T) {
+	vm := Host{Name: "vm", Address: "192.0.2.1", Port: 22, HostKeys: []string{"ssh-ed25519 AAAA", "ssh-rsa BBBB"}}
+	odd := Host{Name: "odd", Address: "2001:db8::1", Port: 2222, HostKeys: []string{"ssh-ed25519 CCCC"}}
+	none := Host{Name: "none", Address: "192.0.2.3", Port: 22}
+	args := func(files map[string][]byte, host string) string {
+		t.Helper()
+		var inv struct {
+			All struct {
+				Hosts map[string]map[string]any
+				Vars  map[string]string
+			}
+		}
+		if err := json.Unmarshal(files["inventory.json"], &inv); err != nil {
+			t.Fatal(err)
+		}
+		if own, ok := inv.All.Hosts[host]["ansible_ssh_common_args"].(string); ok {
+			return own
+		}
+		return inv.All.Vars["ansible_ssh_common_args"]
+	}
+	const strict = "-o StrictHostKeyChecking=yes -o UserKnownHostsFile=/run/pvekit/known_hosts"
+
+	files, err := Files(Run{Hosts: []Host{vm, odd, none}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := "192.0.2.1 ssh-ed25519 AAAA\n192.0.2.1 ssh-rsa BBBB\n[2001:db8::1]:2222 ssh-ed25519 CCCC\n"
+	if got := string(files["known_hosts"]); got != keys {
+		t.Errorf("known_hosts = %q, want %q", got, keys)
+	}
+	if args(files, "vm") != strict || args(files, "odd") != strict || !strings.Contains(args(files, "none"), "accept-new") {
+		t.Errorf("inventory = %s", files["inventory.json"])
+	}
+
+	// With knownHosts, the hosts without known keys aren't trusted either
+	if files, err = Files(Run{Hosts: []Host{vm, none}, KnownHosts: "a ssh-ed25519 DDDD\n\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(files["known_hosts"]); got != "a ssh-ed25519 DDDD\n192.0.2.1 ssh-ed25519 AAAA\n192.0.2.1 ssh-rsa BBBB\n" {
+		t.Errorf("known_hosts = %q", got)
+	}
+	if args(files, "vm") != strict || args(files, "none") != strict {
+		t.Errorf("inventory = %s", files["inventory.json"])
+	}
+
+	if files, err = Files(Run{Hosts: []Host{none}}); err != nil || files["known_hosts"] != nil {
+		t.Errorf("known_hosts = %q, %v; want none", files["known_hosts"], err)
+	}
+}
+
 func TestParseResults(t *testing.T) {
 	got := ParseResults("a ok\nb failed Install a package\n\nc unreachable\n")
 	want := map[string]HostResult{"a": {Result: ResultOK}, "b": {Result: ResultFailed, Task: "Install a package"}, "c": {Result: ResultUnreachable}}

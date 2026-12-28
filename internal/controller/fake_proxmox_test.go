@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"maps"
@@ -38,6 +39,8 @@ type fakeProxmox struct {
 	disksErr                error    // fails listing the disks of VMs
 	// agentDown makes guest agents not answer, as before they are installed.
 	agentDown bool
+	// guestFile, when set, answers for the files of guests; without it, each VM has a host key.
+	guestFile func(vmid int, path string) (string, error)
 	// slow leaves the tasks of configuration changes, resizes, power changes and
 	// deletions running until completeTasks. Their effects show at once.
 	onStop  func(vmid int) // called before a VM is stopped
@@ -483,6 +486,44 @@ func (f *fakeProxmox) GuestNetworkInterfaces(_ context.Context, node string, vmi
 		}},
 		{Name: "cni0", HardwareAddress: "aa:bb:cc:dd:ee:ff", IPAddresses: []proxmox.GuestIP{{Address: "10.244.0.1", Type: "ipv4"}}},
 	}, nil
+}
+
+func (f *fakeProxmox) GuestFile(_ context.Context, node string, vmid int, path string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("GuestFile %d %s", vmid, path); err != nil {
+		return "", err
+	}
+	v, err := f.vm(node, vmid)
+	if err != nil {
+		return "", err
+	}
+	if !v.running || f.agentDown {
+		return "", &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "QEMU guest agent is not running"}
+	}
+	if f.guestFile != nil {
+		return f.guestFile(vmid, path)
+	}
+	switch path {
+	case hostKeysMarker(v.cfg["name"]):
+		return "", nil
+	case hostKeyFiles[0]:
+		return testHostKey(vmid) + " root@template\n", nil
+	}
+	return "", missingFile(path)
+}
+
+// missingFile is what Proxmox answers for a file that the guest doesn't have.
+func missingFile(path string) error {
+	return &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: fmt.Sprintf("Agent error: failed to open file '%s' (mode: 'r'): No such file or directory", path)}
+}
+
+// testHostKey returns an SSH public key that differs from VM to VM.
+func testHostKey(vmid int) string {
+	key := append([]byte{0, 0, 0, 11}, "ssh-ed25519"...)
+	key = append(key, 0, 0, 0, 32)
+	key = append(key, fmt.Sprintf("%032d", vmid)...)
+	return "ssh-ed25519 " + base64.StdEncoding.EncodeToString(key)
 }
 
 func (f *fakeProxmox) VMDisks(_ context.Context, node, storage string, vmid int) ([]proxmox.Volume, error) {

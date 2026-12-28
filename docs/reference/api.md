@@ -784,6 +784,8 @@ _Appears in:_
 | `node` _string_ | Node is the Proxmox node the VM runs on. |  |  |
 | `phase` _[VMPhase](#vmphase)_ | Phase is where the VM is in its life. |  | Enum: [Creating Starting Joining Ready Deleting Failed] <br /> |
 | `addresses` _string array_ | Addresses are the IP addresses of the VM's first network interface, as its<br />QEMU guest agent reports them: IPv4 first, without loopback and link-local<br />addresses. |  | Optional: \{\} <br /> |
+| `hostKeys` _string array_ | HostKeys are the VM's public SSH host keys, as its QEMU guest agent reports them.<br />HostConfigs only accept these. |  | Optional: \{\} <br /> |
+| `hostKeysMessage` _string_ | HostKeysMessage says why the VM's SSH host keys can't be known. HostConfigs then<br />accept any key from it. |  | Optional: \{\} <br /> |
 | `nodeName` _string_ | NodeName is the name of the Kubernetes node the VM registered as. |  | Optional: \{\} <br /> |
 | `createdAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | CreatedAt is when the operator created the VM. |  | Optional: \{\} <br /> |
 | `startedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | StartedAt is when the operator last started the VM. |  | Optional: \{\} <br /> |
