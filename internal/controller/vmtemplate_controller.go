@@ -489,8 +489,10 @@ func (p *templatePass) importImage(ctx context.Context, t *v1alpha1.BuiltTemplat
 // finish records a template that is done, deletes its image, and takes the name away from the
 // templates it replaces.
 func (p *templatePass) finish(ctx context.Context, t *v1alpha1.BuiltTemplate) error {
-	if err := p.deleteImage(ctx, t); err != nil {
-		return err
+	if !p.imageNeeded(t.Node) {
+		if err := p.deleteImage(ctx, t); err != nil {
+			return err
+		}
 	}
 	p.enter(t, v1alpha1.TemplatePhaseReady, "")
 	text := fmt.Sprintf("built template %s (VMID %d) on %s", p.vmt.Name, t.VMID, t.Node)
@@ -507,21 +509,39 @@ func (p *templatePass) fail(ctx context.Context, t *v1alpha1.BuiltTemplate, why 
 	record(p.Recorder, p.vmt, warning, "TemplateFailed", text)
 }
 
-// imageFile is the name of the downloaded image. It has the node, since two nodes may share the
-// storage.
+// imageNeeded reports whether another node will build from the same download. Proxmox doesn't
+// download a file again that is there with the right checksum.
+func (p *templatePass) imageNeeded(node string) bool {
+	if s := p.storage(p.vmt.Spec.ImageStorage); s == nil || s.Shared != 1 {
+		return false
+	}
+	return slices.ContainsFunc(p.targets(), func(other string) bool {
+		return other != node && !slices.ContainsFunc(p.vmt.Status.Templates, func(t v1alpha1.BuiltTemplate) bool {
+			return t.Node == other && p.wanted(t) && t.Phase == v1alpha1.TemplatePhaseReady
+		})
+	})
+}
+
+// imageFile is the name of the downloaded image.
 func (p *templatePass) imageFile(t *v1alpha1.BuiltTemplate) string {
 	_, sum, _ := strings.Cut(t.Checksum, ":")
 	format := p.vmt.Spec.Image.Format
 	if format == "" {
 		format = "qcow2"
 	}
-	return fmt.Sprintf("%s%s-%s-%.12s.%s", isoPrefix, p.vmt.Name, t.Node, sum, format)
+	return fmt.Sprintf("%s%s-%.12s.%s", isoPrefix, p.vmt.Name, sum, format)
 }
 
 func (p *templatePass) deleteImage(ctx context.Context, t *v1alpha1.BuiltTemplate) error {
 	storage := p.vmt.Spec.ImageStorage
 	_, err := p.Proxmox.DeleteVolume(ctx, t.Node, storage, storage+":import/"+p.imageFile(t))
 	if err == nil || proxmox.IsNotFound(err) {
+		return nil
+	}
+	if proxmox.IsForbidden(err) {
+		// Proxmox has no right to delete only images: it would cover the disks of all VMs on the
+		// storage. So it's fine not to grant it.
+		ctrl.LoggerFrom(ctx).V(debug).Info("the downloaded image stays: the token may not delete on the storage", "storage", storage)
 		return nil
 	}
 	return fmt.Errorf("deleting the downloaded image: %w", err)

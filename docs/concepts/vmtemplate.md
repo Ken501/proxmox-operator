@@ -14,7 +14,7 @@ spec:
     url: https://cloud-images.ubuntu.com/releases/noble/release-20261201/ubuntu-24.04-server-cloudimg-amd64.img
     checksum: sha256:<the 64 digits from the SHA256SUMS file next to the image>
   storage: local-lvm
-  imageStorage: operator-images
+  imageStorage: shared-nfs
 ```
 
 In Proxmox, the template gets the name of the VMTemplate. A [CloudInitConfig](cloudinitconfig.md)
@@ -33,21 +33,29 @@ Proxmox node, with the values from [the installation](../getting-started/install
 ```bash
 POOL=proxmox-operator
 USER=proxmox-operator@pve
-IMAGE_STORAGE=operator-images
+IMAGE_STORAGE=shared-nfs       # a file storage that you have, such as NFS or a directory
 
-pvesm add dir "$IMAGE_STORAGE" --path /var/lib/proxmox-operator/images --content import
+pvesm set "$IMAGE_STORAGE" --content images,iso,import   # what it allows now, and import
 pveum role add ProxmoxOperatorDownload --privs "Sys.AccessNetwork"
+pveum role add ProxmoxOperatorImages --privs "Datastore.AllocateTemplate Datastore.Audit"
 
 pveum acl modify /nodes --users "$USER" --roles ProxmoxOperatorDownload
 pveum acl modify "/pool/$POOL" --users "$USER" --roles ProxmoxOperatorTemplate
-pveum acl modify "/storage/$IMAGE_STORAGE" --users "$USER" --roles ProxmoxOperatorISO
+pveum acl modify "/storage/$IMAGE_STORAGE" --users "$USER" --roles ProxmoxOperatorImages
 ```
+
+`--content` replaces the list, so name everything that the storage allows now
+(`grep -A9 shared-nfs /etc/pve/storage.cfg`).
+
+**The downloads stay** on the storage with these rights, usually less than 1 GB each. Proxmox has no
+right to delete only images: `Datastore.Allocate` also covers the disks of all VMs on the storage, so
+don't grant it on one that has any. On a storage that is only for the operator you can grant it, with
+the role `ProxmoxOperatorISO`. Then the operator deletes each image after the last build from it.
+
+With a shared storage such as NFS, an image is downloaded once for all nodes.
 
 Then set the Helm value `buildTemplates` to `true`. If you installed the operator before it had
 VMTemplates, apply the chart's CRDs first: `helm upgrade` doesn't add them.
-
-The storage for images needs room for one image on each node while a template is built. Use one only
-for this, since the operator may delete everything on it.
 
 ## Fields
 
@@ -69,7 +77,7 @@ For one node after the other, the operator
 
 1. lets the node download the image, and Proxmox check it;
 2. makes a VM of it in its resource pool, with a serial console and the guest agent turned on;
-3. turns the VM into a template, and deletes the download.
+3. turns the VM into a template, and deletes the download if it may.
 
 `Ready` is true once every node has its template. A build that fails is tried again after 15
 minutes, or at once when you change the VMTemplate. If the operator restarts, it goes on where it was.

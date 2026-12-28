@@ -160,6 +160,40 @@ func TestTemplateSharedStorage(t *testing.T) {
 	}
 }
 
+// On a storage with other things, the token shouldn't be allowed to delete. The image then stays.
+func TestTemplateKeepsImage(t *testing.T) {
+	tt := newTemplateTest(t, "tpl-keep", nil)
+	tt.pve.keepImages = true
+	tt.want(tt.pass(8), v1alpha1.ReasonReady)
+	if len(tt.pve.isos) != 1 {
+		t.Errorf("%d images, want the one that can't be deleted", len(tt.pve.isos))
+	}
+	if err := k8sClient.Delete(context.Background(), tt.get()); err != nil {
+		t.Fatal(err)
+	}
+	if vmt := tt.pass(5); vmt.Name != "" || len(tt.built()) != 0 {
+		t.Errorf("still there: %+v, %q", vmt.Status, tt.built())
+	}
+}
+
+// Nodes that share the storage for images need one download, which goes after the last build.
+func TestTemplateSharedImage(t *testing.T) {
+	tt := newTemplateTest(t, "tpl-shared-image", func(s *v1alpha1.VMTemplateSpec) { s.Nodes = []string{"pve1", "pve2"} })
+	for i, s := range tt.pve.storages {
+		if s.Storage == "images" {
+			tt.pve.storages[i].Shared = 1
+		}
+	}
+	tt.pass(5)
+	if n := tt.count("DeleteVolume"); n != 0 {
+		t.Errorf("%d deletes before the second node has its template", n)
+	}
+	tt.want(tt.pass(12), v1alpha1.ReasonReady)
+	if n := tt.count("DeleteVolume"); n != 1 {
+		t.Errorf("%d deletes, want one at the end", n)
+	}
+}
+
 func TestTemplateNewImage(t *testing.T) {
 	tt := newTemplateTest(t, "tpl-new", nil)
 	old := tt.pass(8).Status.Templates[0].VMID

@@ -892,7 +892,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `image` _[TemplateImage](#templateimage)_ | Image is the cloud image. Another checksum builds a new template, which replaces<br />the old one once it's done. |  |  |
 | `storage` _string_ | Storage is the Proxmox storage for the template's disk. It must allow the `images`<br />content type. It can't be changed: create another VMTemplate instead. |  | MaxLength: 100 <br />Pattern: `^[a-zA-Z][a-zA-Z0-9_.-]*[a-zA-Z0-9]$` <br /> |
-| `imageStorage` _string_ | ImageStorage is the Proxmox storage that nodes download the image to. It must allow<br />the `import` content type. The image is deleted once the template is built. |  | MaxLength: 100 <br />Pattern: `^[a-zA-Z][a-zA-Z0-9_.-]*[a-zA-Z0-9]$` <br /> |
+| `imageStorage` _string_ | ImageStorage is the Proxmox storage that nodes download the image to. It must allow<br />the `import` content type. The image is deleted once the templates are built, if the<br />token may delete on the storage. |  | MaxLength: 100 <br />Pattern: `^[a-zA-Z][a-zA-Z0-9_.-]*[a-zA-Z0-9]$` <br /> |
 | `nodes` _string array_ | Nodes are the Proxmox nodes that get a template. When unset, one node does if Storage is<br />shared, and every node that has Storage does if it isn't. |  | MaxItems: 64 <br />MinItems: 1 <br />items:MaxLength: 63 <br />items:MinLength: 1 <br />Optional: \{\} <br /> |
 
 

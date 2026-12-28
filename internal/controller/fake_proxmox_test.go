@@ -41,6 +41,8 @@ type fakeProxmox struct {
 	// downloadErr fails starting a download, badImage the download itself.
 	downloadErr error
 	badImage    bool
+	// keepImages is a token that may not delete on storages.
+	keepImages bool
 	// slow leaves the tasks of configuration changes, resizes, power changes and
 	// deletions running until completeTasks. Their effects show at once.
 	onStop  func(vmid int) // called before a VM is stopped
@@ -572,6 +574,9 @@ func (f *fakeProxmox) DeleteVolume(_ context.Context, node, storage, volid strin
 	defer f.mu.Unlock()
 	if err := f.call("DeleteVolume %s %s", node, volid); err != nil {
 		return "", err
+	}
+	if f.keepImages {
+		return "", &proxmox.APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed (/storage/" + storage + ", Datastore.Allocate)"}
 	}
 	if _, ok := f.isos[node+"/"+volid]; !ok {
 		return "", notFound("volume " + volid)

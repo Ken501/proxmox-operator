@@ -19,7 +19,8 @@ type VMTemplateSpec struct {
 	Storage string `json:"storage"`
 
 	// ImageStorage is the Proxmox storage that nodes download the image to. It must allow
-	// the `import` content type. The image is deleted once the template is built.
+	// the `import` content type. The image is deleted once the templates are built, if the
+	// token may delete on the storage.
 	// +kubebuilder:validation:Pattern=`^[a-zA-Z][a-zA-Z0-9_.-]*[a-zA-Z0-9]$`
 	// +kubebuilder:validation:MaxLength=100
 	ImageStorage string `json:"imageStorage"`

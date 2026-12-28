@@ -92,7 +92,8 @@ spec:
               imageStorage:
                 description: |-
                   ImageStorage is the Proxmox storage that nodes download the image to. It must allow
-                  the `import` content type. The image is deleted once the template is built.
+                  the `import` content type. The image is deleted once the templates are built, if the
+                  token may delete on the storage.
                 maxLength: 100
                 pattern: ^[a-zA-Z][a-zA-Z0-9_.-]*[a-zA-Z0-9]$
                 type: string
