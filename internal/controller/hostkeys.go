@@ -40,7 +40,7 @@ func (p *pass) learnHostKeys(ctx context.Context, e *v1alpha1.VMStatus, node str
 	if len(e.HostKeys) > 0 {
 		return
 	}
-	keys, err := p.hostKeys(ctx, node, vmid, e.Name)
+	keys, err := p.hostKeys(ctx, node, vmid, initialName(*e))
 	if err == nil {
 		e.HostKeys, e.HostKeysMessage = keys, ""
 		return

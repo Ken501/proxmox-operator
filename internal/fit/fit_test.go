@@ -3,6 +3,7 @@ package fit
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -95,7 +96,14 @@ func TestJudge(t *testing.T) {
 		"pod affinity": {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) {
 			p.Spec.Affinity = &corev1.Affinity{PodAffinity: &corev1.PodAffinity{RequiredDuringSchedulingIgnoredDuringExecution: term}}
 		}), want: "pod affinity"},
-		"pod anti-affinity": {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) {
+		"apart by host": {shape: shape(), pod: pod("1", "1Gi", apart("a"))},
+		"apart from a DaemonSet": {shape: shape(func(s *Shape) {
+			ds := appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "agent"}}
+			ds.Spec.Template.Labels = map[string]string{"app": "a"}
+			s.DaemonSets = []appsv1.DaemonSet{ds}
+		}), pod: pod("1", "1Gi", apart("a")), want: "DaemonSet default/agent"},
+		"pod anti-affinity by zone": {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) {
+			term := []corev1.PodAffinityTerm{{TopologyKey: corev1.LabelTopologyZone}}
 			p.Spec.Affinity = &corev1.Affinity{PodAntiAffinity: &corev1.PodAntiAffinity{RequiredDuringSchedulingIgnoredDuringExecution: term}}
 		}), want: "pod anti-affinity"},
 		"preferred anti-affinity": {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) {
@@ -203,6 +211,42 @@ func TestPack(t *testing.T) {
 				t.Errorf("Pack = %d VMs, %d left; want %d, %d", vms, left, tt.vms, tt.left)
 			}
 		})
+	}
+}
+
+func TestSplit(t *testing.T) {
+	node := &corev1.Node{Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{
+		corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("8Gi"), corev1.ResourcePods: resource.MustParse("10"),
+	}}}
+	var pods []*corev1.Pod
+	for i, cpu := range []string{"1", "3", "2", "3"} {
+		pods = append(pods, pod(cpu, "1Gi", func(p *corev1.Pod) { p.Name = fmt.Sprint(i) }))
+	}
+	for coming, want := range []string{" 0 1 2 3", "0 1 2 3", "0 1 3 2", "0 1 2 3 "} {
+		in, out := Split(node, nil, pods, coming)
+		var got []string
+		for _, p := range in {
+			got = append(got, p.Name)
+		}
+		in2 := strings.Join(got, " ")
+		got = nil
+		for _, p := range out {
+			got = append(got, p.Name)
+		}
+		slices.Sort(got)
+		if s := in2 + " " + strings.Join(got, " "); s != want {
+			t.Errorf("with %d VM(s): %q, want %q", coming, s, want)
+		}
+	}
+}
+
+// A pod that must have its place gets it, also when a larger one or an earlier name wants it.
+func TestSplitFirst(t *testing.T) {
+	node := &corev1.Node{Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("8Gi"), corev1.ResourcePods: resource.MustParse("10")}}}
+	first, large, small := pod("2", "1Gi"), pod("3", "1Gi"), pod("1", "1Gi")
+	in, out := Split(node, []*corev1.Pod{first}, []*corev1.Pod{large, small}, 1)
+	if len(in) != 1 || in[0] != small || len(out) != 1 || out[0] != large {
+		t.Errorf("in = %v, out = %v; want the small one in and the large one out", in, out)
 	}
 }
 

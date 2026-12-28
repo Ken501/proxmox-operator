@@ -42,7 +42,8 @@ spec:
 
 ### `template` (required)
 
-The Proxmox VM template VMs are cloned from, by `name` or by `vmid` (exactly one).
+The Proxmox VM template VMs are cloned from, by `name` or by `vmid` (exactly one). Make it
+yourself, or let the operator build it with a [VMTemplate](vmtemplate.md) of that name.
 
 Several templates may share a name, typically one per node when templates sit on
 local storage. The operator clones the template on the node it placed the VM on; when
@@ -219,6 +220,7 @@ status:
 |---|---|---|---|
 | `Ready` | True | `Ready` | template and storages exist and are usable |
 | `Ready` | False | `TemplateNotFound` | no template matches, or the token has no grant on it |
+| `Ready` | False | `TemplateNotUsable` | the template has the tag `pvekit`, which marks the operator's own VMs. Its clones would start without their settings, so remove the tag from the template |
 | `Ready` | False | `StorageNotFound` | a storage doesn't exist, is disabled or the token has no grant on it |
 | `Ready` | False | `StorageContentMissing` | `storage` doesn't allow `images`, or `isoStorage` doesn't allow `iso` |
 | `Ready` | False | `InvalidUserData` | `userData` isn't a valid YAML mapping, or sets the user that `user` also sets |

@@ -32,15 +32,21 @@ type fakeProxmox struct {
 	tasks map[string]proxmox.TaskStatus
 	// err fails every call; cloneErr fails clones; agentErr fails guest agent calls.
 	err, cloneErr, agentErr error
-	guestIPs                []string // when set, what the guest agent of every VM reports
-	badNode                 string   // when set, cloneErr only fails clones to this node
-	leftover                int      // a free VMID that clones fail with: an old disk image is left
-	staleStorage            bool     // nodes don't see the disks of VMs yet
-	disksErr                error    // fails listing the disks of VMs
+	hostName                func(vmid int, name string) (string, error) // changes the host name that guest agents report
+	guestIPs                []string                                    // when set, what the guest agent of every VM reports
+	badNode                 string                                      // when set, cloneErr only fails clones to this node
+	leftover                int                                         // a free VMID that clones fail with: an old disk image is left
+	staleStorage            bool                                        // nodes don't see the disks of VMs yet
+	disksErr                error                                       // fails listing the disks of VMs
 	// agentDown makes guest agents not answer, as before they are installed.
 	agentDown bool
 	// guestFile, when set, answers for the files of guests; without it, each VM has a host key.
 	guestFile func(vmid int, path string) (string, error)
+	// downloadErr fails starting a download, badImage the download itself.
+	downloadErr error
+	badImage    bool
+	// keepImages is a token that may not delete on storages.
+	keepImages bool
 	// slow leaves the tasks of configuration changes, resizes, power changes and
 	// deletions running until completeTasks. Their effects show at once.
 	onStop  func(vmid int) // called before a VM is stopped
@@ -505,7 +511,7 @@ func (f *fakeProxmox) GuestFile(_ context.Context, node string, vmid int, path s
 		return f.guestFile(vmid, path)
 	}
 	switch path {
-	case hostKeysMarker(v.cfg["name"]):
+	case hostKeysMarker(nameFromISO(v.cfg["ide2"])):
 		return "", nil
 	case hostKeyFiles[0]:
 		return testHostKey(vmid) + " root@template\n", nil
@@ -524,6 +530,27 @@ func testHostKey(vmid int) string {
 	key = append(key, 0, 0, 0, 32)
 	key = append(key, fmt.Sprintf("%032d", vmid)...)
 	return "ssh-ed25519 " + base64.StdEncoding.EncodeToString(key)
+}
+
+// GuestHostName answers like a VM that has named itself after its address, if it was told to.
+func (f *fakeProxmox) GuestHostName(_ context.Context, node string, vmid int) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("GuestHostName %d", vmid); err != nil {
+		return "", err
+	}
+	v, err := f.vm(node, vmid)
+	if err != nil {
+		return "", err
+	}
+	name := nameFromISO(v.cfg["ide2"])
+	if pattern := namePattern(v.cfg); pattern != "" {
+		name = withIP(pattern, fmt.Sprintf("10.0.%d.%d", vmid/256%256, vmid%256))
+	}
+	if f.hostName != nil {
+		return f.hostName(vmid, name)
+	}
+	return name, nil
 }
 
 func (f *fakeProxmox) VMDisks(_ context.Context, node, storage string, vmid int) ([]proxmox.Volume, error) {
@@ -555,11 +582,64 @@ func (f *fakeProxmox) UploadISO(_ context.Context, node, storage, filename strin
 	return f.task("imgcopy", node), nil
 }
 
+func (f *fakeProxmox) DownloadImage(_ context.Context, node, storage string, d proxmox.Download) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("DownloadImage %s %s:import/%s", node, storage, d.Filename); err != nil {
+		return "", err
+	}
+	if f.downloadErr != nil {
+		return "", f.downloadErr
+	}
+	upid := f.task("download", node)
+	if f.badImage {
+		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: "checksum mismatch: got 'a', expect 'b'"}
+		return upid, nil
+	}
+	f.isos[node+"/"+storage+":import/"+d.Filename] = []byte(d.URL)
+	return upid, nil
+}
+
+func (f *fakeProxmox) CreateVMFromImage(_ context.Context, node string, o proxmox.ImageOptions) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("CreateVMFromImage %s %d", node, o.VMID); err != nil {
+		return "", err
+	}
+	if _, ok := f.isos[node+"/"+o.Image]; !ok {
+		return "", notFound("volume " + o.Image)
+	}
+	if f.vms[o.VMID] != nil {
+		return "", &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: fmt.Sprintf("VM %d already exists", o.VMID)}
+	}
+	f.vms[o.VMID] = &fakeVM{vmid: o.VMID, node: node, pool: o.Pool, cfg: proxmox.VMConfig{
+		"name": o.Name, "description": o.Description, "tags": o.Tags, "scsi0": fmt.Sprintf("%s:vm-%d-disk-0,size=3584M", o.Storage, o.VMID), "agent": "enabled=1",
+	}}
+	return f.task("qmcreate", node), nil
+}
+
+func (f *fakeProxmox) ConvertToTemplate(_ context.Context, node string, vmid int) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("ConvertToTemplate %d", vmid); err != nil {
+		return "", err
+	}
+	v, err := f.vm(node, vmid)
+	if err != nil {
+		return "", err
+	}
+	v.template, v.cfg["template"] = true, "1"
+	return f.task("qmtemplate", node), nil
+}
+
 func (f *fakeProxmox) DeleteVolume(_ context.Context, node, storage, volid string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.call("DeleteVolume %s %s", node, volid); err != nil {
 		return "", err
+	}
+	if f.keepImages {
+		return "", &proxmox.APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed (/storage/" + storage + ", Datastore.Allocate)"}
 	}
 	if _, ok := f.isos[node+"/"+volid]; !ok {
 		return "", notFound("volume " + volid)

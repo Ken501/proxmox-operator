@@ -9,7 +9,8 @@ already run:
 
 - A working Proxmox VE, a single server or a cluster, in a [version and on hardware](#proxmox-ve-and-hardware)
   that the operator is tested with, and `root` on it to create the token.
-- A VM template with **cloud-init**, such as one made from a distribution's cloud image. Its machine ID must be
+- A VM template with **cloud-init**, such as one made from a distribution's cloud image. The operator can
+  also [build it](../concepts/vmtemplate.md) for you. Its machine ID must be
   empty, as it is in a cloud image that was never started.
 - A storage for the VMs' disks, and a network where VMs get an address from **DHCP**, with more free addresses
   than VMs you plan.

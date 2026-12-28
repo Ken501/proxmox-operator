@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -54,10 +55,17 @@ type pass struct {
 	// newVMs are entries added in this pass, by name, with the template to clone;
 	// they are cloned once the status that records them is stored.
 	newVMs map[string]v1alpha1.TemplateRef
+	// patterns are the names that new VMs get at their first boot, by the ones they have now.
+	patterns map[string]string
 
 	busy     bool          // something is in flight: check again soon
 	waited   time.Duration // for tasks, see taskWait
 	limit    string        // why the pool can't grow
+	roomless string        // why no Proxmox node could take a VM that is missing
+	tryPods  []*corev1.Pod // pods that VMs are added for in this pass
+	tryAgain bool          // the VMs added for them earlier have all arrived
+	stuck    []string      // VMs that should have joined long ago
+	outside  []*candidate  // the pools that pods go to because this one is out of room
 	retryAt  time.Time     // when VMs may be created again after a failure; zero when not waiting
 	recheck  time.Duration // when to look at pods again; zero when there is no need
 	podsRead bool          // the pending pods are known
@@ -275,9 +283,12 @@ func (p *pass) sync(ctx context.Context) {
 	}
 	for vmid, obs := range p.vms {
 		if !recorded[vmid] {
-			e := v1alpha1.VMStatus{Name: obs.res.Name, VMID: int32(vmid), Node: obs.res.Node, Phase: v1alpha1.VMPhaseCreating, CreatedAt: &metav1.Time{Time: now}} //nolint:gosec // VMIDs fit
+			e := v1alpha1.VMStatus{Name: cmp.Or(obs.cfg["name"], obs.res.Name), VMID: int32(vmid), Node: obs.res.Node, Phase: v1alpha1.VMPhaseCreating, CreatedAt: &metav1.Time{Time: now}} //nolint:gosec // VMIDs fit
+			if name := nameFromISO(obs.cfg["ide2"]); name != "" && name != e.Name {
+				e.InitialName = name
+			}
 			kept = append(kept, e)
-			p.event(ctx, &e, normal, "Adopted", "found VM %s (VMID %d) in Proxmox", obs.res.Name, vmid)
+			p.event(ctx, &e, normal, "Adopted", "found VM %s (VMID %d) in Proxmox", e.Name, vmid)
 		}
 	}
 	slices.SortFunc(kept, func(a, b v1alpha1.VMStatus) int { return strings.Compare(a.Name, b.Name) })
@@ -456,19 +467,9 @@ func (p *pass) scale(ctx context.Context) {
 			p.limit = msg
 			return
 		}
-		nodes, err := p.withRoom(around)
+		node, tpl, err := p.place(around)
 		if err != nil {
-			p.limit = err.Error()
-			return
-		}
-		node, err := pickNode(nodes, p.nodePool.Spec.Placement, p.nodePool.Status.VMs, p.recentlyFailed(), p.left(nodes, around))
-		if err != nil {
-			p.limit = err.Error()
-			return
-		}
-		tpl, err := pickTemplate(p.cic.Status.Templates, p.nodes, node)
-		if err != nil {
-			p.limit = err.Error()
+			p.limit, p.roomless = err.Error(), err.Error()
 			return
 		}
 		vmid, err := allocateVMID(ctx, p.Proxmox, p.VMIDs, taken, p.recentlyFailedVMIDs())
@@ -476,8 +477,12 @@ func (p *pass) scale(ctx context.Context) {
 			p.errs = append(p.errs, err)
 			return
 		}
+		name, pattern, err := p.uniqueName(node, vmid)
+		if err != nil {
+			p.limit = err.Error()
+			return
+		}
 		taken[vmid] = true
-		name := p.uniqueName()
 		p.nodePool.Status.VMs = append(p.nodePool.Status.VMs, v1alpha1.VMStatus{
 			Name:      name,
 			VMID:      int32(vmid), //nolint:gosec // VMIDs fit
@@ -487,12 +492,29 @@ func (p *pass) scale(ctx context.Context) {
 			Message:   fmt.Sprintf("cloning template %d from %s", tpl.VMID, tpl.Node),
 		})
 		p.newVMs[name] = tpl
+		if pattern != "" {
+			p.patterns[name] = pattern
+		}
 		starting++
 		p.busy = true
 	}
 	if missing > 0 {
 		p.busy = true // the rest follow as soon as these are up
 	}
+}
+
+// place chooses the Proxmox node for another VM, and the template it is cloned from. The error
+// says why there is none now.
+func (p *pass) place(around surroundings) (node string, tpl v1alpha1.TemplateRef, err error) {
+	nodes, err := p.withRoom(around)
+	if err != nil {
+		return "", tpl, err
+	}
+	if node, err = pickNode(nodes, p.nodePool.Spec.Placement, p.nodePool.Status.VMs, p.recentlyFailed(), p.left(nodes, around)); err != nil {
+		return "", tpl, err
+	}
+	tpl, err = pickTemplate(p.cic.Status.Templates, p.nodes, node)
+	return node, tpl, err
 }
 
 // deletionRank orders VMs to delete when scaling down: failed first, then those not
@@ -509,23 +531,26 @@ func deletionRank(e v1alpha1.VMStatus) int {
 }
 
 // uniqueName returns a name for a new VM that no other VM has: the first free one of
-// spec.vmNames, otherwise a generated one.
-func (p *pass) uniqueName() string {
+// spec.vmNames, otherwise a generated one, which may come with a pattern.
+func (p *pass) uniqueName(node string, vmid int) (name, pattern string, err error) {
 	taken := func(name string) bool {
-		return p.seenNames[name] || slices.ContainsFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name })
+		return p.seenNames[name] || slices.ContainsFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name || e.InitialName == name })
 	}
 	for _, name := range p.nodePool.Spec.VMNames {
 		if !taken(name) {
-			return name
+			return name, "", nil
 		}
 	}
-	prefix := p.nodePool.Spec.VMNamePrefix
-	if prefix == "" {
-		prefix = p.nodePool.Name
-	}
 	for {
-		if name := vmName(prefix); !taken(name) {
-			return name
+		name, pattern, err := generateName(p.nodePool, node, vmid)
+		if err != nil {
+			return "", "", err
+		}
+		if !taken(name) {
+			return name, pattern, nil
+		}
+		if !strings.Contains(nameTemplate(p.nodePool), randomPlaceholder) {
+			return "", "", fmt.Errorf("vmNameTemplate makes the name %s, which another VM has; add {random}", name)
 		}
 	}
 }
@@ -717,10 +742,10 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		}
 	}
 
-	iso := isoVolume(p.cic.Spec.ISOStorage, e.Name)
+	iso := isoVolume(p.cic.Spec.ISOStorage, initialName(*e))
 	if volumeOf(cfg["ide2"]) != iso && !hasRun {
 		e.Phase = v1alpha1.VMPhaseCreating
-		if err := p.uploadISO(ctx, e, node); err != nil {
+		if err := p.uploadISO(ctx, e, node, cfg); err != nil {
 			fail("uploading the cloud-init ISO", err)
 			return
 		}
@@ -812,7 +837,11 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 	} else {
 		addrs, err = p.guestAddresses(ctx, node, vmid, cfg)
 	}
+	unnamed := ""
 	if err == nil && len(addrs) > 0 {
+		unnamed = p.takeName(ctx, e, node, vmid, cfg, addrs)
+	}
+	if err == nil && len(addrs) > 0 && unnamed == "" {
 		restarted := len(e.Addresses) > 0
 		e.Addresses = addrs
 		if e.Phase != v1alpha1.VMPhaseReady {
@@ -822,6 +851,7 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 			}
 			p.event(ctx, e, normal, "Ready", "VM %s (VMID %d) is up on %s at %s, %s after its %s", e.Name, vmid, node, strings.Join(addrs, ", "), p.now().Sub(since).Round(time.Second), what)
 			p.resetBackoff()
+			p.nodePool.Status.CreateFailures = nil
 			if !restarted && e.CreatedAt != nil {
 				vmReadySeconds.WithLabelValues(p.nodePool.Name).Observe(p.now().Sub(e.CreatedAt.Time).Seconds())
 			}
@@ -840,6 +870,8 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 
 	var apiErr *proxmox.APIError
 	switch {
+	case unnamed != "":
+		e.Message = unnamed
 	case errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden:
 		e.Message = fmt.Sprintf("the API token can't read the QEMU guest agent (%v): grant VM.Monitor (Proxmox VE 8) or VM.GuestAgent.Audit (9) on the operator's pool", err)
 	case errors.As(err, &apiErr) && strings.Contains(apiErr.Message, "guest agent is not running"):
@@ -863,6 +895,10 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 	}
 	if p.now().Sub(started) > timeout {
 		e.Phase = v1alpha1.VMPhaseFailed
+		if unnamed != "" {
+			e.Message += fmt.Sprintf(" (still so %s after its start: did cloud-init run in the guest?)", timeout)
+			return
+		}
 		e.Message += fmt.Sprintf(" (nothing %s after its start: is qemu-guest-agent installed and running in the guest?)", timeout)
 		return
 	}
@@ -937,7 +973,7 @@ func (p *pass) hardware(cfg proxmox.VMConfig) url.Values {
 
 // uploadISO builds the VM's cloud-init ISO and uploads it to the config's ISO storage
 // on the VM's node. It replaces an ISO of the same name, which an earlier VM may have left.
-func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string) error {
+func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string, cfg proxmox.VMConfig) error {
 	storage := p.cic.Spec.ISOStorage
 	in := cloudinit.Input{
 		Hostname:          e.Name,
@@ -950,6 +986,9 @@ func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string)
 		in.Packages = []string{"qemu-guest-agent"}
 		in.RunCmdFirst = []string{"systemctl start qemu-guest-agent"}
 	}
+	if pattern := namePattern(cfg); pattern != "" {
+		in.RunCmdFirst = slices.Insert(in.RunCmdFirst, 0, cloudinit.NameByAddress(macOf(cfg["net0"]), pattern, ipPlaceholder))
+	}
 	userData, err := cloudinit.UserData(in)
 	if err != nil {
 		return err
@@ -961,7 +1000,7 @@ func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string)
 	if err != nil {
 		return err
 	}
-	upid, err := p.Proxmox.UploadISO(ctx, node, storage, isoFile(e.Name), iso)
+	upid, err := p.Proxmox.UploadISO(ctx, node, storage, isoFile(initialName(*e)), iso)
 	if err != nil {
 		return err
 	}
@@ -1109,11 +1148,11 @@ func (p *pass) cleanUp(ctx context.Context, e *v1alpha1.VMStatus) {
 		// The config names the storage, whether it's Ready or not.
 		var cic v1alpha1.CloudInitConfig
 		if err := p.Get(ctx, types.NamespacedName{Name: p.nodePool.Spec.CloudInitConfigRef.Name}, &cic); err == nil {
-			vol = isoVolume(cic.Spec.ISOStorage, e.Name)
+			vol = isoVolume(cic.Spec.ISOStorage, initialName(*e))
 		}
 	}
 	if vol == "" {
-		vmLog(ctx, e).Info("can't tell where a cloud-init ISO is without its CloudInitConfig; delete it by hand", "file", isoFile(e.Name), "proxmoxNode", e.Node)
+		vmLog(ctx, e).Info("can't tell where a cloud-init ISO is without its CloudInitConfig; delete it by hand", "file", isoFile(initialName(*e)), "proxmoxNode", e.Node)
 		return
 	}
 	storage, _, _ := strings.Cut(vol, ":")
@@ -1143,6 +1182,7 @@ func (p *pass) fail(ctx context.Context, e v1alpha1.VMStatus, blame bool, msg st
 	p.failedVMIDs[int(e.VMID)] = p.now()
 	p.mu.Unlock()
 	p.setBackoff()
+	p.countFailure(e, msg)
 }
 
 // recentlyFailed returns the Proxmox nodes where creating a VM of the pool failed within
@@ -1194,7 +1234,7 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 		upid, err := p.Proxmox.CloneVM(ctx, tpl.Node, int(tpl.VMID), proxmox.CloneOptions{
 			NewID:       int(e.VMID),
 			Name:        e.Name,
-			Description: description(p.ClusterID, p.nodePool.Name, p.origin(ctx, tpl)),
+			Description: description(p.ClusterID, p.nodePool.Name, p.origin(ctx, tpl)) + patternLine(p.patterns[name]),
 			Pool:        p.Pool,
 			Storage:     p.cic.Spec.Storage,
 			Target:      e.Node,

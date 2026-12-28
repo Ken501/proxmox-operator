@@ -14,6 +14,11 @@ const (
 	// ConditionScaling is true when a VMNodePool can add VMs for pending pods. It only
 	// exists with spec.scaling.pendingPods.
 	ConditionScaling = "ScalingForPendingPods"
+
+	// ConditionOutOfRoom is true while no Proxmox node can take another VM of a VMNodePool
+	// that scales for pending pods. It only exists then. Pods that need a new VM go to
+	// other pools once it has been true for a minute.
+	ConditionOutOfRoom = "OutOfRoom"
 )
 
 // Condition reasons.
@@ -21,6 +26,7 @@ const (
 	ReasonReady                   = "Ready"
 	ReasonPaused                  = "Paused"
 	ReasonTemplateNotFound        = "TemplateNotFound"
+	ReasonTemplateNotUsable       = "TemplateNotUsable"
 	ReasonStorageNotFound         = "StorageNotFound"
 	ReasonStorageContentMissing   = "StorageContentMissing"
 	ReasonInvalidUserData         = "InvalidUserData"
@@ -48,10 +54,20 @@ const (
 	ReasonNotAllowed              = "NotAllowed"
 	ReasonNotJoined               = "NotJoined"
 	ReasonReadError               = "ReadError"
+	ReasonNoRoom                  = "NoRoom"
+	ReasonPodsElsewhere           = "PodsElsewhere"
+	ReasonVMsFail                 = "VMsFail"
+	ReasonBuilding                = "Building"
+	ReasonBuildFailed             = "BuildFailed"
+	ReasonInUse                   = "InUse"
+	ReasonNameTaken               = "NameTaken"
 )
 
 // Finalizer keeps a VMNodePool until its VMs are deleted.
 const Finalizer = "pvekit.dev/vms"
+
+// TemplateFinalizer keeps a VMTemplate until its templates in Proxmox are deleted.
+const TemplateFinalizer = "pvekit.dev/templates"
 
 // RerunAnnotation on a HostConfig configures all its hosts again when its value changes.
 const RerunAnnotation = "pvekit.dev/rerun"

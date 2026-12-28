@@ -30,6 +30,7 @@ VMs when pods can't be scheduled, and removes them when they are no longer neede
 **Concepts**
 
 - [How it works](concepts/overview.md): the resources, and the reconcile loop.
+- [VMTemplate](concepts/vmtemplate.md): VM templates that the operator builds from cloud images
 - [CloudInitConfig](concepts/cloudinitconfig.md): how VMs are built (template, storage,
   network, cloud-init, joining Kubernetes).
 - [VMNodePool](concepts/vmnodepool.md): pools of VMs (size, placement, replicas, limits,

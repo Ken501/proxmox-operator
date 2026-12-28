@@ -9,6 +9,7 @@ import (
 // VMNodePoolSpec describes a pool of identical Proxmox VMs.
 // +kubebuilder:validation:XValidation:rule="!has(self.limits) || !has(self.limits.maxVMs) || !has(self.replicas) || self.replicas <= self.limits.maxVMs",message="replicas must not exceed limits.maxVMs"
 // +kubebuilder:validation:XValidation:rule="!has(self.scaling) || !has(self.scaling.pendingPods) || !self.scaling.pendingPods || (has(self.limits) && has(self.limits.maxVMs))",message="scaling.pendingPods needs limits.maxVMs"
+// +kubebuilder:validation:XValidation:rule="!has(self.vmNameTemplate) || !has(self.vmNamePrefix)",message="set only one of vmNamePrefix and vmNameTemplate"
 type VMNodePoolSpec struct {
 	// CloudInitConfigRef names the CloudInitConfig the VMs are built from.
 	CloudInitConfigRef CloudInitConfigReference `json:"cloudInitConfigRef"`
@@ -37,6 +38,18 @@ type VMNodePoolSpec struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +optional
 	VMNamePrefix string `json:"vmNamePrefix,omitempty"`
+
+	// VMNameTemplate makes the generated names from what is known about a VM, for example
+	// `{proxmoxNode}-worker-{random}`. The placeholders are `{pool}`, `{config}`, `{cpu}`,
+	// `{memory}` (in MiB), `{random}`, `{proxmoxNode}`, `{vmid}` and `{ip}`. It needs
+	// `{random}`, `{vmid}` or `{ip}`, so that no two VMs get the same name. With `{ip}`, a VM
+	// gets its name at its first boot. Use it instead of VMNamePrefix.
+	// Changing it only affects new VMs.
+	// +kubebuilder:validation:MaxLength=150
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid|ip)\})(([-a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid|ip)\})*([a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid|ip)\}))?$`
+	// +kubebuilder:validation:XValidation:rule="self.contains('{random}') || self.contains('{vmid}') || self.contains('{ip}')",message="vmNameTemplate needs {random}, {vmid} or {ip}, so that no two VMs get the same name"
+	// +optional
+	VMNameTemplate string `json:"vmNameTemplate,omitempty"`
 
 	// Limits cap the pool's total size. The operator never creates a VM that would
 	// take the pool over any of them.
@@ -320,6 +333,11 @@ type VMStatus struct {
 	// Kubernetes, the node name.
 	Name string `json:"name"`
 
+	// InitialName is the name the VM was created with, when it got another one at its first
+	// boot, see VMNameTemplate. Its cloud-init ISO is named after it.
+	// +optional
+	InitialName string `json:"initialName,omitempty"`
+
 	// VMID of the VM in Proxmox.
 	VMID int32 `json:"vmid"`
 
@@ -399,6 +417,24 @@ type NodeOffer struct {
 	Allocatable corev1.ResourceList `json:"allocatable"`
 }
 
+// CreateFailures says that VMs of a pool couldn't be created.
+type CreateFailures struct {
+	// Count is how many times in a row it failed. VMs created together count once.
+	Count int32 `json:"count"`
+
+	// LastTime is when it last failed.
+	LastTime metav1.Time `json:"lastTime"`
+
+	// AvoidUntil is until when pending pods go to other pools, if one fits. It is set after
+	// three failures.
+	// +optional
+	AvoidUntil *metav1.Time `json:"avoidUntil,omitempty"`
+
+	// Message is the last error.
+	// +optional
+	Message string `json:"message,omitempty"`
+}
+
 // VMNodePoolStatus is the observed state of a VMNodePool.
 type VMNodePoolStatus struct {
 	// Replicas is the number of VMs in the pool, in any phase.
@@ -424,6 +460,11 @@ type VMNodePoolStatus struct {
 	// +optional
 	NodeOffer *NodeOffer `json:"nodeOffer,omitempty"`
 
+	// CreateFailures exists with Scaling, from a VM that couldn't be created until one is
+	// Ready or the spec changes.
+	// +optional
+	CreateFailures *CreateFailures `json:"createFailures,omitempty"`
+
 	// VMs are the pool's VMs.
 	// +listType=map
 	// +listMapKey=name
@@ -432,7 +473,7 @@ type VMNodePoolStatus struct {
 
 	// Conditions describe the pool's state. `Ready` is true when every VM is Ready
 	// and the pool has all the VMs it should have. `ScalingForPendingPods` says what
-	// Scaling does.
+	// Scaling does, and `OutOfRoom` that no Proxmox node can take another VM.
 	// +listType=map
 	// +listMapKey=type
 	// +optional

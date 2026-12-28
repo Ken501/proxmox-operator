@@ -134,6 +134,12 @@ func (s Shape) Judge(node *corev1.Node, pod *corev1.Pod, volumes Volumes) error 
 	if err := fitsVolumes(node, pod, volumes); err != nil {
 		return err
 	}
+	for _, ds := range s.DaemonSets {
+		on := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ds.Namespace, Labels: ds.Spec.Template.Labels}, Spec: ds.Spec.Template.Spec}
+		if admits(node, &on) == nil && Apart(pod, []corev1.Pod{on}) != nil {
+			return fmt.Errorf("it can't share a node with the pods of DaemonSet %s/%s", ds.Namespace, ds.Name)
+		}
+	}
 	want := requests(pod)
 	for _, name := range slices.Sorted(maps.Keys(want)) {
 		q := want[name]
@@ -151,9 +157,9 @@ func (s Shape) judgeable(pod *corev1.Pod) error {
 		if a.PodAffinity != nil && len(a.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution) > 0 {
 			return errors.New("required pod affinity isn't supported")
 		}
-		if a.PodAntiAffinity != nil && len(a.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution) > 0 {
-			return errors.New("required pod anti-affinity isn't supported")
-		}
+	}
+	if _, err := rules(pod); err != nil {
+		return err
 	}
 	for _, c := range spec.TopologySpreadConstraints {
 		if c.WhenUnsatisfiable == corev1.DoNotSchedule {
@@ -248,19 +254,74 @@ func requests(pod *corev1.Pod) corev1.ResourceList {
 // Each pod must have passed Judge for node. It never returns more than most; left is how many
 // pods had no room then.
 func Pack(node *corev1.Node, pods []*corev1.Pod, coming, most int) (vms, left int) {
+	all, without := pack(node, pods, empty(node, coming), coming+most, excluding(pods))
+	return len(all) - coming, len(without)
+}
+
+// Split divides the pods into those that the coming VMs take, packed as Pack does, and the
+// others. The pods in first take their place on the VMs before them.
+func Split(node *corev1.Node, first, pods []*corev1.Pod, coming int) (in, out []*corev1.Pod) {
+	apart := excluding(first) || excluding(pods)
+	vms, _ := pack(node, first, empty(node, coming), coming, apart)
+	_, out = pack(node, pods, vms, coming, apart)
+	for _, pod := range pods {
+		if !slices.Contains(out, pod) {
+			in = append(in, pod)
+		}
+	}
+	return in, out
+}
+
+// vm is a VM that pods are packed on.
+type vm struct {
+	free map[corev1.ResourceName]int64
+	on   []packed // only kept when some of the pods exclude others
+}
+
+// packed is a pod with the rules it brings.
+type packed struct {
+	pod   *corev1.Pod
+	rules []rule
+}
+
+func (v vm) takes(p packed) bool {
+	return !slices.ContainsFunc(v.on, func(o packed) bool { return excludes(p.rules, o.pod) || excludes(o.rules, p.pod) })
+}
+
+// empty returns n VMs without pods.
+func empty(node *corev1.Node, n int) []vm {
+	free := make([]vm, 0, n)
+	for range n {
+		free = append(free, vm{free: amounts(node.Status.Allocatable)})
+	}
+	return free
+}
+
+// excluding reports whether any of the pods keeps others off its node.
+func excluding(pods []*corev1.Pod) bool {
+	return slices.ContainsFunc(pods, func(pod *corev1.Pod) bool { return len(antiAffinity(pod)) > 0 })
+}
+
+// pack places the pods on the VMs, and on new ones while there are fewer than most. It returns
+// all VMs, and the pods that had no room. With apart, it looks at which pods exclude others.
+func pack(node *corev1.Node, pods []*corev1.Pod, vms []vm, most int, apart bool) (all []vm, without []*corev1.Pod) {
 	size := amounts(node.Status.Allocatable)
 	type item struct {
+		packed
 		name  string
 		want  map[corev1.ResourceName]int64
 		share float64 // of a VM, by the resource it needs most of
 	}
 	items := make([]item, 0, len(pods))
 	for _, pod := range pods {
-		it := item{name: pod.Namespace + "/" + pod.Name, want: amounts(requests(pod))}
+		it := item{packed: packed{pod: pod}, name: pod.Namespace + "/" + pod.Name, want: amounts(requests(pod))}
 		for name, n := range it.want {
 			if size[name] > 0 {
 				it.share = max(it.share, float64(n)/float64(size[name]))
 			}
+		}
+		if apart {
+			it.rules, _ = rules(pod)
 		}
 		items = append(items, it)
 	}
@@ -268,25 +329,24 @@ func Pack(node *corev1.Node, pods []*corev1.Pod, coming, most int) (vms, left in
 	slices.SortFunc(items, func(a, b item) int {
 		return cmp.Or(cmp.Compare(b.share, a.share), cmp.Compare(a.name, b.name))
 	})
-	free := make([]map[corev1.ResourceName]int64, 0, coming)
-	for range coming {
-		free = append(free, maps.Clone(size))
-	}
 	for _, it := range items {
-		i := slices.IndexFunc(free, func(f map[corev1.ResourceName]int64) bool { return holds(f, it.want) })
+		i := slices.IndexFunc(vms, func(v vm) bool { return holds(v.free, it.want) && v.takes(it.packed) })
 		if i < 0 {
-			if len(free) >= coming+most || !holds(size, it.want) {
-				left++
+			if len(vms) >= most || !holds(size, it.want) {
+				without = append(without, it.pod)
 				continue
 			}
-			free = append(free, maps.Clone(size))
-			i = len(free) - 1
+			vms = append(vms, vm{free: maps.Clone(size)})
+			i = len(vms) - 1
 		}
 		for name, n := range it.want {
-			free[i][name] -= n
+			vms[i].free[name] -= n
+		}
+		if apart {
+			vms[i].on = append(vms[i].on, it.packed)
 		}
 	}
-	return len(free) - coming, left
+	return vms, without
 }
 
 func holds(free, want map[corev1.ResourceName]int64) bool {

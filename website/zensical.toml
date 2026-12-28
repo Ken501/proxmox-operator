@@ -20,6 +20,7 @@ nav = [
   { "Concepts" = [
     { "How it works" = "concepts/overview.md" },
     { "CloudInitConfig" = "concepts/cloudinitconfig.md" },
+    { "VMTemplate" = "concepts/vmtemplate.md" },
     { "VMNodePool" = "concepts/vmnodepool.md" },
     { "HostConfig" = "concepts/hostconfig.md" },
   ] },

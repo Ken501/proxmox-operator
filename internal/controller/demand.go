@@ -73,7 +73,13 @@ type candidate struct {
 	// ready are the nodes of its VMs that have been Ready for nodeSettle.
 	ready  []*corev1.Node
 	coming int // VMs that will have such a node, also the ones not created yet
-	room   int // how many more VMs the limits allow
+	begun  int // those of them that exist in Proxmox, or are being created
+	// full is set when no Proxmox node has been able to take another VM for a while, or when
+	// the pool's VMs fail.
+	full bool
+	// stuck are VMs that should have joined long ago.
+	stuck []string
+	room  int // how many more VMs the limits allow
 }
 
 // demand raises the number of VMs the node pool should have when pending pods need more. The
@@ -84,6 +90,9 @@ func (p *pass) demand(ctx context.Context) {
 		return
 	}
 	np := p.nodePool
+	if !scalesForPods(np) || np.Status.ObservedGeneration != np.Generation {
+		np.Status.CreateFailures = nil // a new spec may work
+	}
 	if !scalesForPods(np) {
 		np.Status.DesiredReplicas, np.Status.NodeOffer = 0, nil
 		p.keepAll(ctx)
@@ -145,23 +154,30 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	if err != nil {
 		return metav1.Condition{}, err
 	}
+	for _, c := range pools {
+		if c.pool.Name == np.Name {
+			p.stuck = c.stuck
+		}
+	}
 	var own *candidate
 	var mine []*corev1.Pod
 	left := map[*corev1.Pod]string{}
 	volumes := p.volumes(ctx)
+	var rest []*corev1.Pod
 	for _, pod := range pods {
 		if node := p.reopened(ctx, pools, pod, volumes); node != "" {
 			left[pod] = fmt.Sprintf("node %s was about to be removed because it was empty, and stays for it", node)
 			continue
 		}
-		c, why := choose(pools, pod, volumes)
-		switch {
-		case c == nil:
-			left[pod] = why
-		case c.pool.Name == np.Name:
+		rest = append(rest, pod)
+	}
+	chosen, moved := assign(pools, rest, volumes, left)
+	for _, pod := range rest {
+		if c := chosen[pod]; c != nil && c.pool.Name == np.Name {
 			own, mine = c, append(mine, pod)
 		}
 	}
+	p.outside = moved[np.Name]
 	if len(mine) > 0 {
 		if mine, err = p.withoutPlace(ctx, own, mine, volumes, left); err != nil {
 			return metav1.Condition{}, err
@@ -186,7 +202,7 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	}
 
 	if vms > 0 {
-		p.triedFor(mine, own.coming == 0)
+		p.tryPods, p.tryAgain = mine, own.coming == 0
 		np.Status.DesiredReplicas += int32(vms)
 		text := fmt.Sprintf("adding %d VM(s) for %d pending pod(s), such as %s/%s", vms, len(mine), mine[0].Namespace, mine[0].Name)
 		ctrl.LoggerFrom(ctx).Info(text, "reason", "ScalingUp", "desiredReplicas", np.Status.DesiredReplicas)
@@ -325,11 +341,16 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 		c.shape.Offer = o.Allocatable
 	}
 	lost := 0
+	var old []v1alpha1.VMStatus // without a node, for too long
+	var joined time.Time        // when the newest VM with a working node was created
 	for _, i := range activeVMs(np.Status.VMs) {
 		at := slices.IndexFunc(nodes, func(n corev1.Node) bool {
 			return n.Name == np.Status.VMs[i].Name && n.Labels[nodePoolLabel] == np.Name
 		})
 		if at < 0 {
+			if e := np.Status.VMs[i]; p.now().Sub(createdAt(e, p.now())) >= p.joinPatience() {
+				old = append(old, e)
+			}
 			continue
 		}
 		node := &nodes[at]
@@ -341,10 +362,22 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 		}
 		if p.now().Sub(readySince(node)) >= nodeSettle {
 			c.ready = append(c.ready, node)
+			if at := createdAt(np.Status.VMs[i], p.now()); at.After(joined) {
+				joined = at
+			}
+		}
+	}
+	for _, e := range old {
+		if createdAt(e, p.now()).Before(joined) {
+			lost++ // only this one failed: a later one works
+		} else {
+			c.stuck = append(c.stuck, e.Name)
 		}
 	}
 	c.node = c.shape.Node()
 	c.coming = max(0, target(np)-len(c.ready)-lost)
+	c.begun = min(c.coming, max(0, len(activeVMs(np.Status.VMs))-len(c.ready)-lost-len(c.stuck)))
+	c.full = p.outOfRoom(np) || p.failing(np) || len(c.stuck) > 0
 	c.room = room(np, p.nodes)
 	return c
 }
@@ -414,12 +447,12 @@ func choose(pools []*candidate, pod *corev1.Pod, volumes fit.Volumes) (*candidat
 // pod fits and waits all the same, the scheduler has a reason that the operator doesn't know,
 // and another VM of the same kind wouldn't help either. These pods go to left.
 func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Pod, volumes fit.Volumes, left map[*corev1.Pod]string) ([]*corev1.Pod, error) {
-	free := make([]*corev1.Node, len(c.ready))
+	free, there := make([]*corev1.Node, len(c.ready)), make([][]corev1.Pod, len(c.ready))
 	errs := make([]error, len(c.ready))
 	inParallel(len(c.ready), func(i int) {
 		var on corev1.PodList
 		errs[i] = p.Reader.List(ctx, &on, client.MatchingFields{"spec.nodeName": c.ready[i].Name})
-		free[i] = fit.Free(open(c.ready[i]), on.Items)
+		free[i], there[i] = fit.Free(open(c.ready[i]), on.Items), on.Items
 	})
 	for i, err := range errs {
 		if err != nil {
@@ -428,7 +461,13 @@ func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Po
 	}
 	var without []*corev1.Pod
 	for _, pod := range pods {
-		i := slices.IndexFunc(free, func(n *corev1.Node) bool { return c.shape.Judge(n, pod, volumes) == nil })
+		i := -1
+		for at, n := range free {
+			if c.shape.Judge(n, pod, volumes) == nil && fit.Apart(pod, there[at]) == nil {
+				i = at
+				break
+			}
+		}
 		if i < 0 {
 			without = append(without, pod)
 			continue

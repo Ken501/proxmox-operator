@@ -13,7 +13,30 @@ CloudInitConfig and HostConfig.
 - [CloudInitConfig](#cloudinitconfig)
 - [HostConfig](#hostconfig)
 - [VMNodePool](#vmnodepool)
+- [VMTemplate](#vmtemplate)
 
+
+
+#### BuiltTemplate
+
+
+
+BuiltTemplate is a template that the operator builds, or has built, on a node.
+
+
+
+_Appears in:_
+- [VMTemplateStatus](#vmtemplatestatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `node` _string_ | Node is the Proxmox node. |  |  |
+| `vmid` _integer_ | VMID of the template, once it has one. |  | Optional: \{\} <br /> |
+| `checksum` _string_ | Checksum of the image it's built from. |  |  |
+| `phase` _[TemplatePhase](#templatephase)_ | Phase says how far it is. |  | Enum: [Downloading Importing Converting Ready Failed Deleting] <br /> |
+| `task` _string_ | Task is the Proxmox task that is running for it. |  | Optional: \{\} <br /> |
+| `message` _string_ | Message explains the phase, for example why the build failed. |  | Optional: \{\} <br /> |
+| `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | Since is when the phase began. |  | Optional: \{\} <br /> |
 
 
 #### CloudInitConfig
@@ -113,6 +136,25 @@ _Appears in:_
 | --- | --- |
 | `WhenEmpty` | WhenEmpty removes nodes that run nothing.<br /> |
 | `WhenEmptyOrUnderutilized` | WhenEmptyOrUnderutilized also removes nodes whose pods all have room on other nodes.<br /> |
+
+
+#### CreateFailures
+
+
+
+CreateFailures says that VMs of a pool couldn't be created.
+
+
+
+_Appears in:_
+- [VMNodePoolStatus](#vmnodepoolstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `count` _integer_ | Count is how many times in a row it failed. VMs created together count once. |  |  |
+| `lastTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | LastTime is when it last failed. |  |  |
+| `avoidUntil` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | AvoidUntil is until when pending pods go to other pools, if one fits. It is set after<br />three failures. |  | Optional: \{\} <br /> |
+| `message` _string_ | Message is the last error. |  | Optional: \{\} <br /> |
 
 
 #### Disruption
@@ -605,6 +647,46 @@ _Appears in:_
 | `pendingPods` _boolean_ | PendingPods adds VMs for pods that the scheduler finds no node for, when they would<br />fit on a VM of this pool. It needs Limits.MaxVMs, a HostConfig that joins the VMs to<br />Kubernetes, and the Helm value `scaleForPendingPods`. Disruption says when the<br />VMs go again. |  | Optional: \{\} <br /> |
 
 
+#### TemplateImage
+
+
+
+TemplateImage is a disk image on a web server.
+
+
+
+_Appears in:_
+- [VMTemplateSpec](#vmtemplatespec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `url` _string_ | URL of the image. A Proxmox node downloads it. |  | MaxLength: 2048 <br />Pattern: `^https://[^\s/?#@]+/\S+$` <br /> |
+| `checksum` _string_ | Checksum of the image, `sha256:` or `sha512:` and the hexadecimal digits. An image that<br />doesn't match is never used. |  | Pattern: `^(sha256:[0-9a-f]\{64\}\|sha512:[0-9a-f]\{128\})$` <br /> |
+| `format` _string_ | Format of the image. Most cloud images are qcow2, also when they are called `.img`. | qcow2 | Enum: [qcow2 raw vmdk] <br />Optional: \{\} <br /> |
+
+
+#### TemplatePhase
+
+_Underlying type:_ _string_
+
+TemplatePhase says how far the template on one node is.
+
+_Validation:_
+- Enum: [Downloading Importing Converting Ready Failed Deleting]
+
+_Appears in:_
+- [BuiltTemplate](#builttemplate)
+
+| Field | Description |
+| --- | --- |
+| `Downloading` |  |
+| `Importing` |  |
+| `Converting` |  |
+| `Ready` |  |
+| `Failed` |  |
+| `Deleting` |  |
+
+
 #### TemplateRef
 
 
@@ -693,6 +775,7 @@ _Appears in:_
 | `replicas` _integer_ | Replicas is the number of VMs in the pool: the operator creates and deletes VMs<br />until it has exactly this many. With Scaling, it is the smallest number. | 0 | Minimum: 0 <br />Optional: \{\} <br /> |
 | `vmNames` _string array_ | VMNames are names for the pool's VMs, for example `worker-4`. A new VM takes the<br />first name in the list that no VM has; when all are taken, it gets a generated<br />name. A VM keeps its name for life: changing the list only affects new VMs. |  | MaxItems: 200 <br />items:MaxLength: 63 <br />items:Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br />Optional: \{\} <br /> |
 | `vmNamePrefix` _string_ | VMNamePrefix starts the generated names, which are the prefix, `-` and five<br />random characters: `worker` gives `worker-7xk2p`. Defaults to the VMNodePool's<br />name. Changing it only affects new VMs. |  | MaxLength: 57 <br />Pattern: `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` <br />Optional: \{\} <br /> |
+| `vmNameTemplate` _string_ | VMNameTemplate makes the generated names from what is known about a VM, for example<br />`\{proxmoxNode\}-worker-\{random\}`. The placeholders are `\{pool\}`, `\{config\}`, `\{cpu\}`,<br />`\{memory\}` (in MiB), `\{random\}`, `\{proxmoxNode\}`, `\{vmid\}` and `\{ip\}`. It needs<br />`\{random\}`, `\{vmid\}` or `\{ip\}`, so that no two VMs get the same name. With `\{ip\}`, a VM<br />gets its name at its first boot. Use it instead of VMNamePrefix.<br />Changing it only affects new VMs. |  | MaxLength: 150 <br />Pattern: `^([a-z0-9]\|\\{(pool\|config\|cpu\|memory\|random\|proxmoxNode\|vmid\|ip)\\})(([-a-z0-9]\|\\{(pool\|config\|cpu\|memory\|random\|proxmoxNode\|vmid\|ip)\\})*([a-z0-9]\|\\{(pool\|config\|cpu\|memory\|random\|proxmoxNode\|vmid\|ip)\\}))?$` <br />Optional: \{\} <br /> |
 | `limits` _[Limits](#limits)_ | Limits cap the pool's total size. The operator never creates a VM that would<br />take the pool over any of them. |  | Optional: \{\} <br /> |
 | `scaling` _[Scaling](#scaling)_ | Scaling adds VMs beyond Replicas, up to Limits. |  | Optional: \{\} <br /> |
 | `vm` _[VMSpec](#vmspec)_ | VM is the size of every VM in the pool. |  |  |
@@ -719,8 +802,9 @@ _Appears in:_
 | `desiredReplicas` _integer_ | DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or<br />more when pending pods needed them. |  | Optional: \{\} <br /> |
 | `resources` _[PoolResources](#poolresources)_ | Resources are the resources the pool's VMs have in total; Limits are checked<br />against them. |  | Optional: \{\} <br /> |
 | `nodeOffer` _[NodeOffer](#nodeoffer)_ | NodeOffer is what the pool's Kubernetes nodes have offered to pods. With Scaling, it tells<br />what a new VM will offer, also while the pool has none. |  | Optional: \{\} <br /> |
+| `createFailures` _[CreateFailures](#createfailures)_ | CreateFailures exists with Scaling, from a VM that couldn't be created until one is<br />Ready or the spec changes. |  | Optional: \{\} <br /> |
 | `vms` _[VMStatus](#vmstatus) array_ | VMs are the pool's VMs. |  | Optional: \{\} <br /> |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does, and `OutOfRoom` that no Proxmox node can take another VM. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
 
 
@@ -780,6 +864,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `name` _string_ | Name of the VM in Proxmox. It is also the hostname and, when the VM joins<br />Kubernetes, the node name. |  |  |
+| `initialName` _string_ | InitialName is the name the VM was created with, when it got another one at its first<br />boot, see VMNameTemplate. Its cloud-init ISO is named after it. |  | Optional: \{\} <br /> |
 | `vmid` _integer_ | VMID of the VM in Proxmox. |  |  |
 | `node` _string_ | Node is the Proxmox node the VM runs on. |  |  |
 | `phase` _[VMPhase](#vmphase)_ | Phase is where the VM is in its life. |  | Enum: [Creating Starting Joining Ready Deleting Failed] <br /> |
@@ -793,5 +878,63 @@ _Appears in:_
 | `emptySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | EmptySince is since when the VM's Kubernetes node has run nothing but DaemonSet pods,<br />in pools whose empty nodes are removed. |  | Optional: \{\} <br /> |
 | `underusedSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnderusedSince is since when all pods on the VM's Kubernetes node have had room on other<br />nodes, in pools whose underused nodes are removed. |  | Optional: \{\} <br /> |
 | `message` _string_ | Message explains the phase, for example why the VM failed. |  | Optional: \{\} <br /> |
+
+
+#### VMTemplate
+
+
+
+VMTemplate is a Proxmox VM template that the operator builds from a cloud image. In Proxmox,
+the template has the VMTemplate's name, so CloudInitConfigs select it with `template.name`.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `pvekit.dev/v1alpha1` | | |
+| `kind` _string_ | `VMTemplate` | | |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  |  |
+| `spec` _[VMTemplateSpec](#vmtemplatespec)_ |  |  |  |
+| `status` _[VMTemplateStatus](#vmtemplatestatus)_ |  |  |  |
+
+
+#### VMTemplateSpec
+
+
+
+VMTemplateSpec describes a Proxmox VM template that the operator builds from a
+distribution's cloud image.
+
+
+
+_Appears in:_
+- [VMTemplate](#vmtemplate)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `image` _[TemplateImage](#templateimage)_ | Image is the cloud image. Another checksum builds a new template, which replaces<br />the old one once it's done. |  |  |
+| `storage` _string_ | Storage is the Proxmox storage for the template's disk. It must allow the `images`<br />content type. It can't be changed: create another VMTemplate instead. |  | MaxLength: 100 <br />Pattern: `^[a-zA-Z][a-zA-Z0-9_.-]*[a-zA-Z0-9]$` <br /> |
+| `imageStorage` _string_ | ImageStorage is the Proxmox storage that nodes download the image to. It must allow<br />the `import` content type. The image is deleted once the templates are built, if the<br />token may delete on the storage. |  | MaxLength: 100 <br />Pattern: `^[a-zA-Z][a-zA-Z0-9_.-]*[a-zA-Z0-9]$` <br /> |
+| `nodes` _string array_ | Nodes are the Proxmox nodes that get a template. When unset, one node does if Storage is<br />shared, and every node that has Storage does if it isn't. |  | MaxItems: 64 <br />MinItems: 1 <br />items:MaxLength: 63 <br />items:MinLength: 1 <br />Optional: \{\} <br /> |
+
+
+#### VMTemplateStatus
+
+
+
+VMTemplateStatus is the observed state of a VMTemplate.
+
+
+
+_Appears in:_
+- [VMTemplate](#vmtemplate)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `templates` _[BuiltTemplate](#builttemplate) array_ | Templates are the templates in Proxmox, also older ones that are about to go. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the state. `Ready` is true when every node has a template of the<br />current image. |  | Optional: \{\} <br /> |
+| `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
 
 

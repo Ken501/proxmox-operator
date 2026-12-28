@@ -88,12 +88,14 @@ How many VMs the pool always has. Default `0`.
 
 `kubectl scale` changes it.
 
-### `vmNames` and `vmNamePrefix`
+### `vmNames`, `vmNamePrefix` and `vmNameTemplate`
 
 A VM's name is also its hostname and, when it joins Kubernetes, its node name. By default
 it's the node pool's name and five random characters, such as `workers-7xk2p`.
 
 - `vmNamePrefix` replaces the first part: `vmNamePrefix: worker` gives `worker-7xk2p`.
+- `vmNameTemplate` makes the whole name from what is known about the VM, see below. Set only one of
+  the two.
 - `vmNames` lists exact names. A new VM takes the first one that no VM of the operator has.
   When all are taken, it gets a generated name.
 
@@ -104,11 +106,59 @@ spec:
   vmNamePrefix: worker
 ```
 
-Both only affect new VMs: a VM keeps its name for life. When a VM with a name from the list
+They only affect new VMs: a VM keeps its name for life. When a VM with a name from the list
 is deleted, the VM that replaces it takes the name again. Names must be DNS labels, and
 listed ones are at most 63 characters. Don't list the name of a machine the operator doesn't
 manage: two hosts would have the same name, and `kubeadm join` fails while a node with that
 name is Ready.
+
+A template can contain lower-case letters, digits, `-` and these placeholders:
+
+| Placeholder | Value | Example |
+|---|---|---|
+| `{random}` | five random characters | `7xk2p` |
+| `{vmid}` | the VM's ID in Proxmox | `112` |
+| `{ip}` | the VM's address at its first boot, see below | `192-0-2-15` |
+| `{proxmoxNode}` | the Proxmox node the VM is created on | `pve1` |
+| `{pool}` | the VMNodePool's name | `workers` |
+| `{config}` | the CloudInitConfig's name | `ubuntu` |
+| `{cpu}` | the VM's cores | `4` |
+| `{memory}` | the VM's memory in MiB | `8192` |
+
+| `vmNameTemplate` | A VM's name |
+|---|---|
+| `"{pool}-{random}"` | `workers-7xk2p`, as without a template |
+| `"{ip}-worker-{random}"` | `192-0-2-15-worker-7xk2p` |
+| `"{proxmoxNode}-worker-{random}"` | `pve1-worker-7xk2p` |
+| `"worker-{vmid}"` | `worker-112` |
+| `"{pool}-{cpu}c-{memory}m-{random}"` | `workers-4c-8192m-7xk2p` |
+
+- It needs `{random}`, `{vmid}` or `{ip}`, so that no two VMs get the same name. The VMID and the
+  address of a deleted VM can go to a new one, and its name with them. With `{random}` they don't.
+- In the values, capitals become lower case, and characters that a hostname can't have, such as
+  dots, become `-`.
+- A name has at most 63 characters. When a template makes a longer one, or without `{random}` one
+  that another VM has, no VM is created, and the `Ready` condition says why (`LimitReached`).
+- The name stays when a value changes, for example when the VM moves to another Proxmox node. The
+  [labels](#kubernetes) are kept up to date.
+
+With `{ip}`, a VM gets its name while it boots for the first time:
+
+1. It is created with `vm` and its VMID in place of the address: `vm112-worker-7xk2p`.
+2. At its first boot it sets its host name, with the address of its first network interface, IPv4
+   if it has one.
+3. The operator checks that the name fits the address, and renames the VM in Proxmox and in
+   `status.vms`. `initialName` keeps the first name, which the cloud-init ISO has.
+4. Then the VM is `Ready`, and a HostConfig can join it to Kubernetes under its final name.
+
+- The name stays when the address changes, because a Kubernetes node can't be renamed. If your DHCP
+  server gives a VM another address later, the name shows the old one. `status.vms` and
+  `kubectl get nodes -o wide` show the current one.
+- Dots and colons become `-`. An address counts as 39 characters for the limit of 63, because an
+  IPv6 address can be that long. That leaves 24 for the rest.
+- The image needs `ip`, `awk` and `hostnamectl`, which the usual cloud images have.
+- A VM that doesn't change its host name doesn't become `Ready`; `message` in `status.vms` says so.
+- Names in `vmNames` are used as they are.
 
 ### `limits`
 
@@ -284,6 +334,29 @@ don't have them. The hash is keyed with the
 [Secret `proxmox-operator-hash-key`](hostconfig.md#how-a-run-works): with a new key, new VMs get
 another hash for the same configuration.
 
+#### Everything known about a VM
+
+Where to find each value, and whether you can use it in a name:
+
+| Value | In a name | On the Kubernetes node | In `status.vms` | Changes later |
+|---|---|---|---|---|
+| name | | the node's name | `name`, `nodeName` | no |
+| VMID | `{vmid}` | label `pvekit.dev/vmid` | `vmid` | no |
+| Proxmox node | `{proxmoxNode}` | label `pvekit.dev/proxmox-node` | `node` | when the VM moves |
+| node pool | `{pool}` | label `pvekit.dev/vmnodepool` | | no |
+| CloudInitConfig | `{config}` | label `pvekit.dev/cloudinitconfig` | | when the pool gets another one |
+| cores | `{cpu}` | label `pvekit.dev/cpu` | | when changed in Proxmox |
+| memory in MiB | `{memory}` | label `pvekit.dev/memory` | | when changed in Proxmox |
+| IP addresses | `{ip}`, the first one | `status.addresses` | `addresses` | with DHCP |
+| role | | label `node-role.kubernetes.io/<role>` | | with `kubernetes.role` |
+| template | | annotation `pvekit.dev/template` | | no |
+| configuration hash | | annotation `pvekit.dev/config-hash` | | no |
+| operator version that created it | | annotation `pvekit.dev/created-by` | | no |
+| phase, and why | | | `phase`, `message` | yes |
+| created, last started | | | `createdAt`, `startedAt` | `startedAt` |
+
+`kubectl get vmnodepool workers -o yaml` shows `status.vms`.
+
 To spread an application over the Proxmox nodes, so that it survives the loss of one:
 
 ```yaml
@@ -378,15 +451,19 @@ whether a new VM of a pool would take it:
   from the pool's nodes, and kept in `status.nodeOffer` when they are gone. Before the first
   one, it's estimated on the low side: about 10% and 100 MiB of the memory are left out.
 
+Pods with a required anti-affinity over `kubernetes.io/hostname`, such as replicas that must never share a
+node, each count on a VM of their own.
+
 Then it packs the pods onto as few VMs as possible, counts the VMs that are still on their way,
 and adds the rest within `limits`. A VM whose node has been `NotReady` for 5 minutes no longer
 counts as on its way, so that its pods get another one. When several pools fit, the one with the smallest VMs
-gets the pod.
+gets the pod. When Proxmox has no room for a VM of that pool, [another one](#when-there-is-no-room)
+takes over.
 
 **No VM is added** for a pod when the operator can't tell that it would help:
 
-- with required pod affinity or anti-affinity, topology spread with `DoNotSchedule`, host ports,
-  resource claims, generic ephemeral volumes, or a claim that isn't bound yet;
+- with required pod affinity, required anti-affinity over anything but `kubernetes.io/hostname` or with a
+  `namespaceSelector`, topology spread with `DoNotSchedule`, host ports, resource claims, generic ephemeral volumes, or a claim that isn't bound yet;
 - when it selects nodes by host name, `pvekit.dev/proxmox-node` or `pvekit.dev/vmid`;
 - when there is room for it on a node of the pool already: the scheduler then has another
   reason, and one more VM of the same kind wouldn't change it.
@@ -401,6 +478,38 @@ An event on the pod says why (`kubectl describe pod`), and so does the condition
 How long it takes depends on your storage and on the HostConfig: a VM is cloned, boots, is
 configured and joins. A HostConfig has one run at a time, so VMs that boot during a run join
 with the next one.
+
+### When there is no room
+
+When no Proxmox node can take another VM of a pool, because of
+[`placement`](#placement) or because its Proxmox nodes are offline, the pool has the condition
+`OutOfRoom`, with the reason for each node. After a minute, its pending pods go to the next pool that
+fits, such as one with larger VMs or on other Proxmox nodes.
+
+- VMs of the first pool that are being created already keep the pods they have a place for. Only the
+  others go elsewhere.
+- Pods that fit no other pool wait until there is room.
+- The operator looks for room about once a minute. When it is back, the pool gets new pods
+  again. Pods that already get a VM of another pool stay with it, so there is no second VM for
+  them. If that VM doesn't help within 30 minutes, the first pool takes them back.
+
+You don't have to turn this on: it needs two pools with `pendingPods` that both take the pod. To keep a
+pod on one pool, let it select that pool's label `pvekit.dev/vmnodepool`. Reaching a pool's `limits`
+isn't a lack of room: once the pool has all the VMs it may have, other pools take the next pods anyway.
+
+### When VMs fail
+
+Pending pods also go to the next pool that fits when the VMs of the first one don't work:
+
+- **VMs can't be created**, for example because the storage is full, three times in a row. After 30 minutes,
+  the pool gets pods again, and with another failure they go elsewhere for the next 30 minutes. A change of
+  its `spec` ends this at once.
+- **A VM has no Kubernetes node** after twice the Helm value `vmReadyTimeout`, so an hour by default, and no
+  newer VM of the pool has one. This lasts until it joins or is deleted. Its HostConfig says what is wrong. On
+  storage so slow that VMs need longer, raise `vmReadyTimeout`.
+
+`ScalingForPendingPods` then has the reason `VMsFail` and says what happened. Pods that fit no other pool stay,
+and the operator keeps trying to create VMs for them, at most every 10 minutes.
 
 ### Empty nodes
 
@@ -633,12 +742,15 @@ the pool's totals, which `limits` are checked against.
 | `Ready` | False | `Paused` | it is [paused](../operations.md#pausing); the rest of the message says how it is otherwise |
 | `Ready` | Unknown | `ProxmoxError` | the API couldn't be reached; retried with backoff |
 | `ScalingForPendingPods` | True | `Active` | the pool adds VMs for pending pods; the message says what is going on |
-| `ScalingForPendingPods` | False | `LimitReached` | pending pods need more VMs than `limits` allow |
+| `ScalingForPendingPods` | False | `LimitReached` | pending pods need more VMs than `limits` allow, or VMs can't be created now; the message says why |
+| `ScalingForPendingPods` | False | `VMsFail` | VMs can't be created or don't join, so pods go to [other pools](#when-vms-fail) that fit; the message says why |
 | `ScalingForPendingPods` | False | `NotAllowed` | the Helm value `scaleForPendingPods` is off |
 | `ScalingForPendingPods` | False | `NotJoined` | no HostConfig joins the pool's VMs to Kubernetes, or it is paused |
 | `ScalingForPendingPods` | Unknown | `ReadError` | pods or nodes couldn't be read; tried again |
+| `OutOfRoom` | True | `NoRoom` | no Proxmox node can take another VM of the pool; the message says why for each |
+| `OutOfRoom` | True | `PodsElsewhere` | there is room again, and the pods that wait get VMs of the pools in the message |
 
-`ScalingForPendingPods` only exists with `scaling.pendingPods`.
+`ScalingForPendingPods` only exists with `scaling.pendingPods`, and `OutOfRoom` only while it is true.
 
 A message names the first ten VMs at most and says how many more there are. `status.vms` has
 the `message` of each VM.
@@ -650,6 +762,8 @@ The API server rejects a VMNodePool when:
 - its name isn't a DNS label of at most 57 characters;
 - `cloudInitConfigRef.name` is empty;
 - a name in `vmNames`, or `vmNamePrefix`, isn't a DNS label, or `vmNames` repeats one;
+- `vmNameTemplate` has an unknown placeholder or none of `{random}`, `{vmid}` and `{ip}`, or is set
+  together with `vmNamePrefix`;
 - `replicas` is negative or above `limits.maxVMs`;
 - `scaling.pendingPods` is `true` without `limits.maxVMs`;
 - `vm.cores` is outside 1–512;

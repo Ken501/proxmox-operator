@@ -209,43 +209,53 @@ func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostC
 	return r.summarize(ctx, hc)
 }
 
+// poolHosts adds the VMs of the node pool that hc refers to.
+func (r *HostConfigReconciler) poolHosts(ctx context.Context, hc *v1alpha1.HostConfig, in *inputs) error {
+	ref := hc.Spec.VMNodePoolRef
+	if ref == nil {
+		return nil
+	}
+	var pool v1alpha1.VMNodePool
+	if err := r.Get(ctx, types.NamespacedName{Name: ref.Name}, &pool); apierrors.IsNotFound(err) {
+		return problemf(v1alpha1.ReasonVMNodePoolNotFound, "VMNodePool %q doesn't exist", ref.Name)
+	} else if err != nil {
+		return err
+	}
+	in.pool = &pool
+	for _, vm := range pool.Status.VMs {
+		// A VM that replaced one of the same name (vmNames) was never configured.
+		hc.Status.Hosts = slices.DeleteFunc(hc.Status.Hosts, func(h v1alpha1.HostStatus) bool {
+			return h.Name == vm.Name && h.LastRunTime != nil && vm.CreatedAt != nil && h.LastRunTime.Before(vm.CreatedAt)
+		})
+		known := slices.ContainsFunc(hc.Status.Hosts, func(h v1alpha1.HostStatus) bool { return h.Name == vm.Name })
+		if vm.Phase == v1alpha1.VMPhaseDeleting || len(vm.Addresses) == 0 {
+			continue
+		}
+		if ready := vm.Phase == v1alpha1.VMPhaseReady; ready || known {
+			in.keyless[vm.Name] = ready && len(vm.HostKeys) == 0 && vm.HostKeysMessage == ""
+			in.down[vm.Name] = !ready || in.keyless[vm.Name]
+			address := vm.Addresses[0]
+			// Keep the known address while the VM still has it: others may come and go
+			for _, h := range hc.Status.Hosts {
+				if h.Name == vm.Name && slices.Contains(vm.Addresses, h.Address) {
+					address = h.Address
+				}
+			}
+			labels := vmLabels(&pool, vm, pool.Spec.VM.Cores, mib(pool.Spec.VM.Memory))
+			in.hosts = append(in.hosts, ansible.Host{Name: vm.Name, Address: address, Port: 22, Labels: formatLabels(labels), InstanceID: initialName(vm), HostKeys: vm.HostKeys})
+		}
+	}
+	return nil
+}
+
 // resolve reads what hc refers to: its hosts, playbooks and Secrets.
 func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostConfig) (*inputs, error) {
 	in := &inputs{down: map[string]bool{}, keyless: map[string]bool{}}
 	for _, h := range hc.Spec.Hosts {
 		in.hosts = append(in.hosts, ansible.Host{Name: h.Name, Address: h.Address, Port: h.Port})
 	}
-	if ref := hc.Spec.VMNodePoolRef; ref != nil {
-		var pool v1alpha1.VMNodePool
-		if err := r.Get(ctx, types.NamespacedName{Name: ref.Name}, &pool); apierrors.IsNotFound(err) {
-			return nil, problemf(v1alpha1.ReasonVMNodePoolNotFound, "VMNodePool %q doesn't exist", ref.Name)
-		} else if err != nil {
-			return nil, err
-		}
-		in.pool = &pool
-		for _, vm := range pool.Status.VMs {
-			// A VM that replaced one of the same name (vmNames) was never configured.
-			hc.Status.Hosts = slices.DeleteFunc(hc.Status.Hosts, func(h v1alpha1.HostStatus) bool {
-				return h.Name == vm.Name && h.LastRunTime != nil && vm.CreatedAt != nil && h.LastRunTime.Before(vm.CreatedAt)
-			})
-			known := slices.ContainsFunc(hc.Status.Hosts, func(h v1alpha1.HostStatus) bool { return h.Name == vm.Name })
-			if vm.Phase == v1alpha1.VMPhaseDeleting || len(vm.Addresses) == 0 {
-				continue
-			}
-			if ready := vm.Phase == v1alpha1.VMPhaseReady; ready || known {
-				in.keyless[vm.Name] = ready && len(vm.HostKeys) == 0 && vm.HostKeysMessage == ""
-				in.down[vm.Name] = !ready || in.keyless[vm.Name]
-				address := vm.Addresses[0]
-				// Keep the known address while the VM still has it: others may come and go
-				for _, h := range hc.Status.Hosts {
-					if h.Name == vm.Name && slices.Contains(vm.Addresses, h.Address) {
-						address = h.Address
-					}
-				}
-				labels := vmLabels(&pool, vm, pool.Spec.VM.Cores, mib(pool.Spec.VM.Memory))
-				in.hosts = append(in.hosts, ansible.Host{Name: vm.Name, Address: address, Port: 22, Labels: formatLabels(labels), InstanceID: vm.Name, HostKeys: vm.HostKeys})
-			}
-		}
+	if err := r.poolHosts(ctx, hc, in); err != nil {
+		return nil, err
 	}
 
 	if _, err := r.secretKey(ctx, hc.Spec.SSH.PrivateKeySecretRef.Name, sshKeyOf(hc)); err != nil {
