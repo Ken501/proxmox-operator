@@ -522,6 +522,24 @@ _Appears in:_
 
 
 
+#### OutdatedReason
+
+_Underlying type:_ _string_
+
+OutdatedReason is what a VM was built from that has changed since.
+
+_Validation:_
+- Enum: [Configuration Template]
+
+_Appears in:_
+- [VMStatus](#vmstatus)
+
+| Field | Description |
+| --- | --- |
+| `Configuration` | OutdatedConfiguration means the VMNodePool's `vm` or the CloudInitConfig changed.<br /> |
+| `Template` | OutdatedTemplate means new VMs are cloned from another template.<br /> |
+
+
 #### Placement
 
 
@@ -818,6 +836,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `replicas` _integer_ | Replicas is the number of VMs in the pool, in any phase. |  | Optional: \{\} <br /> |
 | `readyReplicas` _integer_ | ReadyReplicas is the number of VMs in the Ready phase. |  | Optional: \{\} <br /> |
+| `outdatedVMs` _integer_ | OutdatedVMs is the number of VMs that were built from an older configuration or template. |  | Optional: \{\} <br /> |
 | `desiredReplicas` _integer_ | DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or<br />more when pending pods needed them. |  | Optional: \{\} <br /> |
 | `plannedVMs` _[PlannedVMs](#plannedvms) array_ | PlannedVMs are the VMs to create for pending pods, when Scaling has Sizes. |  | Optional: \{\} <br /> |
 | `resources` _[PoolResources](#poolresources)_ | Resources are the resources the pool's VMs have in total; Limits are checked<br />against them. |  | Optional: \{\} <br /> |
@@ -918,6 +937,7 @@ _Appears in:_
 | `drainStartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | DrainStartedAt is when the operator began to drain the VM's Kubernetes node. |  | Optional: \{\} <br /> |
 | `emptySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | EmptySince is since when the VM's Kubernetes node has run nothing but DaemonSet pods,<br />in pools whose empty nodes are removed. |  | Optional: \{\} <br /> |
 | `underusedSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnderusedSince is since when all pods on the VM's Kubernetes node have had room on other<br />nodes, in pools whose underused nodes are removed. |  | Optional: \{\} <br /> |
+| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. The operator leaves such VMs as they are. |  | Enum: [Configuration Template] <br />Optional: \{\} <br /> |
 | `message` _string_ | Message explains the phase, for example why the VM failed. |  | Optional: \{\} <br /> |
 
 

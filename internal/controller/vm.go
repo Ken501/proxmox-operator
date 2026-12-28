@@ -138,7 +138,7 @@ func description(clusterID, nodePool string, origin map[string]string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Managed by proxmox-operator. Don't edit or delete this VM by hand: change or delete the VMNodePool.\n\n%s: %s\n%s: %s\n",
 		descCluster, clusterID, descNodePool, nodePool)
-	for _, key := range originKeys {
+	for _, key := range append(slices.Clone(originKeys), descHashKey) {
 		if v := origin[key]; v != "" {
 			fmt.Fprintf(&b, "%s: %s\n", key, v)
 		}

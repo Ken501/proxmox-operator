@@ -225,6 +225,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		base = nodePool.DeepCopy()
 	}
 	p.progress(ctx)
+	p.markOutdated(ctx)
 	p.labelNodes(ctx)
 	p.setConditions(configCond, p.readyCondition())
 
