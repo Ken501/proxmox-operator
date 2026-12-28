@@ -132,7 +132,7 @@ func main() {
 		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
 			&batchv1.Job{}: {Namespaces: map[string]cache.Config{namespace: {}}},
 			// Only read with --scale-for-pending-pods, and then only pods without a node.
-			&corev1.Pod{}: {Field: fields.OneTermEqualSelector("spec.nodeName", ""), Transform: cache.TransformStripManagedFields()},
+			&corev1.Pod{}: {Field: fields.OneTermEqualSelector("spec.nodeName", ""), Transform: controller.SlimPod},
 		}},
 		Logger:                 quietHandover(ctx, ctrl.Log),
 		Scheme:                 scheme,
