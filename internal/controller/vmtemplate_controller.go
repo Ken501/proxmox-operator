@@ -626,9 +626,13 @@ func (p *templatePass) retire(ctx context.Context) error {
 // drop deletes a template that nothing uses any more.
 func (p *templatePass) drop(ctx context.Context, t *v1alpha1.BuiltTemplate) (bool, error) {
 	if t.Task == "" && t.VMID != 0 {
-		if creating, err := p.creating(ctx); err != nil || creating != "" {
-			t.Message = "waiting until VMNodePool " + creating + " has created its VMs"
+		creating, err := p.creating(ctx, t.VMID)
+		if err != nil {
 			return false, err
+		}
+		if creating != "" {
+			t.Message = "waiting until VMNodePool " + creating + " has created its VMs"
+			return false, nil
 		}
 	}
 	gone, err := p.discard(ctx, t)
@@ -642,18 +646,36 @@ func (p *templatePass) drop(ctx context.Context, t *v1alpha1.BuiltTemplate) (boo
 	return gone, err
 }
 
-// creating returns a VMNodePool that may be cloning a template right now, or "".
-func (p *templatePass) creating(ctx context.Context) (string, error) {
+// creating returns a VMNodePool that may be cloning the template vmid right now, or "".
+func (p *templatePass) creating(ctx context.Context, vmid int32) (string, error) {
+	var configs v1alpha1.CloudInitConfigList
+	if err := p.Reader.List(ctx, &configs); err != nil {
+		return "", fmt.Errorf("listing CloudInitConfigs: %w", err)
+	}
+	uses := map[string]bool{}
+	for _, c := range configs.Items {
+		// The status still has the template for a moment after the config selects another.
+		uses[c.Name] = p.selects(c) || slices.ContainsFunc(c.Status.Templates, func(t v1alpha1.TemplateRef) bool { return t.VMID == vmid })
+	}
 	var pools v1alpha1.VMNodePoolList
 	if err := p.Reader.List(ctx, &pools); err != nil {
 		return "", fmt.Errorf("listing VMNodePools: %w", err)
 	}
 	for _, np := range pools.Items {
-		if slices.ContainsFunc(np.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Phase == v1alpha1.VMPhaseCreating }) {
+		// A VM that is Creating for longer isn't being cloned any more, for example in a paused pool.
+		if uses[np.Spec.CloudInitConfigRef.Name] && slices.ContainsFunc(np.Status.VMs, func(e v1alpha1.VMStatus) bool {
+			return e.Phase == v1alpha1.VMPhaseCreating && p.now().Sub(createdAt(e, p.now())) < createTimeout
+		}) {
 			return np.Name, nil
 		}
 	}
 	return "", nil
+}
+
+// selects reports whether a CloudInitConfig selects one of the VMTemplate's templates.
+func (p *templatePass) selects(c v1alpha1.CloudInitConfig) bool {
+	sel := c.Spec.Template
+	return sel.Name == p.vmt.Name || sel.VMID != nil && p.owned[*sel.VMID].cfg != nil
 }
 
 // remove deletes everything of a VMTemplate that is being deleted, once no CloudInitConfig
@@ -664,8 +686,7 @@ func (p *templatePass) remove(ctx context.Context) (metav1.Condition, error) {
 		return metav1.Condition{}, fmt.Errorf("listing CloudInitConfigs: %w", err)
 	}
 	for _, c := range configs.Items {
-		sel := c.Spec.Template
-		if sel.Name == p.vmt.Name || sel.VMID != nil && p.owned[*sel.VMID].cfg != nil {
+		if p.selects(c) {
 			return notReady(v1alpha1.ReasonInUse, "CloudInitConfig %s uses the template: it's deleted once none does", c.Name), nil
 		}
 	}

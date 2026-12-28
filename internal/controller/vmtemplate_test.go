@@ -215,9 +215,20 @@ func TestTemplateNewImage(t *testing.T) {
 	}
 
 	// After an hour the old one goes, but not while a VM is being cloned.
-	pool := validVMNodePool("tpl-new-pool", "any")
+	cic := validCloudInitConfig("tpl-new-config")
+	cic.Spec.Template = v1alpha1.TemplateSelector{Name: "tpl-new"}
+	create(t, cic)
+	pool := validVMNodePool("tpl-new-pool", cic.Name)
 	create(t, pool)
-	pool.Status.VMs = []v1alpha1.VMStatus{{Name: "x", VMID: 5000, Phase: v1alpha1.VMPhaseCreating}}
+	started := metav1.NewTime(tt.now.Add(supersededFor))
+	pool.Status.VMs = []v1alpha1.VMStatus{{Name: "x", VMID: 5000, Phase: v1alpha1.VMPhaseCreating, CreatedAt: &started}}
+	// Other pools don't matter, whatever they do.
+	other := validVMNodePool("tpl-new-other", "any")
+	create(t, other)
+	other.Status.VMs = []v1alpha1.VMStatus{{Name: "y", VMID: 5001, Phase: v1alpha1.VMPhaseCreating, CreatedAt: &started}}
+	if err := k8sClient.Status().Update(context.Background(), other); err != nil {
+		t.Fatal(err)
+	}
 	if err := k8sClient.Status().Update(context.Background(), pool); err != nil {
 		t.Fatal(err)
 	}
@@ -226,10 +237,8 @@ func TestTemplateNewImage(t *testing.T) {
 	if tt.pve.vms[int(old)] == nil {
 		t.Fatal("the old template is gone while a VM is being cloned")
 	}
-	pool.Status.VMs = nil
-	if err := k8sClient.Status().Update(context.Background(), pool); err != nil {
-		t.Fatal(err)
-	}
+	// That clone ended long ago; the pool just didn't get to say so.
+	tt.now = tt.now.Add(createTimeout)
 	vmt = tt.pass(4)
 	tt.want(vmt, v1alpha1.ReasonReady)
 	if tt.pve.vms[int(old)] != nil || len(vmt.Status.Templates) != 1 || len(tt.built()) != 1 {
