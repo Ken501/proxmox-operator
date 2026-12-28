@@ -447,12 +447,12 @@ func choose(pools []*candidate, pod *corev1.Pod, volumes fit.Volumes) (*candidat
 // pod fits and waits all the same, the scheduler has a reason that the operator doesn't know,
 // and another VM of the same kind wouldn't help either. These pods go to left.
 func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Pod, volumes fit.Volumes, left map[*corev1.Pod]string) ([]*corev1.Pod, error) {
-	free := make([]*corev1.Node, len(c.ready))
+	free, there := make([]*corev1.Node, len(c.ready)), make([][]corev1.Pod, len(c.ready))
 	errs := make([]error, len(c.ready))
 	inParallel(len(c.ready), func(i int) {
 		var on corev1.PodList
 		errs[i] = p.Reader.List(ctx, &on, client.MatchingFields{"spec.nodeName": c.ready[i].Name})
-		free[i] = fit.Free(open(c.ready[i]), on.Items)
+		free[i], there[i] = fit.Free(open(c.ready[i]), on.Items), on.Items
 	})
 	for i, err := range errs {
 		if err != nil {
@@ -461,7 +461,13 @@ func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Po
 	}
 	var without []*corev1.Pod
 	for _, pod := range pods {
-		i := slices.IndexFunc(free, func(n *corev1.Node) bool { return c.shape.Judge(n, pod, volumes) == nil })
+		i := -1
+		for at, n := range free {
+			if c.shape.Judge(n, pod, volumes) == nil && fit.Apart(pod, there[at]) == nil {
+				i = at
+				break
+			}
+		}
 		if i < 0 {
 			without = append(without, pod)
 			continue

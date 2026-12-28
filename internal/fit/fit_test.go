@@ -96,7 +96,14 @@ func TestJudge(t *testing.T) {
 		"pod affinity": {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) {
 			p.Spec.Affinity = &corev1.Affinity{PodAffinity: &corev1.PodAffinity{RequiredDuringSchedulingIgnoredDuringExecution: term}}
 		}), want: "pod affinity"},
-		"pod anti-affinity": {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) {
+		"apart by host": {shape: shape(), pod: pod("1", "1Gi", apart("a"))},
+		"apart from a DaemonSet": {shape: shape(func(s *Shape) {
+			ds := appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "agent"}}
+			ds.Spec.Template.Labels = map[string]string{"app": "a"}
+			s.DaemonSets = []appsv1.DaemonSet{ds}
+		}), pod: pod("1", "1Gi", apart("a")), want: "DaemonSet default/agent"},
+		"pod anti-affinity by zone": {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) {
+			term := []corev1.PodAffinityTerm{{TopologyKey: corev1.LabelTopologyZone}}
 			p.Spec.Affinity = &corev1.Affinity{PodAntiAffinity: &corev1.PodAntiAffinity{RequiredDuringSchedulingIgnoredDuringExecution: term}}
 		}), want: "pod anti-affinity"},
 		"preferred anti-affinity": {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) {

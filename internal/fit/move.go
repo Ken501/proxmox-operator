@@ -32,6 +32,9 @@ func Movable(pod *corev1.Pod, emptyDir bool) error {
 			return fmt.Errorf("its volume %s is on the node", v.Name)
 		}
 	}
+	if len(antiAffinity(pod)) > 0 {
+		return errors.New("moving pods with required pod anti-affinity isn't supported")
+	}
 	return Shape{}.judgeable(pod)
 }
 
@@ -72,8 +75,7 @@ func keepsOthersOff(pod corev1.Pod) bool {
 	if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
 		return false
 	}
-	a := pod.Spec.Affinity
-	return a != nil && a.PodAntiAffinity != nil && len(a.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution) > 0
+	return len(antiAffinity(&pod)) > 0
 }
 
 func hasRoom(node *corev1.Node, pod *corev1.Pod) bool {
