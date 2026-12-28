@@ -73,7 +73,10 @@ type candidate struct {
 	// ready are the nodes of its VMs that have been Ready for nodeSettle.
 	ready  []*corev1.Node
 	coming int // VMs that will have such a node, also the ones not created yet
-	room   int // how many more VMs the limits allow
+	begun  int // those of them that exist in Proxmox, or are being created
+	// full is set when no Proxmox node has been able to take another VM for a while.
+	full bool
+	room int // how many more VMs the limits allow
 }
 
 // demand raises the number of VMs the node pool should have when pending pods need more. The
@@ -149,19 +152,21 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	var mine []*corev1.Pod
 	left := map[*corev1.Pod]string{}
 	volumes := p.volumes(ctx)
+	var rest []*corev1.Pod
 	for _, pod := range pods {
 		if node := p.reopened(ctx, pools, pod, volumes); node != "" {
 			left[pod] = fmt.Sprintf("node %s was about to be removed because it was empty, and stays for it", node)
 			continue
 		}
-		c, why := choose(pools, pod, volumes)
-		switch {
-		case c == nil:
-			left[pod] = why
-		case c.pool.Name == np.Name:
+		rest = append(rest, pod)
+	}
+	chosen, moved := assign(pools, rest, volumes, left)
+	for _, pod := range rest {
+		if c := chosen[pod]; c != nil && c.pool.Name == np.Name {
 			own, mine = c, append(mine, pod)
 		}
 	}
+	p.outside = moved[np.Name]
 	if len(mine) > 0 {
 		if mine, err = p.withoutPlace(ctx, own, mine, volumes, left); err != nil {
 			return metav1.Condition{}, err
@@ -186,7 +191,7 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	}
 
 	if vms > 0 {
-		p.triedFor(mine, own.coming == 0)
+		p.tryPods, p.tryAgain = mine, own.coming == 0
 		np.Status.DesiredReplicas += int32(vms)
 		text := fmt.Sprintf("adding %d VM(s) for %d pending pod(s), such as %s/%s", vms, len(mine), mine[0].Namespace, mine[0].Name)
 		ctrl.LoggerFrom(ctx).Info(text, "reason", "ScalingUp", "desiredReplicas", np.Status.DesiredReplicas)
@@ -345,6 +350,8 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 	}
 	c.node = c.shape.Node()
 	c.coming = max(0, target(np)-len(c.ready)-lost)
+	c.begun = min(c.coming, max(0, len(activeVMs(np.Status.VMs))-len(c.ready)-lost))
+	c.full = p.outOfRoom(np)
 	c.room = room(np, p.nodes)
 	return c
 }

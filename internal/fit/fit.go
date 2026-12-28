@@ -248,15 +248,45 @@ func requests(pod *corev1.Pod) corev1.ResourceList {
 // Each pod must have passed Judge for node. It never returns more than most; left is how many
 // pods had no room then.
 func Pack(node *corev1.Node, pods []*corev1.Pod, coming, most int) (vms, left int) {
+	free, without := pack(node, pods, empty(node, coming), coming+most)
+	return len(free) - coming, len(without)
+}
+
+// Split divides the pods into those that the coming VMs take, packed as Pack does, and the
+// others. The pods in first take their place on the VMs before them.
+func Split(node *corev1.Node, first, pods []*corev1.Pod, coming int) (in, out []*corev1.Pod) {
+	free, _ := pack(node, first, empty(node, coming), coming)
+	_, out = pack(node, pods, free, coming)
+	for _, pod := range pods {
+		if !slices.Contains(out, pod) {
+			in = append(in, pod)
+		}
+	}
+	return in, out
+}
+
+// empty returns what n VMs offer.
+func empty(node *corev1.Node, n int) []map[corev1.ResourceName]int64 {
+	free := make([]map[corev1.ResourceName]int64, 0, n)
+	for range n {
+		free = append(free, amounts(node.Status.Allocatable))
+	}
+	return free
+}
+
+// pack places the pods on VMs that have free left, and on new ones while there are fewer than
+// most. It returns what is left on each, and the pods that had no room.
+func pack(node *corev1.Node, pods []*corev1.Pod, free []map[corev1.ResourceName]int64, most int) (left []map[corev1.ResourceName]int64, without []*corev1.Pod) {
 	size := amounts(node.Status.Allocatable)
 	type item struct {
+		pod   *corev1.Pod
 		name  string
 		want  map[corev1.ResourceName]int64
 		share float64 // of a VM, by the resource it needs most of
 	}
 	items := make([]item, 0, len(pods))
 	for _, pod := range pods {
-		it := item{name: pod.Namespace + "/" + pod.Name, want: amounts(requests(pod))}
+		it := item{pod: pod, name: pod.Namespace + "/" + pod.Name, want: amounts(requests(pod))}
 		for name, n := range it.want {
 			if size[name] > 0 {
 				it.share = max(it.share, float64(n)/float64(size[name]))
@@ -268,15 +298,11 @@ func Pack(node *corev1.Node, pods []*corev1.Pod, coming, most int) (vms, left in
 	slices.SortFunc(items, func(a, b item) int {
 		return cmp.Or(cmp.Compare(b.share, a.share), cmp.Compare(a.name, b.name))
 	})
-	free := make([]map[corev1.ResourceName]int64, 0, coming)
-	for range coming {
-		free = append(free, maps.Clone(size))
-	}
 	for _, it := range items {
 		i := slices.IndexFunc(free, func(f map[corev1.ResourceName]int64) bool { return holds(f, it.want) })
 		if i < 0 {
-			if len(free) >= coming+most || !holds(size, it.want) {
-				left++
+			if len(free) >= most || !holds(size, it.want) {
+				without = append(without, it.pod)
 				continue
 			}
 			free = append(free, maps.Clone(size))
@@ -286,7 +312,7 @@ func Pack(node *corev1.Node, pods []*corev1.Pod, coming, most int) (vms, left in
 			free[i][name] -= n
 		}
 	}
-	return len(free) - coming, left
+	return free, without
 }
 
 func holds(free, want map[corev1.ResourceName]int64) bool {
