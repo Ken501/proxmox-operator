@@ -138,6 +138,25 @@ _Appears in:_
 | `WhenEmptyOrUnderutilized` | WhenEmptyOrUnderutilized also removes nodes whose pods all have room on other nodes.<br /> |
 
 
+#### CreateFailures
+
+
+
+CreateFailures says that VMs of a pool couldn't be created.
+
+
+
+_Appears in:_
+- [VMNodePoolStatus](#vmnodepoolstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `count` _integer_ | Count is how many times in a row it failed. VMs created together count once. |  |  |
+| `lastTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | LastTime is when it last failed. |  |  |
+| `avoidUntil` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | AvoidUntil is until when pending pods go to other pools, if one fits. It is set after<br />three failures. |  | Optional: \{\} <br /> |
+| `message` _string_ | Message is the last error. |  | Optional: \{\} <br /> |
+
+
 #### Disruption
 
 
@@ -783,8 +802,9 @@ _Appears in:_
 | `desiredReplicas` _integer_ | DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or<br />more when pending pods needed them. |  | Optional: \{\} <br /> |
 | `resources` _[PoolResources](#poolresources)_ | Resources are the resources the pool's VMs have in total; Limits are checked<br />against them. |  | Optional: \{\} <br /> |
 | `nodeOffer` _[NodeOffer](#nodeoffer)_ | NodeOffer is what the pool's Kubernetes nodes have offered to pods. With Scaling, it tells<br />what a new VM will offer, also while the pool has none. |  | Optional: \{\} <br /> |
+| `createFailures` _[CreateFailures](#createfailures)_ | CreateFailures exists with Scaling, from a VM that couldn't be created until one is<br />Ready or the spec changes. |  | Optional: \{\} <br /> |
 | `vms` _[VMStatus](#vmstatus) array_ | VMs are the pool's VMs. |  | Optional: \{\} <br /> |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does, and `OutOfRoom` that no Proxmox node can take another VM. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
 
 

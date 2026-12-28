@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -60,6 +61,11 @@ type pass struct {
 	busy     bool          // something is in flight: check again soon
 	waited   time.Duration // for tasks, see taskWait
 	limit    string        // why the pool can't grow
+	roomless string        // why no Proxmox node could take a VM that is missing
+	tryPods  []*corev1.Pod // pods that VMs are added for in this pass
+	tryAgain bool          // the VMs added for them earlier have all arrived
+	stuck    []string      // VMs that should have joined long ago
+	outside  []*candidate  // the pools that pods go to because this one is out of room
 	retryAt  time.Time     // when VMs may be created again after a failure; zero when not waiting
 	recheck  time.Duration // when to look at pods again; zero when there is no need
 	podsRead bool          // the pending pods are known
@@ -461,19 +467,9 @@ func (p *pass) scale(ctx context.Context) {
 			p.limit = msg
 			return
 		}
-		nodes, err := p.withRoom(around)
+		node, tpl, err := p.place(around)
 		if err != nil {
-			p.limit = err.Error()
-			return
-		}
-		node, err := pickNode(nodes, p.nodePool.Spec.Placement, p.nodePool.Status.VMs, p.recentlyFailed(), p.left(nodes, around))
-		if err != nil {
-			p.limit = err.Error()
-			return
-		}
-		tpl, err := pickTemplate(p.cic.Status.Templates, p.nodes, node)
-		if err != nil {
-			p.limit = err.Error()
+			p.limit, p.roomless = err.Error(), err.Error()
 			return
 		}
 		vmid, err := allocateVMID(ctx, p.Proxmox, p.VMIDs, taken, p.recentlyFailedVMIDs())
@@ -505,6 +501,20 @@ func (p *pass) scale(ctx context.Context) {
 	if missing > 0 {
 		p.busy = true // the rest follow as soon as these are up
 	}
+}
+
+// place chooses the Proxmox node for another VM, and the template it is cloned from. The error
+// says why there is none now.
+func (p *pass) place(around surroundings) (node string, tpl v1alpha1.TemplateRef, err error) {
+	nodes, err := p.withRoom(around)
+	if err != nil {
+		return "", tpl, err
+	}
+	if node, err = pickNode(nodes, p.nodePool.Spec.Placement, p.nodePool.Status.VMs, p.recentlyFailed(), p.left(nodes, around)); err != nil {
+		return "", tpl, err
+	}
+	tpl, err = pickTemplate(p.cic.Status.Templates, p.nodes, node)
+	return node, tpl, err
 }
 
 // deletionRank orders VMs to delete when scaling down: failed first, then those not
@@ -841,6 +851,7 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 			}
 			p.event(ctx, e, normal, "Ready", "VM %s (VMID %d) is up on %s at %s, %s after its %s", e.Name, vmid, node, strings.Join(addrs, ", "), p.now().Sub(since).Round(time.Second), what)
 			p.resetBackoff()
+			p.nodePool.Status.CreateFailures = nil
 			if !restarted && e.CreatedAt != nil {
 				vmReadySeconds.WithLabelValues(p.nodePool.Name).Observe(p.now().Sub(e.CreatedAt.Time).Seconds())
 			}
@@ -1165,6 +1176,7 @@ func (p *pass) fail(ctx context.Context, e v1alpha1.VMStatus, blame bool, msg st
 	p.failedVMIDs[int(e.VMID)] = p.now()
 	p.mu.Unlock()
 	p.setBackoff()
+	p.countFailure(e, msg)
 }
 
 // recentlyFailed returns the Proxmox nodes where creating a VM of the pool failed within
