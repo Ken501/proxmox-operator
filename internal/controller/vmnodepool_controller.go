@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -331,6 +332,11 @@ func (r *VMNodePoolReconciler) check(ctx context.Context, nodePool *v1alpha1.VMN
 	setConfig(metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonReady, Message: fmt.Sprintf("CloudInitConfig %q is ready", name)})
 
 	msg := validateVMSpec(nodePool.Spec.VM)
+	if sc := nodePool.Spec.Scaling; sc != nil {
+		for i, size := range sc.Sizes {
+			msg = cmp.Or(msg, validateMemory(fmt.Sprintf("scaling.sizes[%d].memory", i), size.Memory))
+		}
+	}
 	if msg == "" {
 		msg = validateBudgets(nodePool.Spec.Disruption.Budgets)
 	}
@@ -363,13 +369,20 @@ func (r *VMNodePoolReconciler) check(ctx context.Context, nodePool *v1alpha1.VMN
 	return configCond, nil, &cic, nil
 }
 
+func validateMemory(field string, memory resource.Quantity) string {
+	if memory.Cmp(minMemory) < 0 {
+		return fmt.Sprintf("%s %s is less than the 16Mi Proxmox requires", field, memory.String())
+	}
+	if memory.Value()%(1<<20) != 0 {
+		return fmt.Sprintf("%s %s is not a whole number of MiB", field, memory.String())
+	}
+	return ""
+}
+
 // validateVMSpec returns what is wrong with vm, or "" when it's valid.
 func validateVMSpec(vm v1alpha1.VMSpec) string {
-	if vm.Memory.Cmp(minMemory) < 0 {
-		return fmt.Sprintf("vm.memory %s is less than the 16Mi Proxmox requires", vm.Memory.String())
-	}
-	if vm.Memory.Value()%(1<<20) != 0 {
-		return fmt.Sprintf("vm.memory %s is not a whole number of MiB", vm.Memory.String())
+	if msg := validateMemory("vm.memory", vm.Memory); msg != "" {
+		return msg
 	}
 	if vm.DiskSize != nil && vm.DiskSize.Value()%(1<<20) != 0 {
 		return fmt.Sprintf("vm.diskSize %s is not a whole number of MiB", vm.DiskSize.String())

@@ -562,6 +562,24 @@ _Appears in:_
 | `MostFreeCPU` |  |
 
 
+#### PlannedVMs
+
+
+
+PlannedVMs are VMs of one size that pending pods need.
+
+
+
+_Appears in:_
+- [VMNodePoolStatus](#vmnodepoolstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `cores` _integer_ | Cores is the number of CPU cores. |  | Maximum: 512 <br />Minimum: 1 <br /> |
+| `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is the VM's memory, a whole number of MiB. |  |  |
+| `count` _integer_ | Count is how many of them there will be. |  |  |
+
+
 #### Playbook
 
 
@@ -645,6 +663,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `pendingPods` _boolean_ | PendingPods adds VMs for pods that the scheduler finds no node for, when they would<br />fit on a VM of this pool. It needs Limits.MaxVMs, a HostConfig that joins the VMs to<br />Kubernetes, and the Helm value `scaleForPendingPods`. Disruption says when the<br />VMs go again. |  | Optional: \{\} <br /> |
+| `sizes` _[VMSize](#vmsize) array_ | Sizes are other sizes that VMs for pending pods can have, besides the one in VM. For all<br />waiting pods together, the operator takes the VMs that need the least memory and cores.<br />Replicas always have the size in VM. |  | MaxItems: 10 <br />Optional: \{\} <br /> |
 
 
 #### TemplateImage
@@ -800,8 +819,10 @@ _Appears in:_
 | `replicas` _integer_ | Replicas is the number of VMs in the pool, in any phase. |  | Optional: \{\} <br /> |
 | `readyReplicas` _integer_ | ReadyReplicas is the number of VMs in the Ready phase. |  | Optional: \{\} <br /> |
 | `desiredReplicas` _integer_ | DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or<br />more when pending pods needed them. |  | Optional: \{\} <br /> |
+| `plannedVMs` _[PlannedVMs](#plannedvms) array_ | PlannedVMs are the VMs to create for pending pods, when Scaling has Sizes. |  | Optional: \{\} <br /> |
 | `resources` _[PoolResources](#poolresources)_ | Resources are the resources the pool's VMs have in total; Limits are checked<br />against them. |  | Optional: \{\} <br /> |
 | `nodeOffer` _[NodeOffer](#nodeoffer)_ | NodeOffer is what the pool's Kubernetes nodes have offered to pods. With Scaling, it tells<br />what a new VM will offer, also while the pool has none. |  | Optional: \{\} <br /> |
+| `sizeOffers` _[NodeOffer](#nodeoffer) array_ | SizeOffers are the same for the VMs of Scaling's Sizes. |  | Optional: \{\} <br /> |
 | `createFailures` _[CreateFailures](#createfailures)_ | CreateFailures exists with Scaling, from a VM that couldn't be created until one is<br />Ready or the spec changes. |  | Optional: \{\} <br /> |
 | `vms` _[VMStatus](#vmstatus) array_ | VMs are the pool's VMs. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does, and `OutOfRoom` that no Proxmox node can take another VM. |  | Optional: \{\} <br /> |
@@ -828,6 +849,24 @@ _Appears in:_
 | `Ready` | VMPhaseReady means the VM is running, its QEMU guest agent reports an address<br />and, when it joins Kubernetes, its node is Ready.<br /> |
 | `Deleting` | VMPhaseDeleting means the VM is being drained and deleted.<br /> |
 | `Failed` | VMPhaseFailed means the VM could not be created or started; see its message.<br /> |
+
+
+#### VMSize
+
+
+
+VMSize is a size that a VM can have.
+
+
+
+_Appears in:_
+- [PlannedVMs](#plannedvms)
+- [Scaling](#scaling)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `cores` _integer_ | Cores is the number of CPU cores. |  | Maximum: 512 <br />Minimum: 1 <br /> |
+| `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is the VM's memory, a whole number of MiB. |  |  |
 
 
 #### VMSpec

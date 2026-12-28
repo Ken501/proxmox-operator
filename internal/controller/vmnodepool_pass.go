@@ -463,14 +463,24 @@ func (p *pass) scale(ctx context.Context) {
 		return
 	}
 	for ; missing > 0 && starting < maxNew; missing-- {
-		size := poolSize(p.nodePool)
+		size, ok := p.nextSize()
+		if !ok {
+			break // the next pass says which
+		}
 		if msg := p.exceedsLimits(size); msg != "" {
 			p.limit = msg
 			return
 		}
 		node, tpl, err := p.place(around, size)
 		if err != nil {
-			p.limit, p.roomless = err.Error(), err.Error()
+			p.limit = err.Error()
+			if smallest := sizesOf(p.nodePool)[0]; size != smallest {
+				if _, _, err := p.place(around, smallest); err == nil {
+					p.recheckIn(demandRequeue) // the next pass takes another size
+					return
+				}
+			}
+			p.roomless = err.Error()
 			return
 		}
 		vmid, err := allocateVMID(ctx, p.Proxmox, p.VMIDs, taken, p.recentlyFailedVMIDs())
@@ -495,6 +505,7 @@ func (p *pass) scale(ctx context.Context) {
 			Message:   fmt.Sprintf("cloning template %d from %s", tpl.VMID, tpl.Node),
 		})
 		p.newVMs[name] = tpl
+		p.takePlanned(size)
 		if pattern != "" {
 			p.patterns[name] = pattern
 		}

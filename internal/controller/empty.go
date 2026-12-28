@@ -95,7 +95,7 @@ func (p *pass) removeEmpty(ctx context.Context) {
 		log.Info("couldn't look for empty nodes; trying again", "error", err.Error())
 		return
 	}
-	p.learnOffer(nodes.Items)
+	p.learnOffers(nodes.Items)
 	vms := activeVMs(np.Status.VMs)
 	slices.SortStableFunc(vms, func(a, b int) int { // newest first
 		return createdAt(np.Status.VMs[b], p.now()).Compare(createdAt(np.Status.VMs[a], p.now()))
@@ -289,7 +289,7 @@ func (p *pass) reopened(ctx context.Context, pools []*candidate, pod *corev1.Pod
 		for _, node := range c.ready {
 			since, ours := removingSince(node)
 			// The node is empty, so it offers what a new one would.
-			if !ours || waits.Before(since) || c.shape.Judge(c.node, pod, volumes) != nil {
+			if !ours || waits.Before(since) || !c.emptyTakes(node, pod, volumes) {
 				continue
 			}
 			if c.pool.Name == p.nodePool.Name {

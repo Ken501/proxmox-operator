@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
@@ -21,6 +23,22 @@ func (s vmSize) memory() *resource.Quantity {
 }
 
 func (s vmSize) String() string { return fmt.Sprintf("%d cores and %s", s.cores, s.memory()) }
+
+func (s vmSize) compare(o vmSize) int {
+	return cmp.Or(cmp.Compare(s.cores, o.cores), cmp.Compare(s.mib, o.mib))
+}
+
+// sizesOf returns the sizes that a node pool's VMs can have, the smallest first.
+func sizesOf(np *v1alpha1.VMNodePool) []vmSize {
+	sizes := []vmSize{poolSize(np)}
+	if scalesForPods(np) {
+		for _, s := range np.Spec.Scaling.Sizes {
+			sizes = append(sizes, vmSize{s.Cores, mib(s.Memory)})
+		}
+	}
+	slices.SortFunc(sizes, vmSize.compare)
+	return slices.Compact(sizes)
+}
 
 // poolSize is the size of the VMs that a node pool's replicas get.
 func poolSize(np *v1alpha1.VMNodePool) vmSize {

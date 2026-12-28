@@ -326,16 +326,17 @@ func related(pods []*corev1.Pod, spreads Spreads) bool {
 	return slices.ContainsFunc(pods, func(pod *corev1.Pod) bool { return len(antiAffinity(pod)) > 0 || len(spreads[pod]) > 0 })
 }
 
-// pack places the pods on the VMs, and on new ones while there are fewer than most. It returns
-// all VMs, and the pods that had no room. With related, it looks at where the other pods are.
-func pack(node *corev1.Node, pods []*corev1.Pod, ties Ties, vms []vm, most int, related bool) (all []vm, without []*corev1.Pod) {
-	size := amounts(node.Status.Allocatable)
-	type item struct {
-		pods  []packed // more than one when they must share a VM
-		name  string
-		want  map[corev1.ResourceName]int64
-		share float64 // of a VM, by the resource it needs most of
-	}
+// item is what has a place on one VM: a pod, or several that must share it.
+type item struct {
+	pods  []packed
+	name  string
+	want  map[corev1.ResourceName]int64
+	share float64 // of a VM, by the resource it needs most of
+}
+
+// itemsOf returns the pods as they are placed on VMs of a size, the largest first: the small ones
+// then fill the gaps. With related, they have what depends on where the others are.
+func itemsOf(size map[corev1.ResourceName]int64, pods []*corev1.Pod, ties Ties, related bool) []item {
 	items := make([]item, 0, len(pods))
 	at := map[*group]int{}
 	for _, pod := range pods {
@@ -360,14 +361,33 @@ func pack(node *corev1.Node, pods []*corev1.Pod, ties Ties, vms []vm, most int, 
 			}
 		}
 	}
-	// The largest first: the small ones then fill the gaps.
 	slices.SortFunc(items, func(a, b item) int {
 		return cmp.Or(cmp.Compare(b.share, a.share), cmp.Compare(a.name, b.name))
 	})
-	for _, it := range items {
-		i := slices.IndexFunc(vms, func(v vm) bool {
-			return holds(v.free, it.want) && !slices.ContainsFunc(it.pods, func(p packed) bool { return !v.takes(p, len(vms)) })
-		})
+	return items
+}
+
+// admits reports whether a VM has room for an item, when there are so many VMs.
+func (v vm) admits(it item, vms int) bool {
+	return holds(v.free, it.want) && !slices.ContainsFunc(it.pods, func(p packed) bool { return !v.takes(p, vms) })
+}
+
+// add puts an item on a VM. With related, the VM remembers its pods.
+func (v *vm) add(it item, related bool) {
+	for name, n := range it.want {
+		v.free[name] -= n
+	}
+	if related {
+		v.on = append(v.on, it.pods...)
+	}
+}
+
+// pack places the pods on the VMs, and on new ones while there are fewer than most. It returns
+// all VMs, and the pods that had no room. With related, it looks at where the other pods are.
+func pack(node *corev1.Node, pods []*corev1.Pod, ties Ties, vms []vm, most int, related bool) (all []vm, without []*corev1.Pod) {
+	size := amounts(node.Status.Allocatable)
+	for _, it := range itemsOf(size, pods, ties, related) {
+		i := slices.IndexFunc(vms, func(v vm) bool { return v.admits(it, len(vms)) })
 		if i < 0 {
 			if len(vms) >= most || !holds(size, it.want) {
 				for _, p := range it.pods {
@@ -378,12 +398,7 @@ func pack(node *corev1.Node, pods []*corev1.Pod, ties Ties, vms []vm, most int, 
 			vms = append(vms, vm{free: maps.Clone(size)})
 			i = len(vms) - 1
 		}
-		for name, n := range it.want {
-			vms[i].free[name] -= n
-		}
-		if related {
-			vms[i].on = append(vms[i].on, it.pods...)
-		}
+		vms[i].add(it, related)
 	}
 	return vms, without
 }
