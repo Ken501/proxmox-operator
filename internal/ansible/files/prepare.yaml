@@ -2,9 +2,37 @@
   hosts: all
   gather_facts: false
   tasks:
+    # Without this, a host that is refused would look like one that is still booting. The name
+    # is HostKeyTask in ansible.go.
+    - name: Check the SSH host key
+      ansible.builtin.shell: |
+        end=$(( $(date +%s) + 300 ))
+        refused=0
+        while [ "$(date +%s)" -lt "$end" ]; do
+          out=$(ssh {{ pvekit_ssh.ansible_ssh_common_args }} -o BatchMode=yes -o ConnectTimeout=10 \
+            -o PreferredAuthentications=none -p {{ pvekit_ssh.ansible_port | default(22, true) | int }} \
+            -l {{ pvekit_ssh.ansible_user | quote }} {{ pvekit_ssh.ansible_host | quote }} true 2>&1 </dev/null) && exit 0
+          case "$out" in
+            *"Host key verification failed"*)
+              refused=$((refused + 1))
+              if [ "$refused" -ge 3 ]; then echo "$out"; exit 1; fi ;;
+            *"Permission denied"*) exit 0 ;;
+            *) refused=0 ;;
+          esac
+          sleep 5
+        done
+      vars:
+        pvekit_ssh: "{{ hostvars[inventory_hostname] }}"
+        ansible_connection: local
+      delegate_to: localhost
+      become: false
+      register: pvekit_host_key
+      changed_when: false
+      when: "'StrictHostKeyChecking=yes' in hostvars[inventory_hostname].ansible_ssh_common_args"
+
     - name: Wait for SSH
       ansible.builtin.wait_for_connection:
-        timeout: 300
+        timeout: "{{ 300 if pvekit_host_key is skipped else 30 }}"
 
     # First boot may still hold the package manager's lock
     - name: Wait for cloud-init

@@ -656,7 +656,9 @@ func (r *HostConfigReconciler) follow(ctx context.Context, hc *v1alpha1.HostConf
 			h.Message = "couldn't connect over SSH"
 		case ansible.ResultFailed:
 			h.Message = "a task failed"
-			if res.Task != "" {
+			if res.WrongHostKey() {
+				h.Message = "refused: its SSH host key isn't a known one, so another machine may have its address, or its keys were replaced"
+			} else if res.Task != "" {
 				h.Message = fmt.Sprintf("the task %q failed", res.Task)
 			}
 		default:

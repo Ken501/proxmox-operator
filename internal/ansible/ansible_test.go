@@ -161,3 +161,25 @@ func TestParseResults(t *testing.T) {
 		t.Errorf("results = %v, want %v", got, want)
 	}
 }
+
+func TestWrongHostKey(t *testing.T) {
+	prepare, err := files.ReadFile("files/prepare.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prepare), "- name: "+HostKeyTask+"\n") {
+		t.Errorf("prepare.yaml has no task %q", HostKeyTask)
+	}
+	for line, want := range map[string]bool{
+		"a failed " + HostKeyTask:         true,
+		"a failed " + HostKeyTask[:20]:    true, // cut short by run.sh
+		"a failed Check the distribution": false,
+		"a failed":                        false,
+		"a unreachable":                   false,
+		"a ok":                            false,
+	} {
+		if got := ParseResults(line)["a"].WrongHostKey(); got != want {
+			t.Errorf("%q: wrong host key = %t, want %t", line, got, want)
+		}
+	}
+}

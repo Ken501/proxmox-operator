@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/ansible"
 )
 
 const testNamespace = "default"
@@ -245,6 +246,13 @@ func TestHostConfigLifecycle(t *testing.T) {
 	got = runHostConfig(t, r, "life")
 	if run := got.Status.CurrentRun; run == nil || strings.Join(run.Hosts, ",") != "a,b" {
 		t.Fatalf("run = %+v", run)
+	}
+
+	// Another machine answers for b.
+	finishJob(t, "hostconfig-life-4", "a ok\nb failed "+ansible.HostKeyTask+"\n", false)
+	got = runHostConfig(t, r, "life")
+	if m := got.Status.Hosts[1].Message; hostStates(got) != "a=Configured b=Failed" || !strings.Contains(m, "its SSH host key isn't a known one") || !strings.Contains(m, "logs job/hostconfig-life-4") {
+		t.Errorf("states = %s, message = %q, want b refused for its key", hostStates(got), m)
 	}
 }
 
