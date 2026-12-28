@@ -28,6 +28,10 @@ type ProxmoxAPI interface {
 	DeleteVM(ctx context.Context, node string, vmid int) (string, error)
 	GuestNetworkInterfaces(ctx context.Context, node string, vmid int) ([]proxmox.GuestInterface, error)
 
+	DownloadImage(ctx context.Context, node, storage string, d proxmox.Download) (string, error)
+	CreateVMFromImage(ctx context.Context, node string, o proxmox.ImageOptions) (string, error)
+	ConvertToTemplate(ctx context.Context, node string, vmid int) (string, error)
+
 	VMDisks(ctx context.Context, node, storage string, vmid int) ([]proxmox.Volume, error)
 	UploadISO(ctx context.Context, node, storage, filename string, data []byte) (string, error)
 	DeleteVolume(ctx context.Context, node, storage, volid string) (string, error)

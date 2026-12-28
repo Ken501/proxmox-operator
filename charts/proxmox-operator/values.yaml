@@ -112,6 +112,12 @@ labelNodes: true
 # volumes. Leave it off when your pools have a fixed size, to do without these permissions.
 scaleForPendingPods: false
 
+# -- Allow building Proxmox VM templates from cloud images, as VMTemplates describe them. The
+# Proxmox token then needs more rights, see docs/concepts/vmtemplate.md. A VMTemplate makes a
+# Proxmox node download from a URL, so only let people create them who may do that. With false,
+# you make the templates yourself; ones the operator built before stay, and can still be deleted.
+buildTemplates: false
+
 # -- How much is logged: error (problems only), info (also what the operator does), debug (also
 # each step of a VM and each change in Proxmox), or trace (also every other request to Proxmox,
 # which is a lot). Use debug or trace for a while to look into a problem.

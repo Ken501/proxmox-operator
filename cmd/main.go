@@ -15,6 +15,7 @@ import (
 	"go.uber.org/zap/zapcore"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -42,24 +43,25 @@ var version = "dev"
 
 func main() {
 	var (
-		metricsAddr  string
-		probeAddr    string
-		leaderElect  bool
-		resyncPeriod time.Duration
-		readyTimeout time.Duration
-		drainTimeout time.Duration
-		maxNewVMs    int
-		pool         string
-		vmidRange    string
-		namespace    string
-		ansibleImage string
-		scheduling   string
-		labelNodes   bool
-		scaleForPods bool
-		notifyType   string
-		notifyEvents string
-		notifyFormat string
-		ownSecrets   string
+		metricsAddr    string
+		probeAddr      string
+		leaderElect    bool
+		resyncPeriod   time.Duration
+		readyTimeout   time.Duration
+		drainTimeout   time.Duration
+		maxNewVMs      int
+		pool           string
+		vmidRange      string
+		namespace      string
+		ansibleImage   string
+		scheduling     string
+		labelNodes     bool
+		scaleForPods   bool
+		buildTemplates bool
+		notifyType     string
+		notifyEvents   string
+		notifyFormat   string
+		ownSecrets     string
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Address the Prometheus metrics endpoint binds to. \"0\" turns it off.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Address the health and readiness probes bind to.")
@@ -67,6 +69,7 @@ func main() {
 	flag.DurationVar(&resyncPeriod, "proxmox-resync-period", 5*time.Minute, "How often objects are checked against Proxmox again when nothing changed in Kubernetes.")
 	flag.BoolVar(&labelNodes, "label-nodes", true, "Keep the labels and annotations of the VMs' Kubernetes nodes up to date.")
 	flag.BoolVar(&scaleForPods, "scale-for-pending-pods", false, "Let VMNodePools with scaling.pendingPods add VMs for pods that can't be scheduled. The operator then reads the pods of all namespaces.")
+	flag.BoolVar(&buildTemplates, "build-templates", false, "Build Proxmox VM templates from the cloud images in VMTemplates.")
 	flag.DurationVar(&drainTimeout, "drain-timeout", controller.DefaultDrainTimeout, "How long the pods of a VM's Kubernetes node may take to leave before the VM is deleted. 0 neither drains nor deletes nodes.")
 	flag.DurationVar(&readyTimeout, "vm-ready-timeout", controller.DefaultVMReadyTimeout, "How long a new VM may take to report an address before it counts as failed.")
 	flag.IntVar(&maxNewVMs, "max-new-vms", controller.DefaultMaxNewVMs, "How many VMs of a VMNodePool are created and booted at the same time.")
@@ -206,6 +209,34 @@ func main() {
 	}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "unable to set up the controller", "controller", "VMNodePool")
 		os.Exit(1)
+	}
+
+	// "helm upgrade" doesn't add new CRDs. Without this one, the rest must still work.
+	_, err = mgr.GetRESTMapper().RESTMapping(pvekitv1alpha1.GroupVersion.WithKind("VMTemplate").GroupKind(), pvekitv1alpha1.GroupVersion.Version)
+	switch {
+	case err == nil:
+		if err := (&controller.VMTemplateReconciler{
+			Client:       mgr.GetClient(),
+			Reader:       mgr.GetAPIReader(),
+			Proxmox:      pve,
+			Recorder:     recorder,
+			ResyncPeriod: resyncPeriod,
+			Pool:         pool,
+			VMIDs:        vmids,
+			ClusterID:    clusterID,
+			Enabled:      buildTemplates,
+		}).SetupWithManager(mgr); err != nil {
+			log.Error(err, "unable to set up the controller", "controller", "VMTemplate")
+			os.Exit(1)
+		}
+	case !meta.IsNoMatchError(err):
+		log.Error(err, "unable to look for the VMTemplate CRD")
+		os.Exit(1)
+	case buildTemplates:
+		log.Error(err, "building templates is on, but the VMTemplate CRD isn't installed: apply the chart's CRDs")
+		os.Exit(1)
+	default:
+		log.Info("the VMTemplate CRD isn't installed, so VMTemplates are left out: apply the chart's CRDs to use them")
 	}
 
 	disco, err := discovery.NewDiscoveryClientForConfig(restCfg)

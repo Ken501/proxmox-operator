@@ -179,6 +179,10 @@ networkPolicy:
   (informational commands only) or `VM.Monitor` on 8, which also allows the agent's
   `exec` and file commands. Either is granted on the operator's pool only, whose VMs the
   token can already rebuild with any cloud-init, so neither adds reach.
+- **Templates from cloud images** are off by default (`buildTemplates`). With them, whoever may
+  create a VMTemplate makes a Proxmox node open an `https` URL, also one inside your network, and
+  decides what new VMs start from. Give that right to as few people as the one to create
+  HostConfigs. The checksum is required, so the server can't swap the image.
 - **Ownership.** The operator only changes and deletes VMs whose description names its
   cluster and one of its node pools, inside its resource pool.
 
@@ -199,6 +203,9 @@ networkPolicy:
 | | | `Datastore.Audit` | check the storage |
 | `/sdn/zones/localnetwork/<bridge>[/<vlan>]` | ProxmoxOperatorNetwork | `SDN.Use` | attach VMs to the bridge (and VLAN) |
 | `/nodes` | ProxmoxOperatorNodeAudit | `Sys.Audit` | read nodes' free memory to place VMs (read-only) |
+| `/nodes` | ProxmoxOperatorDownload | `Sys.AccessNetwork` | only with `buildTemplates`: let a node download an image |
+| `/storage/<image storage>` | ProxmoxOperatorImages | `Datastore.AllocateTemplate`, `Datastore.Audit` | only with `buildTemplates`: download images to it. It can't delete anything there |
+| `/pool/<pool>` | ProxmoxOperatorTemplate | `VM.Clone`, `VM.Audit` | only with `buildTemplates`: clone the templates it built, which are in its pool |
 
 Proxmox also checks `SDN.Use` for the template's own network when it's cloned. If the template's `net0` uses
 another VLAN than the VMs, grant the role on that VLAN too, or on the whole bridge.
