@@ -133,7 +133,7 @@ type vmTask struct {
 // destroy is the destruction of a VM.
 type destroy struct {
 	upid     string              // the last task
-	disks    map[string][]string // the VM's disks by storage
+	disks    map[string][]string // the VM's disks by storage, until that task is done
 	refusals time.Time           // when Proxmox first refused it; zero when it didn't
 }
 

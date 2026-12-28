@@ -1571,6 +1571,22 @@ func TestStorageBusy(t *testing.T) {
 			t.Errorf("storageBusy(%d, %s) = %d, %v; want %v", tc.vmid, tc.storage, other, busy, tc.want)
 		}
 	}
+
+	// A task that was done isn't asked about again, however many VMs are still to be deleted.
+	// One that couldn't be read is.
+	pve.tasks["done"] = proxmox.TaskStatus{Status: "running"}
+	pve.tasks["forgotten"] = proxmox.TaskStatus{Status: "running"}
+	if _, busy := p.storageBusy(context.Background(), 300, disks("nfs")); busy {
+		t.Error("a deletion that was done is asked about again")
+	}
+	if other, busy := p.storageBusy(context.Background(), 300, disks("lvm")); !busy || other != 202 {
+		t.Error("a deletion that couldn't be read isn't asked about again")
+	}
+	// When Proxmox failed to destroy the VM, it's destroyed again, by another task.
+	r.destroys[201] = destroy{upid: "done", disks: disks("nfs")}
+	if other, busy := p.storageBusy(context.Background(), 300, disks("nfs")); !busy || other != 201 {
+		t.Error("the second attempt at a deletion isn't waited for")
+	}
 }
 
 // Something else can keep the storage busy too. The operator tries again, and it's an error
