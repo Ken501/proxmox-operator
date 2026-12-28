@@ -833,6 +833,8 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 		return
 	}
 	if e.Phase == v1alpha1.VMPhaseReady {
+		// Its agent went quiet. A HostConfig that waits for the keys must hear so.
+		p.learnHostKeys(ctx, e, node, vmid)
 		return
 	}
 

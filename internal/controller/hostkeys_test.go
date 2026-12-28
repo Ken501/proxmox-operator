@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
@@ -133,6 +135,78 @@ func TestVMHostKeysUnknown(t *testing.T) {
 			mustReconcile(t, r, id)
 			if e := getNodePool(t, id).Status.VMs[0]; len(e.HostKeys) != 1 || e.HostKeysMessage != "" {
 				t.Errorf("keys = %q (%s), want one", e.HostKeys, e.HostKeysMessage)
+			}
+		})
+	}
+}
+
+// VMs that were Ready before the operator knew about host keys must not hold up their HostConfig.
+func TestVMHostKeysOfOldVMs(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*fakeProxmox, *v1alpha1.VMNodePool, *v1alpha1.CloudInitConfig)
+		keys   bool
+	}{
+		"up": {func(*fakeProxmox, *v1alpha1.VMNodePool, *v1alpha1.CloudInitConfig) {}, true},
+		"agent-quiet": {func(pve *fakeProxmox, _ *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) {
+			pve.agentDown = true
+		}, false},
+		"paused": {func(_ *fakeProxmox, np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) {
+			np.Annotations = map[string]string{v1alpha1.PausedAnnotation: "true"}
+			if err := k8sClient.Update(t.Context(), np); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		"paused-agent-quiet": {func(pve *fakeProxmox, np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) {
+			pve.agentDown = true
+			np.Annotations = map[string]string{v1alpha1.PausedAnnotation: "true"}
+			if err := k8sClient.Update(t.Context(), np); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		"config-gone": {func(_ *fakeProxmox, _ *v1alpha1.VMNodePool, cic *v1alpha1.CloudInitConfig) {
+			cic.Finalizers = nil
+			if err := k8sClient.Update(t.Context(), cic); err != nil {
+				t.Fatal(err)
+			}
+			if err := k8sClient.Delete(t.Context(), cic); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pve := newFakeProxmox()
+			pve.instantClone = true
+			r := newNodePoolReconciler(pve)
+			now := time.Now()
+			r.Now = func() time.Time { return now }
+			id := "oldvms-" + name
+			cic := readyConfig(t, pve, id, nil)
+			nodePool := validVMNodePool(id, cic.Name)
+			nodePool.Spec.Replicas = ptr(int32(1))
+			create(t, nodePool)
+			for range 4 {
+				mustReconcile(t, r, id)
+			}
+			// As an older operator left it
+			np := getNodePool(t, id)
+			if np.Status.VMs[0].Phase != v1alpha1.VMPhaseReady {
+				t.Fatalf("VM = %+v", np.Status.VMs[0])
+			}
+			np.Status.VMs[0].HostKeys = nil
+			if err := k8sClient.Status().Update(t.Context(), &np); err != nil {
+				t.Fatal(err)
+			}
+			if err := k8sClient.Get(t.Context(), client.ObjectKeyFromObject(cic), cic); err != nil {
+				t.Fatal(err)
+			}
+			tc.change(pve, &np, cic)
+			now = now.Add(DefaultVMReadyTimeout + time.Minute)
+			for range 2 {
+				_ = reconcileOnce(t, r, id)
+			}
+			e := getNodePool(t, id).Status.VMs[0]
+			if got := len(e.HostKeys) > 0; got != tc.keys || !got && e.HostKeysMessage == "" {
+				t.Errorf("VM = %s, keys %q, message %q", e.Phase, e.HostKeys, e.HostKeysMessage)
 			}
 		})
 	}

@@ -104,6 +104,8 @@ func (p *pass) look(ctx context.Context) {
 				e.StartedAt, e.Message = &metav1.Time{Time: p.now()}, noAddress
 			case e.Phase == v1alpha1.VMPhaseStarting:
 				e.Message = noAddress
+			default:
+				p.learnHostKeys(ctx, e, vm.res.Node, vmid)
 			}
 		}
 	}
