@@ -61,7 +61,10 @@ func TestDemandJoin(t *testing.T) {
 	now = now.Add(2 * time.Minute)
 	joinNodes(t, name, -time.Until(now))
 	np := getNodePool(t, name)
-	second := np.Status.VMs[1].Name
+	second := np.Status.VMs[0].Name // they are sorted by their random names
+	if second == first.Name {
+		second = np.Status.VMs[1].Name
+	}
 	removeNow(t, web)
 	podOn(t, second, name+"-web-runs", each(requesting("1"), ofApp(name+"-web")))
 	check("the other one has just got its node", 2, "on other nodes")
