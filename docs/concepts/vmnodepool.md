@@ -446,7 +446,9 @@ whether a new VM of a pool would take it:
 - its node selector and required node affinity match the labels of the pool's nodes, their role
   included. This also works while the pool has no node yet. Labels that somebody else puts on
   the nodes don't count, because a new one doesn't have them: set them in `kubernetes.labels`;
-- its volumes aren't tied to another node;
+- its volumes aren't tied to another node. A claim that isn't bound yet counts when its
+  StorageClass has `volumeBindingMode: WaitForFirstConsumer`, a provisioner, and either no
+  `allowedTopologies` or ones that match the labels of the pool's nodes;
 - its requests fit on one VM, next to the DaemonSets that run there. What a VM offers is known
   from the pool's nodes, and kept in `status.nodeOffer` when they are gone. Before the first
   one, it's estimated on the low side: about 10% and 100 MiB of the memory are left out.
@@ -463,7 +465,9 @@ takes over.
 **No VM is added** for a pod when the operator can't tell that it would help:
 
 - with required pod affinity, required anti-affinity over anything but `kubernetes.io/hostname` or with a
-  `namespaceSelector`, topology spread with `DoNotSchedule`, host ports, resource claims, generic ephemeral volumes, or a claim that isn't bound yet;
+  `namespaceSelector`, topology spread with `DoNotSchedule`, host ports or resource claims;
+- with a claim that isn't bound for another reason. A new node doesn't help when its StorageClass
+  has `volumeBindingMode: Immediate`, or `kubernetes.io/no-provisioner` as its provisioner;
 - when it selects nodes by host name, `pvekit.dev/proxmox-node` or `pvekit.dev/vmid`;
 - when there is room for it on a node of the pool already: the scheduler then has another
   reason, and one more VM of the same kind wouldn't change it.
@@ -474,6 +478,9 @@ know, such as a taint that something else puts on the nodes, doesn't fill your P
 
 An event on the pod says why (`kubectl describe pod`), and so does the condition
 `ScalingForPendingPods` of the VMNodePool.
+
+The operator can't tell whether a StorageClass has space left on a new node, or whether its
+driver runs there: when the driver is a DaemonSet, it must tolerate the pool's taints.
 
 How long it takes depends on your storage and on the HostConfig: a VM is cloned, boots, is
 configured and joins. A HostConfig has one run at a time, so VMs that boot during a run join
@@ -556,7 +563,8 @@ one replica is away for that moment: give it a second one and a PodDisruptionBud
 - belongs to a Job, which would start over. The node goes once the Job is done;
 - has the annotation `pvekit.dev/do-not-disrupt`, or the node has it;
 - is held by a PodDisruptionBudget;
-- has a `hostPath` volume, or an `emptyDir` volume without `deleteEmptyDirData`;
+- has a `hostPath` volume, a generic ephemeral volume, or an `emptyDir` volume without
+  `deleteEmptyDirData`;
 - has a rule the operator doesn't judge: required pod affinity or anti-affinity, topology spread
   with `DoNotSchedule`, host ports, resource claims, or a node selector with the node's name;
 - is younger than `consolidateAfter`.

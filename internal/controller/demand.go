@@ -482,35 +482,6 @@ func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Po
 	return without, nil
 }
 
-// volumes returns a function that finds the volume of a claim, and reads each one once.
-func (p *pass) volumes(ctx context.Context) fit.Volumes {
-	type found struct {
-		pv  *corev1.PersistentVolume
-		err error
-	}
-	known := map[types.NamespacedName]found{}
-	read := func(key types.NamespacedName) (*corev1.PersistentVolume, error) {
-		var pvc corev1.PersistentVolumeClaim
-		if err := p.Reader.Get(ctx, key, &pvc); err != nil || pvc.Spec.VolumeName == "" || pvc.Status.Phase != corev1.ClaimBound {
-			return nil, err
-		}
-		var pv corev1.PersistentVolume
-		if err := p.Reader.Get(ctx, types.NamespacedName{Name: pvc.Spec.VolumeName}, &pv); err != nil {
-			return nil, err
-		}
-		return &pv, nil
-	}
-	return func(pod *corev1.Pod, claim string) (*corev1.PersistentVolume, error) {
-		key := types.NamespacedName{Namespace: pod.Namespace, Name: claim}
-		f, ok := known[key]
-		if !ok {
-			f.pv, f.err = read(key)
-			known[key] = f
-		}
-		return f.pv, f.err
-	}
-}
-
 // describeLeft adds the pods that no VM is added for to a message.
 func describeLeft(left map[*corev1.Pod]string) string {
 	if len(left) == 0 {

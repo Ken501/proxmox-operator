@@ -51,17 +51,20 @@ func TestJudge(t *testing.T) {
 		s.Taints = []corev1.Taint{{Key: "only", Value: "batch", Effect: corev1.TaintEffectNoSchedule}}
 	}
 	term := []corev1.PodAffinityTerm{{TopologyKey: corev1.LabelHostname}}
-	local := &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: "local"}, Spec: corev1.PersistentVolumeSpec{NodeAffinity: &corev1.VolumeNodeAffinity{
-		Required: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-			{Key: corev1.LabelHostname, Operator: corev1.NodeSelectorOpIn, Values: []string{"node-1"}},
-		}}}},
-	}}}
+	on := func(key, value string) Volume {
+		return Volume{Name: "PersistentVolume x", Nodes: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
+			{Key: key, Operator: corev1.NodeSelectorOpIn, Values: []string{value}},
+		}}}}}
+	}
+	scratch := func(p *corev1.Pod) {
+		p.Spec.Volumes = []corev1.Volume{{Name: "scratch", VolumeSource: corev1.VolumeSource{Ephemeral: &corev1.EphemeralVolumeSource{}}}}
+	}
 	for name, tt := range map[string]struct {
-		shape Shape
-		pod   *corev1.Pod
-		pv    *corev1.PersistentVolume
-		pvErr error
-		want  string // part of the reason; "" when it fits
+		shape     Shape
+		pod       *corev1.Pod
+		volume    Volume
+		volumeErr error
+		want      string // part of the reason; "" when it fits
 	}{
 		"fits":              {shape: shape(), pod: pod("1", "1Gi")},
 		"too much CPU":      {shape: shape(), pod: pod("5", "1Gi"), want: "requests 5 cpu"},
@@ -119,13 +122,15 @@ func TestJudge(t *testing.T) {
 		"device":         {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) { p.Spec.ResourceClaims = []corev1.PodResourceClaim{{Name: "x"}} }), want: "resource claims"},
 		"makes room now": {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) { p.Status.NominatedNodeName = "node-1" }), want: "about to run on node node-1"},
 
-		"volume for all nodes": {shape: shape(), pod: pod("1", "1Gi", claim), pv: &corev1.PersistentVolume{}},
-		"volume of one node":   {shape: shape(), pod: pod("1", "1Gi", claim), pv: local, want: "tied to other nodes"},
-		"claim not bound":      {shape: shape(), pod: pod("1", "1Gi", claim), want: "isn't bound yet"},
-		"claim unreadable":     {shape: shape(), pod: pod("1", "1Gi", claim), pvErr: errors.New("boom"), want: "boom"},
+		"volume for all nodes": {shape: shape(), pod: pod("1", "1Gi", claim)},
+		"volume of one node":   {shape: shape(), pod: pod("1", "1Gi", claim), volume: on(corev1.LabelHostname, "node-1"), want: "PersistentVolume x is tied to other nodes"},
+		"volume of the pool":   {shape: shape(), pod: pod("1", "1Gi", claim), volume: on("pool", "a")},
+		"ephemeral volume":     {shape: shape(), pod: pod("1", "1Gi", scratch)},
+		"ephemeral elsewhere":  {shape: shape(), pod: pod("1", "1Gi", scratch), volume: on("zone", "b"), want: "tied to other nodes"},
+		"claim unreadable":     {shape: shape(), pod: pod("1", "1Gi", claim), volumeErr: errors.New("boom"), want: "boom"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			volumes := func(*corev1.Pod, string) (*corev1.PersistentVolume, error) { return tt.pv, tt.pvErr }
+			volumes := func(*corev1.Pod, *corev1.Volume) (Volume, error) { return tt.volume, tt.volumeErr }
 			err := tt.shape.Judge(tt.shape.Node(), tt.pod, volumes)
 			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
 				t.Errorf("Judge = %v, want %q", err, tt.want)

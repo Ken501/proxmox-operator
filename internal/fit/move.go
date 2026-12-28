@@ -31,6 +31,9 @@ func Movable(pod *corev1.Pod, emptyDir bool) error {
 		if v.EmptyDir != nil && !emptyDir || v.HostPath != nil {
 			return fmt.Errorf("its volume %s is on the node", v.Name)
 		}
+		if v.Ephemeral != nil {
+			return fmt.Errorf("its volume %s would be deleted with it", v.Name)
+		}
 	}
 	if len(antiAffinity(pod)) > 0 {
 		return errors.New("moving pods with required pod anti-affinity isn't supported")
