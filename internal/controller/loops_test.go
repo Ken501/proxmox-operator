@@ -157,3 +157,30 @@ func TestLoopNotForBursts(t *testing.T) {
 		}
 	}
 }
+
+// A pass that can't store how many VMs it adds hasn't tried anything: the next one adds them.
+func TestLoopNotAfterConflict(t *testing.T) {
+	const name = "loop-conflict"
+	pve, r := demandSetup(t, name, nil)
+	podOn(t, getNodePool(t, name).Status.VMs[0].Name, name+"-running", requesting("1500m"))
+	pending(t, name, 1, "1", time.Minute)
+	pve.before = func(string) { // somebody changes the pool while the operator works on it
+		pve.before = nil
+		np := getNodePool(t, name)
+		np.Labels = map[string]string{"changed": "true"}
+		if err := k8sClient.Update(context.Background(), &np); err != nil {
+			t.Error(err)
+		}
+	}
+	_ = reconcileOnce(t, r, name)
+	if n, _ := scaling(t, name); n != 1 || pve.before != nil {
+		t.Fatalf("desiredReplicas = %d after a conflict, want 1", n)
+	}
+	mustReconcile(t, r, name)
+	if n, c := scaling(t, name); n != 2 {
+		t.Errorf("desiredReplicas = %d, condition = %+v; want 2", n, c)
+	}
+	if len(r.tried) != 1 {
+		t.Errorf("%d pods remembered once VMs are added for one", len(r.tried))
+	}
+}
