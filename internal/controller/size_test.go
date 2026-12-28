@@ -24,6 +24,7 @@ func TestVMKeepsItsSize(t *testing.T) {
 		mustReconcile(t, r, name)
 	}
 	np := getNodePool(t, name)
+	old := np.Status.VMs[0].Name
 	np.Spec.VM.Cores, np.Spec.Replicas = 4, ptr(int32(2))
 	update(t, &np)
 	for range 4 {
@@ -40,9 +41,9 @@ func TestVMKeepsItsSize(t *testing.T) {
 		t.Fatalf("%d hosts, %d VMs; want 2 of each", len(in.hosts), len(np.Status.VMs))
 	}
 	for i, e := range np.Status.VMs {
-		cores, label := int32(2), "pvekit.dev/cpu=2,"
-		if i == 1 {
-			cores, label = 4, "pvekit.dev/cpu=4,"
+		cores, label := int32(4), "pvekit.dev/cpu=4,"
+		if e.Name == old {
+			cores, label = 2, "pvekit.dev/cpu=2,"
 		}
 		if e.Cores != cores || e.Memory == nil || e.Memory.String() != "2Gi" {
 			t.Errorf("VM %d has %d cores and %v in the status, want %d and 2Gi", i, e.Cores, e.Memory, cores)
