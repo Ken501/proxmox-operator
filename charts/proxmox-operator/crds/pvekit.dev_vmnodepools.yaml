@@ -366,6 +366,21 @@ spec:
                 maxLength: 57
                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                 type: string
+              vmNameTemplate:
+                description: |-
+                  VMNameTemplate makes the generated names from what is known about a VM, for example
+                  `{proxmoxNode}-worker-{random}`. The placeholders are `{pool}`, `{config}`, `{cpu}`,
+                  `{memory}` (in MiB), `{random}`, `{proxmoxNode}`, `{vmid}` and `{ip}`. It needs
+                  `{random}`, `{vmid}` or `{ip}`, so that no two VMs get the same name. With `{ip}`, a VM
+                  gets its name at its first boot. Use it instead of VMNamePrefix.
+                  Changing it only affects new VMs.
+                maxLength: 150
+                pattern: ^([a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid|ip)\})(([-a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid|ip)\})*([a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid|ip)\}))?$
+                type: string
+                x-kubernetes-validations:
+                - message: vmNameTemplate needs {random}, {vmid} or {ip}, so that
+                    no two VMs get the same name
+                  rule: self.contains('{random}') || self.contains('{vmid}') || self.contains('{ip}')
               vmNames:
                 description: |-
                   VMNames are names for the pool's VMs, for example `worker-4`. A new VM takes the
@@ -389,6 +404,8 @@ spec:
             - message: scaling.pendingPods needs limits.maxVMs
               rule: '!has(self.scaling) || !has(self.scaling.pendingPods) || !self.scaling.pendingPods
                 || (has(self.limits) && has(self.limits.maxVMs))'
+            - message: set only one of vmNamePrefix and vmNameTemplate
+              rule: '!has(self.vmNameTemplate) || !has(self.vmNamePrefix)'
           status:
             description: VMNodePoolStatus is the observed state of a VMNodePool.
             properties:
@@ -560,6 +577,11 @@ spec:
                         EmptySince is since when the VM's Kubernetes node has run nothing but DaemonSet pods,
                         in pools whose empty nodes are removed.
                       format: date-time
+                      type: string
+                    initialName:
+                      description: |-
+                        InitialName is the name the VM was created with, when it got another one at its first
+                        boot, see VMNameTemplate. Its cloud-init ISO is named after it.
                       type: string
                     message:
                       description: Message explains the phase, for example why the

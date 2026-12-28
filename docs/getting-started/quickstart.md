@@ -47,7 +47,7 @@ kubectl get cloudinitconfig ubuntu -o jsonpath='{.status.conditions[?(@.type=="R
 ```
 
 The most common causes are a template or storage the token has no grant for; see
-[Prepare Proxmox](proxmox-setup.md#adding-templates-storages-or-vlans-later).
+[Install the operator](installation.md#adding-templates-storages-or-vlans-later).
 
 ## 2. Ask for VMs
 
@@ -116,4 +116,5 @@ kubectl delete vmnodepool web               # deletes the VMs, then the node poo
 ## Next
 
 - [Join the VMs to your cluster](../guides/join-hosts.md) with a HostConfig.
+- [Let nodes follow the load](../guides/scale-with-the-load.md), down to zero VMs.
 - [How it works](../concepts/overview.md)

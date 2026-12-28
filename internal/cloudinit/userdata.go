@@ -208,3 +208,23 @@ func mapping(kv ...any) *yaml.Node {
 	}
 	return m
 }
+
+// NameByAddress returns the command that names a VM after the address of the network interface with
+// the MAC address mac: pattern, in which placeholder stands for the address. It prefers IPv4, and
+// waits up to 15 seconds for it. Dots and colons become dashes.
+func NameByAddress(mac, pattern, placeholder string) string {
+	return fmt.Sprintf(`(
+addr=
+for n in $(seq 30); do
+  for d in /sys/class/net/*; do
+    [ "$(cat "$d/address" 2>/dev/null)" = "%s" ] || continue
+    addr=$(ip -o -4 addr show dev "${d##*/}" scope global | awk '{sub("/.*", "", $4); print $4; exit}')
+    [ -n "$addr" ] || [ "$n" -le 15 ] || addr=$(ip -o -6 addr show dev "${d##*/}" scope global | awk '{sub("/.*", "", $4); print $4; exit}')
+    [ -z "$addr" ] || break 2
+  done
+  sleep 1
+done
+addr=$(echo "$addr" | sed 's/[:.]/-/g; s/-*$//')
+[ -z "$addr" ] || hostnamectl set-hostname "%s"
+)`, strings.ToLower(mac), strings.ReplaceAll(pattern, placeholder, "${addr}"))
+}

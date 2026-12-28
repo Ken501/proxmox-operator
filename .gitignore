@@ -33,6 +33,7 @@ go.work.sum
 
 # Local tools and build output
 bin/
+website/build/
 
 # Local end-to-end test settings
 e2e.env

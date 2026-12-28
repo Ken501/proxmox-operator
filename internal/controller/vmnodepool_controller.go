@@ -193,7 +193,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	base := nodePool.DeepCopy()
 
-	p := &pass{VMNodePoolReconciler: r, nodePool: &nodePool, deleting: deleting, vms: map[int]*observedVM{}, offline: map[int]string{}, newVMs: map[string]v1alpha1.TemplateRef{}}
+	p := &pass{VMNodePoolReconciler: r, nodePool: &nodePool, deleting: deleting, vms: map[int]*observedVM{}, offline: map[int]string{}, newVMs: map[string]v1alpha1.TemplateRef{}, patterns: map[string]string{}}
 	if paused {
 		return p.watch(ctx, base)
 	}

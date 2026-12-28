@@ -16,7 +16,7 @@ them, and what is left to you.
 | may write **VMNodePools** | create VMs until Proxmox is full, and delete the VMs of any pool | choose a VM or node that isn't the operator's: a node with the same name is left alone | set the token's rights to what you can spare; `limits` in a pool only guard against mistakes, since the same person can change them |
 | is **root in a VM** | report wrong addresses for it, and see everything a HostConfig sends to it, such as files, variables and, while it joins, a bootstrap token | have another machine configured in its place, or fill the operator's memory with its answers | don't give one VM secrets that another one's users mustn't have |
 | is **on the network** between the operator and Proxmox, or the hosts | nothing against Proxmox while its certificate is checked; pose as a host when `ssh.knownHosts` is empty | read or change the connection to a host with a known key | keep `insecureSkipVerify` off, and set `knownHosts` |
-| can write to the **ISO storage** | become root on every VM that boots with one of its ISOs, also one that has run before: cloud-init runs again when the instance ID changes | | use a storage only for this, as in [Prepare Proxmox](getting-started/proxmox-setup.md) |
+| can write to the **ISO storage** | become root on every VM that boots with one of its ISOs, also one that has run before: cloud-init runs again when the instance ID changes | | use a storage only for this, as in [the installation](getting-started/installation.md#1-create-the-proxmox-token) |
 | administers **Proxmox** | everything on the VMs: their disks, consoles and memory | | trust them as you trust the VMs' administrators |
 | takes over the **operator** itself, or its ServiceAccount | use the Proxmox token and the SSH keys, evict pods and delete nodes in the whole cluster, delete Secrets in `kube-system`, and create bootstrap tokens, with which a machine can join as a node | read Secrets of other namespaces directly; as a node, it could read those of the pods that run there | treat its namespace like the control plane: few people, no other workloads |
 
@@ -166,7 +166,7 @@ networkPolicy:
 
 ## The Proxmox token
 
-- **Least privilege.** [Prepare Proxmox](getting-started/proxmox-setup.md) gives the
+- **Least privilege.** [The installation](getting-started/installation.md#1-create-the-proxmox-token) gives the
   token VM rights inside one resource pool only, clone rights on the templates, space on
   one disk storage, a dedicated ISO storage and one bridge or VLAN.
 - **Kept out of Helm.** The chart only references a Secret you create
@@ -179,8 +179,39 @@ networkPolicy:
   (informational commands only) or `VM.Monitor` on 8, which also allows the agent's
   `exec` and file commands. Either is granted on the operator's pool only, whose VMs the
   token can already rebuild with any cloud-init, so neither adds reach.
+- **Templates from cloud images** are off by default (`buildTemplates`). With them, whoever may
+  create a VMTemplate makes a Proxmox node open an `https` URL, also one inside your network, and
+  decides what new VMs start from. Give that right to as few people as the one to create
+  HostConfigs. The checksum is required, so the server can't swap the image.
 - **Ownership.** The operator only changes and deletes VMs whose description names its
   cluster and one of its node pools, inside its resource pool.
+
+### Permissions of the Proxmox token
+
+| Path | Role | Privileges | Why |
+|---|---|---|---|
+| `/pool/<pool>` | ProxmoxOperatorVM | `VM.Allocate` | create VMs in the pool, delete them |
+| | | `VM.Audit` | read VM configuration and status |
+| | | `VM.Config.*` | set CPU, memory, disks, network, CD-ROM, cloud-init and options (name, tags, start at boot) on its VMs |
+| | | `VM.PowerMgmt` | start and shut down its VMs |
+| | | `Pool.Audit` | list the pool's members |
+| | | `VM.Monitor` (PVE 8) or `VM.GuestAgent.Audit` (PVE 9) | read each VM's addresses from its QEMU guest agent. Without it, VMs never become Ready |
+| `/vms/<template>` | ProxmoxOperatorTemplate | `VM.Clone`, `VM.Audit` | clone the template and read its configuration |
+| `/storage/<disk storage>` | ProxmoxOperatorDisk | `Datastore.AllocateSpace`, `Datastore.Audit` | write the clones' disks, check the storage |
+| `/storage/<ISO storage>` | ProxmoxOperatorISO | `Datastore.AllocateTemplate` | upload cloud-init ISOs |
+| | | `Datastore.Allocate` | delete them again. It allows deleting *anything* on that storage, so use one only for this |
+| | | `Datastore.Audit` | check the storage |
+| `/sdn/zones/localnetwork/<bridge>[/<vlan>]` | ProxmoxOperatorNetwork | `SDN.Use` | attach VMs to the bridge (and VLAN) |
+| `/nodes` | ProxmoxOperatorNodeAudit | `Sys.Audit` | read nodes' free memory to place VMs (read-only) |
+| `/nodes` | ProxmoxOperatorDownload | `Sys.AccessNetwork` | only with `buildTemplates`: let a node download an image |
+| `/storage/<image storage>` | ProxmoxOperatorImages | `Datastore.AllocateTemplate`, `Datastore.Audit` | only with `buildTemplates`: download images to it. It can't delete anything there |
+| `/pool/<pool>` | ProxmoxOperatorTemplate | `VM.Clone`, `VM.Audit` | only with `buildTemplates`: clone the templates it built, which are in its pool |
+
+Proxmox also checks `SDN.Use` for the template's own network when it's cloned. If the template's `net0` uses
+another VLAN than the VMs, grant the role on that VLAN too, or on the whole bridge.
+
+`--privsep 0` gives the token the rights of its user, which has no password and can't log in. The token can't see
+or touch VMs outside the pool, except to clone the templates.
 
 ## Cloud-init data
 

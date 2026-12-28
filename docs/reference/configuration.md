@@ -22,6 +22,7 @@ would change it. To see those of a published version:
 | `vmReadyTimeout` | `30m` | how long a VM may take, from its start, to report an address before it counts as `Failed` |
 | `labelNodes` | `true` | keep the [labels](../concepts/vmnodepool.md#kubernetes) of VMs' Kubernetes nodes up to date, such as the Proxmox node a VM runs on, give the nodes a role, and annotate them with what their VMs were built from |
 | `scaleForPendingPods` | `false` | allow VMNodePools with [`scaling.pendingPods`](../concepts/vmnodepool.md#scaling) to add VMs for pods that can't be scheduled; grants reading the pods of all namespaces |
+| `buildTemplates` | `false` | allow [VMTemplates](../concepts/vmtemplate.md) to build VM templates from cloud images; the Proxmox token needs more rights for it |
 | `drainNodes` | `true` | drain a VM's Kubernetes node before the VM is deleted, and delete the Node afterwards; `false` also removes the permissions for it, and then [empty nodes](../concepts/vmnodepool.md#empty-nodes) stay |
 | `drainTimeout` | `10m` | how long the pods may take to leave; then the VM is deleted anyway |
 | `logLevel` | `info` | `error`, `info`, `debug` or `trace`; see [Logs](../operations.md#logs) |
@@ -99,6 +100,7 @@ nodeSelector:
 | `--max-new-vms` | `3` | see `maxNewVMs` |
 | `--label-nodes` | `true` | see `labelNodes` |
 | `--scale-for-pending-pods` | `false` | see `scaleForPendingPods` |
+| `--build-templates` | `false` | see `buildTemplates` |
 | `--drain-timeout` | `10m` | see `drainTimeout`; `0` is `drainNodes: false` |
 | `--vm-ready-timeout` | `30m` | see `vmReadyTimeout` |
 | `--proxmox-pool` | `proxmox-operator` | see `proxmox.pool` |
@@ -134,7 +136,8 @@ The chart's ClusterRole lets the operator:
 |---|---|---|
 | `cloudinitconfigs`, `hostconfigs` | get, list, watch | read them |
 | `vmnodepools` | get, list, watch, update, patch | read node pools, add and remove the `pvekit.dev/vms` finalizer |
-| `vmnodepools/finalizers`, `hostconfigs/finalizers` | update | the same, and owning Jobs, where the API server checks it |
+| `vmtemplates` | get, list, watch, update | read them, add and remove the `pvekit.dev/templates` finalizer |
+| `vmnodepools/finalizers`, `hostconfigs/finalizers`, `vmtemplates/finalizers` | update | the same, and owning Jobs, where the API server checks it |
 | `nodes` | get | whether a joined host's node is Ready |
 | `nodes` | patch | with `labelNodes` or `drainNodes`: the labels, role and annotations of the VMs' nodes, and cordoning them |
 | `nodes` | delete | with `drainNodes`: delete the nodes of VMs that are gone |
@@ -143,7 +146,7 @@ The chart's ClusterRole lets the operator:
 | `nodes`, `daemonsets` | list | with `scaleForPendingPods`: what a new VM would offer |
 | `persistentvolumeclaims`, `persistentvolumes` | get | with `scaleForPendingPods`: whether a waiting pod's volumes are tied to a node |
 | `pods/eviction` | create | with `drainNodes`: evict them |
-| `cloudinitconfigs/status`, `vmnodepools/status`, `hostconfigs/status` | get, patch, update | report status |
+| `cloudinitconfigs/status`, `vmnodepools/status`, `hostconfigs/status`, `vmtemplates/status` | get, patch, update | report status |
 | `events` (core and `events.k8s.io`) | create, patch | the node pool's events |
 | the `kube-system` namespace only | get | its UID identifies the cluster in VM descriptions |
 

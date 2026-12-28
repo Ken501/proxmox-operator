@@ -63,6 +63,12 @@ lint: golangci-lint ## Lint the code.
 vulncheck: ## Look for known vulnerabilities that the code is affected by.
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
+.PHONY: website
+website: ## Build the documentation website into website/build/site. Needs Python 3.11 or later.
+	python3 -m venv $(LOCALBIN)/website
+	$(LOCALBIN)/website/bin/pip install -q --require-hashes -r website/requirements.txt
+	PATH="$(LOCALBIN)/website/bin:$$PATH" python3 website/build.py
+
 .PHONY: test
 test: setup-envtest ## Run the tests against a local API server.
 	@$(ENVTEST_ASSETS); set -x; go test ./... -coverprofile cover.out

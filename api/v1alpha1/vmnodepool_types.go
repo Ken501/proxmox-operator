@@ -9,6 +9,7 @@ import (
 // VMNodePoolSpec describes a pool of identical Proxmox VMs.
 // +kubebuilder:validation:XValidation:rule="!has(self.limits) || !has(self.limits.maxVMs) || !has(self.replicas) || self.replicas <= self.limits.maxVMs",message="replicas must not exceed limits.maxVMs"
 // +kubebuilder:validation:XValidation:rule="!has(self.scaling) || !has(self.scaling.pendingPods) || !self.scaling.pendingPods || (has(self.limits) && has(self.limits.maxVMs))",message="scaling.pendingPods needs limits.maxVMs"
+// +kubebuilder:validation:XValidation:rule="!has(self.vmNameTemplate) || !has(self.vmNamePrefix)",message="set only one of vmNamePrefix and vmNameTemplate"
 type VMNodePoolSpec struct {
 	// CloudInitConfigRef names the CloudInitConfig the VMs are built from.
 	CloudInitConfigRef CloudInitConfigReference `json:"cloudInitConfigRef"`
@@ -37,6 +38,18 @@ type VMNodePoolSpec struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +optional
 	VMNamePrefix string `json:"vmNamePrefix,omitempty"`
+
+	// VMNameTemplate makes the generated names from what is known about a VM, for example
+	// `{proxmoxNode}-worker-{random}`. The placeholders are `{pool}`, `{config}`, `{cpu}`,
+	// `{memory}` (in MiB), `{random}`, `{proxmoxNode}`, `{vmid}` and `{ip}`. It needs
+	// `{random}`, `{vmid}` or `{ip}`, so that no two VMs get the same name. With `{ip}`, a VM
+	// gets its name at its first boot. Use it instead of VMNamePrefix.
+	// Changing it only affects new VMs.
+	// +kubebuilder:validation:MaxLength=150
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid|ip)\})(([-a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid|ip)\})*([a-z0-9]|\{(pool|config|cpu|memory|random|proxmoxNode|vmid|ip)\}))?$`
+	// +kubebuilder:validation:XValidation:rule="self.contains('{random}') || self.contains('{vmid}') || self.contains('{ip}')",message="vmNameTemplate needs {random}, {vmid} or {ip}, so that no two VMs get the same name"
+	// +optional
+	VMNameTemplate string `json:"vmNameTemplate,omitempty"`
 
 	// Limits cap the pool's total size. The operator never creates a VM that would
 	// take the pool over any of them.
@@ -319,6 +332,11 @@ type VMStatus struct {
 	// Name of the VM in Proxmox. It is also the hostname and, when the VM joins
 	// Kubernetes, the node name.
 	Name string `json:"name"`
+
+	// InitialName is the name the VM was created with, when it got another one at its first
+	// boot, see VMNameTemplate. Its cloud-init ISO is named after it.
+	// +optional
+	InitialName string `json:"initialName,omitempty"`
 
 	// VMID of the VM in Proxmox.
 	VMID int32 `json:"vmid"`

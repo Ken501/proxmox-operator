@@ -1,15 +1,9 @@
 # Introduction
 
-This page explains what proxmox-operator is and the ideas behind it. It assumes you have
-used a computer's command line, and nothing else. Words in *italics* are in the
-[glossary](glossary.md).
+This page explains what proxmox-operator is and the ideas behind it. It assumes you know Proxmox VE and
+Kubernetes. The [glossary](glossary.md) has the words these docs use.
 
 ## The problem
-
-[Proxmox VE](https://www.proxmox.com/en/proxmox-virtual-environment) turns physical
-servers into hosts for *virtual machines* (VMs): software computers with their own
-operating system. [Kubernetes](https://kubernetes.io) runs applications in containers
-across a group of machines called *nodes*.
 
 People often run Kubernetes on VMs in Proxmox. Adding a node then takes a series of
 manual steps:
@@ -47,23 +41,9 @@ in Proxmox, it creates a replacement.
 
 This style is called *declarative*: you describe the goal, not the steps.
 
-## What is an operator?
+## The resources
 
-Kubernetes stores objects, such as "run three copies of this application", and has
-programs called *controllers* that compare each object with reality and fix the
-difference, again and again. That loop is called *reconciliation*.
-
-```mermaid
-flowchart LR
-  A[You change an object] --> B[Controller compares it<br/>with reality]
-  B -->|different| C[Take one step closer]
-  C --> B
-  B -->|same| D[Wait for the next change<br/>or check]
-  D --> B
-```
-
-Kubernetes lets you add new kinds of objects, called *custom resources*. An *operator* is
-a program that adds custom resources and the controllers for them. This one adds three:
+The operator adds three custom resources:
 
 | Custom resource | In one sentence | Everyday comparison |
 |---|---|---|
@@ -76,18 +56,18 @@ a program that adds custom resources and the controllers for them. This one adds
 - Keep a group of identical VMs running, for any purpose.
 - Configure VMs or physical machines over SSH with Ansible playbooks.
 - Turn those machines into nodes of your Kubernetes cluster.
+- Let a pool [follow the load](concepts/vmnodepool.md#scaling-for-pending-pods): VMs are added for pods
+  that don't fit, and removed when they are empty. This is off until you turn it on.
 - Keep all of it in Git and apply it with a tool such as Argo CD or Flux.
 
 ## What it doesn't do
 
 - It joins machines only to clusters made with **kubeadm**. Other bootstrap methods, such as
   kOps, are [under consideration](../ROADMAP.md#under-consideration).
-- It doesn't install Proxmox VE, or create your first Kubernetes cluster. It needs both.
+- It doesn't install Proxmox VE or create a Kubernetes cluster. It needs both.
 - It doesn't create or manage etcd and control plane nodes, only workers. You keep managing
-  those, and the operator runs on them: see
-  [Plan your cluster](getting-started/plan-your-cluster.md).
-- It doesn't add nodes by itself when your cluster is full. That's
-  [planned](../ROADMAP.md).
+  those, and the operator runs on them: see the
+  [prerequisites](getting-started/installation.md#prerequisites).
 - It doesn't replace backups: deleting a VMNodePool deletes its VMs and their disks.
 
 The API is `v1alpha1`, which means fields may still change between releases. Try it on a
@@ -103,6 +83,7 @@ test cluster first.
 
 ## Where to go next
 
-1. [Tutorial](getting-started/tutorial.md): from nothing to VMs that are Kubernetes nodes.
-2. [How it works](concepts/overview.md): the same ideas in more depth.
-3. [FAQ](faq.md).
+1. [Tutorial](getting-started/tutorial.md): from a template to Kubernetes nodes.
+2. [Let nodes follow the load](guides/scale-with-the-load.md): add and remove them automatically.
+3. [How it works](concepts/overview.md): the same ideas in more depth.
+4. [FAQ](faq.md).

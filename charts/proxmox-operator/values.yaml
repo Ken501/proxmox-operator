@@ -42,7 +42,7 @@ proxmox:
   url: ""
   # -- Required. Name of a Secret in the release namespace with the API token, in the keys
   # `tokenID` (user@realm!token) and `tokenSecret`. The chart never creates it, so that the
-  # token stays out of your values. docs/getting-started/proxmox-setup.md has the permissions
+  # token stays out of your values. docs/getting-started/installation.md has the permissions
   # the token needs.
   existingSecret: ""
   # -- Name of a ConfigMap in the release namespace whose key `ca.crt` has the CA that signed
@@ -54,7 +54,7 @@ proxmox:
   insecureSkipVerify: false
   # -- Proxmox resource pool for the operator's VMs. It must exist. The operator only looks for
   # its VMs here, and when the token's rights on VMs are limited to this pool, it can't touch
-  # any other VM (docs/getting-started/proxmox-setup.md).
+  # any other VM (docs/getting-started/installation.md).
   pool: proxmox-operator
   # -- Range of VMIDs for new VMs, as MIN-MAX, for example 8000-8999. It keeps them apart from
   # the VMs you create yourself. Empty uses Proxmox's next free VMID.
@@ -111,6 +111,12 @@ labelNodes: true
 # the pods of all namespaces, with their environment variables, and nodes, DaemonSets and
 # volumes. Leave it off when your pools have a fixed size, to do without these permissions.
 scaleForPendingPods: false
+
+# -- Allow building Proxmox VM templates from cloud images, as VMTemplates describe them. The
+# Proxmox token then needs more rights, see docs/concepts/vmtemplate.md. A VMTemplate makes a
+# Proxmox node download from a URL, so only let people create them who may do that. With false,
+# you make the templates yourself; ones the operator built before stay, and can still be deleted.
+buildTemplates: false
 
 # -- How much is logged: error (problems only), info (also what the operator does), debug (also
 # each step of a VM and each change in Proxmox), or trace (also every other request to Proxmox,
