@@ -171,10 +171,8 @@ func (s Shape) judgeable(pod *corev1.Pod) error {
 	if _, err := rules(pod); err != nil {
 		return err
 	}
-	for _, c := range spec.TopologySpreadConstraints {
-		if c.WhenUnsatisfiable == corev1.DoNotSchedule {
-			return errors.New("topology spread constraints with DoNotSchedule aren't supported")
-		}
+	if err := spreadable(pod); err != nil {
+		return err
 	}
 	if len(spec.ResourceClaims) > 0 {
 		return errors.New("resource claims aren't supported")
@@ -257,17 +255,17 @@ func requests(pod *corev1.Pod) corev1.ResourceList {
 // Pack returns how many VMs, besides the coming ones that no pod runs on yet, the pods need.
 // Each pod must have passed Judge for node. It never returns more than most; left is how many
 // pods had no room then.
-func Pack(node *corev1.Node, pods []*corev1.Pod, coming, most int) (vms, left int) {
-	all, without := pack(node, pods, empty(node, coming), coming+most, excluding(pods))
+func Pack(node *corev1.Node, pods []*corev1.Pod, spreads Spreads, coming, most int) (vms, left int) {
+	all, without := pack(node, pods, spreads, empty(node, coming), coming+most, related(pods, spreads))
 	return len(all) - coming, len(without)
 }
 
 // Split divides the pods into those that the coming VMs take, packed as Pack does, and the
 // others. The pods in first take their place on the VMs before them.
-func Split(node *corev1.Node, first, pods []*corev1.Pod, coming int) (in, out []*corev1.Pod) {
-	apart := excluding(first) || excluding(pods)
-	vms, _ := pack(node, first, empty(node, coming), coming, apart)
-	_, out = pack(node, pods, vms, coming, apart)
+func Split(node *corev1.Node, first, pods []*corev1.Pod, spreads Spreads, coming int) (in, out []*corev1.Pod) {
+	related := related(first, spreads) || related(pods, spreads)
+	vms, _ := pack(node, first, spreads, empty(node, coming), coming, related)
+	_, out = pack(node, pods, spreads, vms, coming, related)
 	for _, pod := range pods {
 		if !slices.Contains(out, pod) {
 			in = append(in, pod)
@@ -279,16 +277,30 @@ func Split(node *corev1.Node, first, pods []*corev1.Pod, coming int) (in, out []
 // vm is a VM that pods are packed on.
 type vm struct {
 	free map[corev1.ResourceName]int64
-	on   []packed // only kept when some of the pods exclude others
+	on   []packed // only kept when some of the pods depend on others
 }
 
 // packed is a pod with the rules it brings.
 type packed struct {
-	pod   *corev1.Pod
-	rules []rule
+	pod     *corev1.Pod
+	rules   []rule
+	spreads []Spread
 }
 
-func (v vm) takes(p packed) bool {
+// takes reports whether the pods on a VM let another one join them, when there are so many VMs.
+func (v vm) takes(p packed, vms int) bool {
+	for i := range p.spreads {
+		s := &p.spreads[i]
+		n := 0
+		for _, o := range v.on {
+			if s.counts(o.pod) {
+				n++
+			}
+		}
+		if !s.allows(n, vms) {
+			return false
+		}
+	}
 	return !slices.ContainsFunc(v.on, func(o packed) bool { return excludes(p.rules, o.pod) || excludes(o.rules, p.pod) })
 }
 
@@ -301,14 +313,14 @@ func empty(node *corev1.Node, n int) []vm {
 	return free
 }
 
-// excluding reports whether any of the pods keeps others off its node.
-func excluding(pods []*corev1.Pod) bool {
-	return slices.ContainsFunc(pods, func(pod *corev1.Pod) bool { return len(antiAffinity(pod)) > 0 })
+// related reports whether the place of any of the pods depends on where others are.
+func related(pods []*corev1.Pod, spreads Spreads) bool {
+	return slices.ContainsFunc(pods, func(pod *corev1.Pod) bool { return len(antiAffinity(pod)) > 0 || len(spreads[pod]) > 0 })
 }
 
 // pack places the pods on the VMs, and on new ones while there are fewer than most. It returns
-// all VMs, and the pods that had no room. With apart, it looks at which pods exclude others.
-func pack(node *corev1.Node, pods []*corev1.Pod, vms []vm, most int, apart bool) (all []vm, without []*corev1.Pod) {
+// all VMs, and the pods that had no room. With related, it looks at where the other pods are.
+func pack(node *corev1.Node, pods []*corev1.Pod, spreads Spreads, vms []vm, most int, related bool) (all []vm, without []*corev1.Pod) {
 	size := amounts(node.Status.Allocatable)
 	type item struct {
 		packed
@@ -324,8 +336,9 @@ func pack(node *corev1.Node, pods []*corev1.Pod, vms []vm, most int, apart bool)
 				it.share = max(it.share, float64(n)/float64(size[name]))
 			}
 		}
-		if apart {
+		if related {
 			it.rules, _ = rules(pod)
+			it.spreads = spreads[pod]
 		}
 		items = append(items, it)
 	}
@@ -334,7 +347,7 @@ func pack(node *corev1.Node, pods []*corev1.Pod, vms []vm, most int, apart bool)
 		return cmp.Or(cmp.Compare(b.share, a.share), cmp.Compare(a.name, b.name))
 	})
 	for _, it := range items {
-		i := slices.IndexFunc(vms, func(v vm) bool { return holds(v.free, it.want) && v.takes(it.packed) })
+		i := slices.IndexFunc(vms, func(v vm) bool { return holds(v.free, it.want) && v.takes(it.packed, len(vms)) })
 		if i < 0 {
 			if len(vms) >= most || !holds(size, it.want) {
 				without = append(without, it.pod)
@@ -346,7 +359,7 @@ func pack(node *corev1.Node, pods []*corev1.Pod, vms []vm, most int, apart bool)
 		for name, n := range it.want {
 			vms[i].free[name] -= n
 		}
-		if apart {
+		if related {
 			vms[i].on = append(vms[i].on, it.packed)
 		}
 	}

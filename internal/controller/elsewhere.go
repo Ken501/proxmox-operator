@@ -86,7 +86,7 @@ func (p *pass) countFailure(e v1alpha1.VMStatus, msg string) {
 // to the next pool that fits.
 // moved has the pools they go to, by the name of the one they leave. The pods that no pool
 // takes go to left.
-func assign(pools []*candidate, pods []*corev1.Pod, volumes fit.Volumes, left map[*corev1.Pod]string) (chosen map[*corev1.Pod]*candidate, moved map[string][]*candidate) {
+func assign(pools []*candidate, pods []*corev1.Pod, volumes fit.Volumes, spreads fit.Spreads, left map[*corev1.Pod]string) (chosen map[*corev1.Pod]*candidate, moved map[string][]*candidate) {
 	chosen, moved = map[*corev1.Pod]*candidate{}, map[string][]*candidate{}
 	full := map[*candidate][]*corev1.Pod{}
 	for _, pod := range pods {
@@ -114,7 +114,7 @@ func assign(pools []*candidate, pods []*corev1.Pod, volumes fit.Volumes, left ma
 				stay = append(stay, pod)
 			}
 		}
-		_, out := fit.Split(c.node, stay, may, c.begun)
+		_, out := fit.Split(c.node, stay, may, spreads, c.begun)
 		for _, pod := range out {
 			chosen[pod] = to[pod]
 			if from := c.pool.Name; !slices.Contains(moved[from], to[pod]) {

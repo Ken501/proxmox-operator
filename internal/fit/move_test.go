@@ -65,6 +65,9 @@ func TestMove(t *testing.T) {
 		{"selector of another node", []*corev1.Pod{moving("p", "1", "1Gi", func(p *corev1.Pod) { p.Spec.NodeSelector = map[string]string{"zone": "y"} })}, []Target{place("x", "4", "8Gi")}, "no room"},
 		{"a pod there keeps others off", []*corev1.Pod{one}, []Target{place("x", "4", "8Gi", *moving("o", "1", "1Gi", apart))}, "no room"},
 		{"anti-affinity", []*corev1.Pod{moving("p", "1", "1Gi", apart)}, []Target{place("x", "4", "8Gi")}, "anti-affinity"},
+		{"spread", []*corev1.Pod{moving("p", "1", "1Gi", func(p *corev1.Pod) {
+			p.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{{TopologyKey: corev1.LabelHostname, WhenUnsatisfiable: corev1.DoNotSchedule}}
+		})}, []Target{place("x", "4", "8Gi")}, "topology spread"},
 		{"no controller", []*corev1.Pod{moving("p", "1", "1Gi", func(p *corev1.Pod) { p.OwnerReferences = nil })}, []Target{place("x", "4", "8Gi")}, "create it again"},
 		{"Job", []*corev1.Pod{moving("p", "1", "1Gi", func(p *corev1.Pod) { p.OwnerReferences[0].Kind = "Job" })}, []Target{place("x", "4", "8Gi")}, "start over"},
 		{"no requests", []*corev1.Pod{moving("p", "0", "0", nil)}, []Target{place("x", "0", "0")}, ""},
