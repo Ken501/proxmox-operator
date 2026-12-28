@@ -56,6 +56,7 @@ const (
 	ReasonReadError               = "ReadError"
 	ReasonNoRoom                  = "NoRoom"
 	ReasonPodsElsewhere           = "PodsElsewhere"
+	ReasonVMsFail                 = "VMsFail"
 	ReasonBuilding                = "Building"
 	ReasonBuildFailed             = "BuildFailed"
 	ReasonInUse                   = "InUse"

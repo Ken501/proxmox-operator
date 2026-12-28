@@ -406,6 +406,24 @@ type NodeOffer struct {
 	Allocatable corev1.ResourceList `json:"allocatable"`
 }
 
+// CreateFailures says that VMs of a pool couldn't be created.
+type CreateFailures struct {
+	// Count is how many times in a row it failed. VMs created together count once.
+	Count int32 `json:"count"`
+
+	// LastTime is when it last failed.
+	LastTime metav1.Time `json:"lastTime"`
+
+	// AvoidUntil is until when pending pods go to other pools, if one fits. It is set after
+	// three failures.
+	// +optional
+	AvoidUntil *metav1.Time `json:"avoidUntil,omitempty"`
+
+	// Message is the last error.
+	// +optional
+	Message string `json:"message,omitempty"`
+}
+
 // VMNodePoolStatus is the observed state of a VMNodePool.
 type VMNodePoolStatus struct {
 	// Replicas is the number of VMs in the pool, in any phase.
@@ -430,6 +448,11 @@ type VMNodePoolStatus struct {
 	// what a new VM will offer, also while the pool has none.
 	// +optional
 	NodeOffer *NodeOffer `json:"nodeOffer,omitempty"`
+
+	// CreateFailures exists with Scaling, from a VM that couldn't be created until one is
+	// Ready or the spec changes.
+	// +optional
+	CreateFailures *CreateFailures `json:"createFailures,omitempty"`
 
 	// VMs are the pool's VMs.
 	// +listType=map

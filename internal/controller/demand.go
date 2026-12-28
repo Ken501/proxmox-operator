@@ -74,9 +74,12 @@ type candidate struct {
 	ready  []*corev1.Node
 	coming int // VMs that will have such a node, also the ones not created yet
 	begun  int // those of them that exist in Proxmox, or are being created
-	// full is set when no Proxmox node has been able to take another VM for a while.
+	// full is set when no Proxmox node has been able to take another VM for a while, or when
+	// the pool's VMs fail.
 	full bool
-	room int // how many more VMs the limits allow
+	// stuck are VMs that should have joined long ago.
+	stuck []string
+	room  int // how many more VMs the limits allow
 }
 
 // demand raises the number of VMs the node pool should have when pending pods need more. The
@@ -87,6 +90,9 @@ func (p *pass) demand(ctx context.Context) {
 		return
 	}
 	np := p.nodePool
+	if !scalesForPods(np) || np.Status.ObservedGeneration != np.Generation {
+		np.Status.CreateFailures = nil // a new spec may work
+	}
 	if !scalesForPods(np) {
 		np.Status.DesiredReplicas, np.Status.NodeOffer = 0, nil
 		p.keepAll(ctx)
@@ -147,6 +153,11 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	pools, err := p.candidates(ctx, configs.Items)
 	if err != nil {
 		return metav1.Condition{}, err
+	}
+	for _, c := range pools {
+		if c.pool.Name == np.Name {
+			p.stuck = c.stuck
+		}
 	}
 	var own *candidate
 	var mine []*corev1.Pod
@@ -330,11 +341,16 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 		c.shape.Offer = o.Allocatable
 	}
 	lost := 0
+	var old []v1alpha1.VMStatus // without a node, for too long
+	var joined time.Time        // when the newest VM with a working node was created
 	for _, i := range activeVMs(np.Status.VMs) {
 		at := slices.IndexFunc(nodes, func(n corev1.Node) bool {
 			return n.Name == np.Status.VMs[i].Name && n.Labels[nodePoolLabel] == np.Name
 		})
 		if at < 0 {
+			if e := np.Status.VMs[i]; p.now().Sub(createdAt(e, p.now())) >= p.joinPatience() {
+				old = append(old, e)
+			}
 			continue
 		}
 		node := &nodes[at]
@@ -346,12 +362,22 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 		}
 		if p.now().Sub(readySince(node)) >= nodeSettle {
 			c.ready = append(c.ready, node)
+			if at := createdAt(np.Status.VMs[i], p.now()); at.After(joined) {
+				joined = at
+			}
+		}
+	}
+	for _, e := range old {
+		if createdAt(e, p.now()).Before(joined) {
+			lost++ // only this one failed: a later one works
+		} else {
+			c.stuck = append(c.stuck, e.Name)
 		}
 	}
 	c.node = c.shape.Node()
 	c.coming = max(0, target(np)-len(c.ready)-lost)
-	c.begun = min(c.coming, max(0, len(activeVMs(np.Status.VMs))-len(c.ready)-lost))
-	c.full = p.outOfRoom(np)
+	c.begun = min(c.coming, max(0, len(activeVMs(np.Status.VMs))-len(c.ready)-lost-len(c.stuck)))
+	c.full = p.outOfRoom(np) || p.failing(np) || len(c.stuck) > 0
 	c.room = room(np, p.nodes)
 	return c
 }

@@ -494,6 +494,20 @@ You don't have to turn this on: it needs two pools with `pendingPods` that both 
 pod on one pool, let it select that pool's label `pvekit.dev/vmnodepool`. Reaching a pool's `limits`
 isn't a lack of room: once the pool has all the VMs it may have, other pools take the next pods anyway.
 
+### When VMs fail
+
+Pending pods also go to the next pool that fits when the VMs of the first one don't work:
+
+- **VMs can't be created**, for example because the storage is full, three times in a row. After 30 minutes,
+  the pool gets pods again, and with another failure they go elsewhere for the next 30 minutes. A change of
+  its `spec` ends this at once.
+- **A VM has no Kubernetes node** after twice the Helm value `vmReadyTimeout`, so an hour by default, and no
+  newer VM of the pool has one. This lasts until it joins or is deleted. Its HostConfig says what is wrong. On
+  storage so slow that VMs need longer, raise `vmReadyTimeout`.
+
+`ScalingForPendingPods` then has the reason `VMsFail` and says what happened. Pods that fit no other pool stay,
+and the operator keeps trying to create VMs for them, at most every 10 minutes.
+
 ### Empty nodes
 
 When the pods are gone, so are the VMs: a pool with `pendingPods` that has more VMs than
@@ -721,6 +735,7 @@ the pool's totals, which `limits` are checked against.
 | `Ready` | Unknown | `ProxmoxError` | the API couldn't be reached; retried with backoff |
 | `ScalingForPendingPods` | True | `Active` | the pool adds VMs for pending pods; the message says what is going on |
 | `ScalingForPendingPods` | False | `LimitReached` | pending pods need more VMs than `limits` allow, or VMs can't be created now; the message says why |
+| `ScalingForPendingPods` | False | `VMsFail` | VMs can't be created or don't join, so pods go to [other pools](#when-vms-fail) that fit; the message says why |
 | `ScalingForPendingPods` | False | `NotAllowed` | the Helm value `scaleForPendingPods` is off |
 | `ScalingForPendingPods` | False | `NotJoined` | no HostConfig joins the pool's VMs to Kubernetes, or it is paused |
 | `ScalingForPendingPods` | Unknown | `ReadError` | pods or nodes couldn't be read; tried again |
