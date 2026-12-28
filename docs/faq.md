@@ -1,12 +1,13 @@
 # Frequently asked questions
 
 **Can it damage VMs I made myself?**
-Not with the [recommended setup](getting-started/proxmox-setup.md): its token can only
+Not with the [recommended token](getting-started/installation.md#1-create-the-proxmox-token): its token can only
 change VMs in its own Proxmox pool, and it only deletes VMs whose description names your
 cluster and one of its VMNodePools.
 
 **What happens to my VMs if the operator stops, or I uninstall it?**
-They keep running. Only deleting a VMNodePool, or scaling it down, deletes VMs.
+They keep running. Nothing is added, repaired or removed until it is back. Before you uninstall it for good,
+delete the VMNodePools whose VMs you don't want to keep.
 
 **Can the operator run in the cluster whose nodes it creates?**
 Yes, that's the normal setup. The chart keeps its pod off the nodes of its own
@@ -37,14 +38,14 @@ itself, copy them from a Secret with
 
 **Can it create etcd or control plane nodes?**
 No, only workers. The operator runs in the cluster, so the control plane must exist first.
-See [Plan your cluster](getting-started/plan-your-cluster.md#who-manages-what).
+See the [prerequisites](getting-started/installation.md#prerequisites).
 
 **Can it work next to workers I manage myself?**
 Yes. It leaves machines alone that it didn't create and that no HostConfig lists.
 
 **How do I know which address a VM will get?**
 You don't need to. The DHCP server picks it, and the operator reads it from the VM. See
-[Addresses](getting-started/plan-your-cluster.md#addresses).
+[`network`](concepts/cloudinitconfig.md#network).
 
 **Can VMs have static addresses?**
 Not through the operator: VMs use DHCP. Reservations in your DHCP server need the VM's MAC
@@ -59,7 +60,16 @@ Cloud-init runs on first boot only. See
 should follow changes.
 
 **Does it scale automatically?**
-Not yet. See the [roadmap](../ROADMAP.md).
+Yes, when you turn it on: a pool adds VMs for pods that don't fit anywhere, and removes them when they are
+empty, down to zero. See [Let nodes follow the load](guides/scale-with-the-load.md).
+
+**What must a pod have to run on the operator's nodes?**
+Nothing special, unless the pool has taints: then the pod must tolerate them. To send a pod to one pool, let it
+select one of the pool's labels, such as `pvekit.dev/vmnodepool: <pool>`. This also works while the pool has no node.
+
+**Can I choose which Proxmox nodes get the VMs?**
+Yes, with a list, weights, a strategy, and limits for memory and VMs per node. See
+[`placement`](concepts/vmnodepool.md#placement).
 
 **Is it a CNCF project?**
 No. It follows practices the [CNCF](https://www.cncf.io) recommends, but it isn't part of or

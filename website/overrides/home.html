@@ -1,0 +1,26 @@
+{% extends "main.html" %}
+
+{# The top of the front page. What follows it comes from docs/README.md. #}
+{% block content %}
+<h1>Kubernetes nodes on Proxmox VE, when your pods need them</h1>
+<p>proxmox-operator creates, configures and removes Proxmox VE virtual machines from custom resources. It joins them to your cluster as nodes. If you want, it adds more when pods have no room, and removes those that are no longer needed.</p>
+<p style="display: flex; flex-wrap: wrap; gap: .4rem">
+  <a class="md-button md-button--primary" href="{{ 'getting-started/installation/' | url }}">Install the operator</a>
+  <a class="md-button" href="{{ 'introduction/' | url }}">Why you would use it</a>
+</p>
+<div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr))">
+  <div class="card">
+    <p><strong><a href="{{ 'concepts/cloudinitconfig/' | url }}">CloudInitConfig</a></strong></p>
+    <p>How a VM is built: the template, its disks and network, and cloud-init.</p>
+  </div>
+  <div class="card">
+    <p><strong><a href="{{ 'concepts/vmnodepool/' | url }}">VMNodePool</a></strong></p>
+    <p>How many VMs, how large and where. With <a href="{{ 'guides/scale-with-the-load/' | url }}">scaling</a>, the load decides.</p>
+  </div>
+  <div class="card">
+    <p><strong><a href="{{ 'concepts/hostconfig/' | url }}">HostConfig</a></strong></p>
+    <p>What runs on a machine once it is up: Ansible over SSH, and joining the cluster.</p>
+  </div>
+</div>
+{{ page.content }}
+{% endblock %}
