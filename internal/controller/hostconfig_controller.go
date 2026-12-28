@@ -241,7 +241,11 @@ func (r *HostConfigReconciler) poolHosts(ctx context.Context, hc *v1alpha1.HostC
 					address = h.Address
 				}
 			}
-			labels := vmLabels(&pool, vm, pool.Spec.VM.Cores, mib(pool.Spec.VM.Memory))
+			cores, memory := pool.Spec.VM.Cores, pool.Spec.VM.Memory
+			if vm.Memory != nil { // it may have been created before the pool got this size
+				cores, memory = vm.Cores, *vm.Memory
+			}
+			labels := vmLabels(&pool, vm, cores, mib(memory))
 			in.hosts = append(in.hosts, ansible.Host{Name: vm.Name, Address: address, Port: 22, Labels: formatLabels(labels), InstanceID: initialName(vm), HostKeys: vm.HostKeys})
 		}
 	}
