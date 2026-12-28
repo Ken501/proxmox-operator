@@ -34,7 +34,7 @@ type Spread struct {
 // Spreads are the constraints of pending pods.
 type Spreads map[*corev1.Pod][]Spread
 
-// Pods returns the pods in a namespace that match, in the whole cluster.
+// Pods returns the pods in a namespace that match, on all nodes; "" stands for all namespaces.
 type Pods func(namespace string, match labels.Selector) ([]corev1.Pod, error)
 
 func hardSpread(pod *corev1.Pod) []corev1.TopologySpreadConstraint {

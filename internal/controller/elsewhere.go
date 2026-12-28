@@ -81,20 +81,15 @@ func (p *pass) countFailure(e v1alpha1.VMStatus, msg string) {
 	}
 }
 
-// assign chooses a node pool for each pod. A pool that is out of room, or whose VMs fail, keeps the pods that no
+// assign chooses a node pool for each pod, from its places. A pool that is out of room, or whose VMs fail, keeps the pods that no
 // other pool takes, and those that its VMs on their way have a place for as well. The others go
 // to the next pool that fits.
-// moved has the pools they go to, by the name of the one they leave. The pods that no pool
-// takes go to left.
-func assign(pools []*candidate, pods []*corev1.Pod, volumes fit.Volumes, spreads fit.Spreads, left map[*corev1.Pod]string) (chosen map[*corev1.Pod]*candidate, moved map[string][]*candidate) {
+// moved has the pools they go to, by the name of the one they leave.
+func assign(pools []*candidate, places map[*corev1.Pod][]int, pods []*corev1.Pod, ties fit.Ties) (chosen map[*corev1.Pod]*candidate, moved map[string][]*candidate) {
 	chosen, moved = map[*corev1.Pod]*candidate{}, map[string][]*candidate{}
 	full := map[*candidate][]*corev1.Pod{}
 	for _, pod := range pods {
-		c, why := choose(pools, pod, volumes)
-		if c == nil {
-			left[pod] = why
-			continue
-		}
+		c := pools[places[pod][0]]
 		chosen[pod] = c
 		if c.full {
 			full[c] = append(full[c], pod)
@@ -103,18 +98,17 @@ func assign(pools []*candidate, pods []*corev1.Pod, volumes fit.Volumes, spreads
 	if len(full) == 0 {
 		return chosen, moved
 	}
-	others := slices.DeleteFunc(slices.Clone(pools), func(c *candidate) bool { return c.full })
 	for c, pods := range full {
 		var stay, may []*corev1.Pod
 		to := map[*corev1.Pod]*candidate{}
 		for _, pod := range pods {
-			if other, _ := choose(others, pod, volumes); other != nil {
-				to[pod], may = other, append(may, pod)
+			if i := slices.IndexFunc(places[pod], func(i int) bool { return !pools[i].full }); i >= 0 {
+				to[pod], may = pools[places[pod][i]], append(may, pod)
 			} else {
 				stay = append(stay, pod)
 			}
 		}
-		_, out := fit.Split(c.node, stay, may, spreads, c.begun)
+		_, out := fit.Split(c.node, stay, may, ties, c.begun)
 		for _, pod := range out {
 			chosen[pod] = to[pod]
 			if from := c.pool.Name; !slices.Contains(moved[from], to[pod]) {

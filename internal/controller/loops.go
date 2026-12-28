@@ -9,6 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/fit"
 )
 
 // What keeps the operator from adding VMs that don't help, again and again.
@@ -52,10 +53,10 @@ func (p *pass) triedFor(pods []*corev1.Pod, another bool) {
 }
 
 // withoutTried returns the pods for which a VM may be added now. The others go to left.
-func (p *pass) withoutTried(pods []*corev1.Pod, left map[*corev1.Pod]string) []*corev1.Pod {
+func (p *pass) withoutTried(pods []*corev1.Pod, groups fit.Groups, left map[*corev1.Pod]string) []*corev1.Pod {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.DeleteFunc(slices.Clone(pods), func(pod *corev1.Pod) bool {
+	pods = slices.DeleteFunc(slices.Clone(pods), func(pod *corev1.Pod) bool {
 		t, ok := p.tried[pod.UID]
 		if !ok || !p.now().Before(t.again()) {
 			return false
@@ -63,6 +64,11 @@ func (p *pass) withoutTried(pods []*corev1.Pod, left map[*corev1.Pod]string) []*
 		left[pod] = fmt.Sprintf("VMs were added for it %d time(s), and it still has no place; the next one isn't added before %s", t.times, t.again().UTC().Format(time.RFC3339))
 		return true
 	})
+	pods, dropped := groups.Keep(pods, nil)
+	for _, pod := range dropped {
+		left[pod] = "VMs were added for a pod that it must run next to, which still has no place"
+	}
+	return pods
 }
 
 // forgetTried forgets the pods that no longer wait.

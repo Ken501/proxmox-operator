@@ -466,6 +466,12 @@ VMs as the scheduler needs to keep to `maxSkew`. Two things about these constrai
   `maxSkew: 1` each pod then needs a VM of its own. Select the pool's nodes, or set
   `nodeTaintsPolicy: Honor`.
 
+Pods with a required pod affinity over `kubernetes.io/hostname` get a VM together with the pods they
+must run next to, on a pool whose VMs have room for all of them. A new VM only helps when one of those
+waits too, or belongs to a DaemonSet that runs on the pool's nodes. When none runs anywhere, pods
+that match their own rule, such as replicas that must share a node, begin on a new VM together.
+Those that no longer fit on it wait, because the rule keeps them off every other node.
+
 Then it packs the pods onto as few VMs as possible, counts the VMs that are still on their way,
 and adds the rest within `limits`. A VM whose node has been `NotReady` for 5 minutes no longer
 counts as on its way, so that its pods get another one. When several pools fit, the one with the smallest VMs
@@ -474,12 +480,14 @@ takes over.
 
 **No VM is added** for a pod when the operator can't tell that it would help:
 
-- with required pod affinity, required anti-affinity over anything but `kubernetes.io/hostname` or with a
+- with required pod affinity or anti-affinity over anything but `kubernetes.io/hostname` or with a
   `namespaceSelector`, topology spread with `DoNotSchedule` over anything but `kubernetes.io/hostname`, host ports or
   resource claims;
 - with a claim that isn't bound for another reason. A new node doesn't help when its StorageClass
   has `volumeBindingMode: Immediate`, or `kubernetes.io/no-provisioner` as its provisioner;
 - when it selects nodes by host name, `pvekit.dev/proxmox-node` or `pvekit.dev/vmid`;
+- with required pod affinity, when the pods it must run next to are on other nodes, or when it also has a
+  topology spread constraint with `DoNotSchedule`;
 - when there is room for it on a node of the pool already: the scheduler then has another
   reason, and one more VM of the same kind wouldn't change it.
 

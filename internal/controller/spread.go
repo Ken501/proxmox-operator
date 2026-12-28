@@ -25,22 +25,11 @@ func (p *pass) spreads(ctx context.Context, pods []*corev1.Pod, left map[*corev1
 	// A node that is still arriving has none of the pods yet. Counted as it is, it would keep
 	// the others from taking more, and each pod would get a VM of its own.
 	there := slices.DeleteFunc(nodes.Items, p.arriving)
-
-	type query struct{ namespace, selector string }
 	var failed error
-	read := map[query][]corev1.Pod{}
-	matching := func(namespace string, match labels.Selector) ([]corev1.Pod, error) {
-		q := query{namespace, match.String()}
-		if found, ok := read[q]; ok {
-			return found, nil
-		}
-		var list corev1.PodList
-		if err := p.Reader.List(ctx, &list, client.InNamespace(namespace), client.MatchingLabelsSelector{Selector: match}); err != nil {
-			failed = fmt.Errorf("listing the pods to spread in namespace %s: %w", namespace, err)
-			return nil, failed
-		}
-		read[q] = list.Items
-		return list.Items, nil
+	list := p.matching(ctx)
+	matching := func(namespace string, match labels.Selector) (found []corev1.Pod, err error) {
+		found, failed = list(namespace, match)
+		return found, failed
 	}
 	out := fit.Spreads{}
 	var rest []*corev1.Pod
@@ -59,6 +48,24 @@ func (p *pass) spreads(ctx context.Context, pods []*corev1.Pod, left map[*corev1
 		rest = append(rest, pod)
 	}
 	return out, rest, nil
+}
+
+// matching returns a function that lists pods, and asks for the same ones only once.
+func (p *pass) matching(ctx context.Context) fit.Pods {
+	type query struct{ namespace, selector string }
+	read := map[query][]corev1.Pod{}
+	return func(namespace string, match labels.Selector) ([]corev1.Pod, error) {
+		q := query{namespace, match.String()}
+		if found, ok := read[q]; ok {
+			return found, nil
+		}
+		var list corev1.PodList
+		if err := p.Reader.List(ctx, &list, client.InNamespace(namespace), client.MatchingLabelsSelector{Selector: match}); err != nil {
+			return nil, fmt.Errorf("listing the pods that match %q in namespace %q: %w", match, namespace, err)
+		}
+		read[q] = list.Items
+		return list.Items, nil
+	}
 }
 
 // arriving reports whether a node belongs to a VM that still counts as on its way.
