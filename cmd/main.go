@@ -55,6 +55,7 @@ func main() {
 		namespace      string
 		ansibleImage   string
 		scheduling     string
+		jobPodJSON     string
 		labelNodes     bool
 		scaleForPods   bool
 		buildTemplates bool
@@ -78,6 +79,7 @@ func main() {
 	flag.StringVar(&namespace, "namespace", os.Getenv("POD_NAMESPACE"), "The operator's namespace, where HostConfigs run and find their Secrets and ConfigMaps. Defaults to $POD_NAMESPACE.")
 	flag.StringVar(&ownSecrets, "own-secrets", "", "Secrets that the operator itself runs with, separated by commas. HostConfigs can't use them.")
 	flag.StringVar(&ansibleImage, "ansible-image", "docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15", "Ansible image that configures the hosts of HostConfigs.")
+	flag.StringVar(&jobPodJSON, "job-pod", "{}", "Settings of the pods of HostConfig Jobs: a JSON object with imagePullPolicy, imagePullSecrets and resources.")
 	flag.StringVar(&scheduling, "job-scheduling", "{}", "Where HostConfig Jobs may run: a JSON object with the nodeSelector and tolerations of their pods.")
 	flag.StringVar(&notifyType, "notifications-type", "discord", "Service of the webhook in $NOTIFICATIONS_WEBHOOK_URL: notifier.")
 	flag.StringVar(&notifyEvents, "notifications-events", "failures", "Which events go to the webhook: failures or all.")
@@ -123,6 +125,15 @@ func main() {
 	var jobScheduling controller.JobScheduling
 	if err := yaml.UnmarshalStrict([]byte(scheduling), &jobScheduling); err != nil {
 		log.Error(err, "invalid --job-scheduling")
+		os.Exit(1)
+	}
+	var jobPod controller.JobPod
+	err = yaml.UnmarshalStrict([]byte(jobPodJSON), &jobPod)
+	if err == nil {
+		err = jobPod.Validate()
+	}
+	if err != nil {
+		log.Error(err, "invalid --job-pod: see hostConfigs in the Helm values")
 		os.Exit(1)
 	}
 	restCfg := ctrl.GetConfigOrDie()
@@ -251,6 +262,7 @@ func main() {
 		Namespace:  namespace,
 		Image:      ansibleImage,
 		Scheduling: jobScheduling,
+		JobPod:     jobPod,
 		OwnSecrets: strings.FieldsFunc(ownSecrets, func(r rune) bool { return r == ',' }),
 		ServerVersion: func() (string, error) {
 			v, err := disco.ServerVersion()

@@ -62,6 +62,7 @@ spec:
             {{- end }}
             - --own-secrets={{ $secret }}{{ if .Values.notifications.enabled }},{{ .Values.notifications.existingSecret }}{{ end }}
             - --ansible-image={{ .Values.hostConfigs.image }}
+            - {{ printf "--job-pod=%s" (pick .Values.hostConfigs "imagePullPolicy" "imagePullSecrets" "resources" | toJson) | quote }}
             - {{ printf "--job-scheduling=%s" (dict "nodeSelector" .Values.nodeSelector "tolerations" .Values.tolerations | toJson) | quote }}
             {{- if .Values.notifications.enabled }}
             {{- if not (has .Values.notifications.events (list "failures" "all")) }}

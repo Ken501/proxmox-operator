@@ -141,6 +141,8 @@ inventory has only the hosts of the run. Tasks run as root (`become` is on).
 
 The Job uses the image in the Helm value `hostConfigs.image`. A playbook can only use
 the collections in it; build your own image from it to add some.
+Next to it are `imagePullPolicy`, `imagePullSecrets` for a private registry, and `resources` for
+the Job's CPU and memory.
 
 Write playbooks that can run twice without harm (Ansible calls them idempotent): a retry
 or a changed configuration runs all of them again.
