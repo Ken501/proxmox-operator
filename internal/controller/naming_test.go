@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,6 +80,10 @@ func TestNameByAddress(t *testing.T) {
 	for _, e := range got.Status.VMs {
 		if _, ok := pve.isos[e.Node+"/"+isoVolume(cic.Spec.ISOStorage, e.InitialName)]; !ok {
 			t.Errorf("no ISO of %s", e.InitialName)
+		}
+		// cloud-init knows the VM by its first name, also in what it leaves for the host keys.
+		if !slices.Equal(e.HostKeys, []string{testHostKey(int(e.VMID))}) {
+			t.Errorf("host keys of %s = %q (%s)", e.Name, e.HostKeys, e.HostKeysMessage)
 		}
 	}
 
@@ -160,12 +165,15 @@ func TestNameByAddressInstanceID(t *testing.T) {
 	e := pass(10).Status.VMs[0]
 	hc := &v1alpha1.HostConfig{Spec: v1alpha1.HostConfigSpec{VMNodePoolRef: &v1alpha1.VMNodePoolReference{Name: "ip-instance"}}}
 	r := &HostConfigReconciler{Client: k8sClient}
-	in := &inputs{down: map[string]bool{}}
+	in := &inputs{down: map[string]bool{}, keyless: map[string]bool{}}
 	if err := r.poolHosts(context.Background(), hc, in); err != nil {
 		t.Fatal(err)
 	}
 	if len(in.hosts) != 1 || in.hosts[0].Name != e.Name || in.hosts[0].InstanceID != e.InitialName {
 		t.Errorf("hosts = %+v, want %s with the instance ID %s", in.hosts, e.Name, e.InitialName)
+	}
+	if len(in.hosts) != 1 || len(in.hosts[0].HostKeys) != 1 || in.down[e.Name] {
+		t.Errorf("hosts = %+v, down %v (%s); want one with its SSH host key", in.hosts, in.down, e.HostKeysMessage)
 	}
 }
 

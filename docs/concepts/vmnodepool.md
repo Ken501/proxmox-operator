@@ -589,7 +589,9 @@ To add a VM the operator:
 6. starts the VM, which is `Starting` until its QEMU guest agent answers;
 7. reads the VM's addresses from the agent: the VM is `Ready` once the agent reports
    an address for `net0`. The addresses go to `status.vms[].addresses` and are
-   refreshed on every check.
+   refreshed on every check;
+8. reads its public SSH host keys the same way, for `status.vms[].hostKeys`, so that
+   [HostConfigs](hostconfig.md#ssh-required) connect to no other machine.
 
 A VM whose agent hasn't answered 30 minutes after its last start (Helm value
 `vmReadyTimeout`) is `Failed`, with a
@@ -653,6 +655,7 @@ A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replac
 | `Started` | Normal | a VM was started |
 | `Ready` | Normal | a VM is up; the message has its addresses |
 | `ScalingUp` | Normal | VMs are added for pending pods |
+| `HostKeysUnknown` | Normal | a VM's SSH host keys can't be read, so [HostConfigs accept any](hostconfig.md#ssh-required); the message says why |
 | `ScalingDown` | Normal | a VM was picked for deletion |
 | `Consolidating` | Normal | the pods of an underused node are being moved to others |
 | `ConsolidationStopped` | Normal | such a node stays after all; the message says why |
@@ -699,12 +702,14 @@ status:
       node: pve1
       phase: Ready
       addresses: [192.0.2.21, "2001:db8::21"]
+      hostKeys: [ssh-ed25519 AAAAC3Nza...]
       createdAt: "2026-10-09T15:04:05Z"
     - name: web-q9d4m
       vmid: 8002
       node: pve2
       phase: Ready
       addresses: [192.0.2.22]
+      hostKeys: [ssh-ed25519 AAAAC3Nza...]
       createdAt: "2026-10-09T15:04:07Z"
   conditions:
     - type: CloudInitConfigReady

@@ -855,12 +855,16 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 			if !restarted && e.CreatedAt != nil {
 				vmReadySeconds.WithLabelValues(p.nodePool.Name).Observe(p.now().Sub(e.CreatedAt.Time).Seconds())
 			}
+			e.HostKeys, e.HostKeysMessage = nil, "" // they may have changed since it was up
 		}
 		e.Phase = v1alpha1.VMPhaseReady
 		e.Message = ""
+		p.learnHostKeys(ctx, e, node, vmid)
 		return
 	}
 	if e.Phase == v1alpha1.VMPhaseReady {
+		// Its agent went quiet. A HostConfig that waits for the keys must hear so.
+		p.learnHostKeys(ctx, e, node, vmid)
 		return
 	}
 
@@ -884,10 +888,7 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 	default:
 		e.Message = "waiting for the QEMU guest agent to report an address"
 	}
-	timeout := p.VMReadyTimeout
-	if timeout == 0 {
-		timeout = DefaultVMReadyTimeout
-	}
+	timeout := p.readyTimeout()
 	started := createdAt(*e, p.now())
 	if e.StartedAt != nil {
 		started = e.StartedAt.Time
@@ -908,6 +909,11 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 // maxAddresses is how many addresses of a VM are kept. The guest decides how many it reports,
 // and all VMs of a node pool share one status.
 const maxAddresses = 16
+
+// readyTimeout is how long a VM may take, from its start, to be up.
+func (p *pass) readyTimeout() time.Duration {
+	return cmp.Or(p.VMReadyTimeout, DefaultVMReadyTimeout)
+}
 
 // guestAddresses returns the addresses the guest agent reports for the VM's net0,
 // matched by MAC address: IPv4 first, without loopback and link-local addresses.

@@ -240,6 +240,16 @@ func (c *Client) GuestNetworkInterfaces(ctx context.Context, node string, vmid i
 	return out.Result, err
 }
 
+// GuestFile reads a file of the guest through the VM's QEMU guest agent. It needs VM.Monitor on
+// Proxmox VE 8 and VM.GuestAgent.FileRead on 9.
+func (c *Client) GuestFile(ctx context.Context, node string, vmid int, path string) (string, error) {
+	var out struct {
+		Content string `json:"content"`
+	}
+	err := c.do(ctx, http.MethodGet, vmPath(node, vmid, "/agent/file-read"), url.Values{"file": {path}}, &out)
+	return out.Content, err
+}
+
 // GuestHostName asks the VM's QEMU guest agent for the guest's host name.
 func (c *Client) GuestHostName(ctx context.Context, node string, vmid int) (string, error) {
 	var out struct {

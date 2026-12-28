@@ -86,9 +86,20 @@ kubectl -n proxmox-operator create secret generic workers-ssh \
   --type=kubernetes.io/ssh-auth --from-file=ssh-privatekey=./id_ed25519
 ```
 
-Without `knownHosts` any host key is accepted, so nothing detects a machine that
-impersonates a host. Set it when the network between the cluster and the hosts isn't
-trusted. The operator can't fill it in for VMs it creates.
+**VMs of a VMNodePool** need no `knownHosts`. The operator reads each VM's public host keys
+through Proxmox, which nobody on the VMs' network can change, and a run accepts only these. They
+are in `status.vms[].hostKeys` of the VMNodePool, also for people who log in themselves. A VM is
+configured once its keys are known, normally right after it is `Ready`.
+
+- When the keys can't be known, `hostKeysMessage` says why, and any key is accepted from that VM.
+  On Proxmox VE 9 this needs the permission `VM.GuestAgent.FileRead`; on 8, the one for reading
+  addresses is enough.
+- The keys are read again after the VM was powered off. If a playbook replaces a VM's host keys,
+  shut the VM down: the operator starts it again and learns the new ones.
+
+**Machines you list in `hosts`**: without `knownHosts` any host key is accepted, so nothing detects
+a machine that impersonates one. Set it when the network between the cluster and the hosts isn't
+trusted. When it is set, VMs whose keys aren't known are refused too.
 
 ### `files`
 

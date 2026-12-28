@@ -353,6 +353,17 @@ type VMStatus struct {
 	// +optional
 	Addresses []string `json:"addresses,omitempty"`
 
+	// HostKeys are the VM's public SSH host keys, as its QEMU guest agent reports them.
+	// HostConfigs only accept these.
+	// +optional
+	// +listType=atomic
+	HostKeys []string `json:"hostKeys,omitempty"`
+
+	// HostKeysMessage says why the VM's SSH host keys can't be known. HostConfigs then
+	// accept any key from it.
+	// +optional
+	HostKeysMessage string `json:"hostKeysMessage,omitempty"`
+
 	// NodeName is the name of the Kubernetes node the VM registered as.
 	// +optional
 	NodeName string `json:"nodeName,omitempty"`

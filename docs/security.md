@@ -15,7 +15,7 @@ them, and what is left to you.
 | may write **CloudInitConfigs** | run commands as root on every new VM built from one, and use every storage and network the token may use | change VMs that already run | grant it to people who may be root on those VMs |
 | may write **VMNodePools** | create VMs until Proxmox is full, and delete the VMs of any pool | choose a VM or node that isn't the operator's: a node with the same name is left alone | set the token's rights to what you can spare; `limits` in a pool only guard against mistakes, since the same person can change them |
 | is **root in a VM** | report wrong addresses for it, and see everything a HostConfig sends to it, such as files, variables and, while it joins, a bootstrap token | have another machine configured in its place, or fill the operator's memory with its answers | don't give one VM secrets that another one's users mustn't have |
-| is **on the network** between the operator and Proxmox, or the hosts | nothing against Proxmox while its certificate is checked; pose as a host when `ssh.knownHosts` is empty | read or change the connection to a host with a known key | keep `insecureSkipVerify` off, and set `knownHosts` |
+| is **on the network** between the operator and Proxmox, or the hosts | nothing against Proxmox while its certificate is checked; pose as a host whose key is neither in `ssh.knownHosts` nor learned from Proxmox | read or change the connection to a host with a known key | keep `insecureSkipVerify` off, and set `knownHosts` |
 | can write to the **ISO storage** | become root on every VM that boots with one of its ISOs, also one that has run before: cloud-init runs again when the instance ID changes | | use a storage only for this, as in [the installation](getting-started/installation.md#1-create-the-proxmox-token) |
 | administers **Proxmox** | everything on the VMs: their disks, consoles and memory | | trust them as you trust the VMs' administrators |
 | takes over the **operator** itself, or its ServiceAccount | use the Proxmox token and the SSH keys, evict pods and delete nodes in the whole cluster, delete Secrets in `kube-system`, and create bootstrap tokens, with which a machine can join as a node | read Secrets of other namespaces directly; as a node, it could read those of the pods that run there | treat its namespace like the control plane: few people, no other workloads |
@@ -128,7 +128,9 @@ A [HostConfig](concepts/hostconfig.md) runs commands as root on other machines.
   read-only root file system, no capabilities, and no Kubernetes API token.
 - **Keys.** The SSH private key is mounted into the Job's pod from your Secret; the
   operator doesn't copy it or log it.
-- **Host keys.** Without `ssh.knownHosts` any host key is accepted. An attacker who can
+- **Host keys.** For VMs of a VMNodePool, the operator learns the SSH host keys through
+  Proxmox and accepts no others, if its token may read them (see the permissions below). For
+  machines you list yourself, any host key is accepted without `ssh.knownHosts`. An attacker who can
   redirect the connection could then receive the playbooks, their variables and the
   bootstrap token. Set `knownHosts` on networks you don't trust.
 - **The right VM.** A VM reports its own address. Before a run changes a VM of a VMNodePool, it
@@ -176,9 +178,10 @@ networkPolicy:
   certificate, give it the CA (`proxmox.caConfigMap`) rather than turning verification
   off.
 - **Guest agent.** Reading addresses needs `VM.GuestAgent.Audit` on Proxmox VE 9
-  (informational commands only) or `VM.Monitor` on 8, which also allows the agent's
-  `exec` and file commands. Either is granted on the operator's pool only, whose VMs the
-  token can already rebuild with any cloud-init, so neither adds reach.
+  (informational commands only), and reading SSH host keys `VM.GuestAgent.FileRead` (any file in
+  the guest). On 8, both need `VM.Monitor`, which also allows the agent's `exec` and file
+  commands. All are granted on the operator's pool only, whose VMs the token can already rebuild
+  with any cloud-init, so none adds reach.
 - **Templates from cloud images** are off by default (`buildTemplates`). With them, whoever may
   create a VMTemplate makes a Proxmox node open an `https` URL, also one inside your network, and
   decides what new VMs start from. Give that right to as few people as the one to create
@@ -196,6 +199,7 @@ networkPolicy:
 | | | `VM.PowerMgmt` | start and shut down its VMs |
 | | | `Pool.Audit` | list the pool's members |
 | | | `VM.Monitor` (PVE 8) or `VM.GuestAgent.Audit` (PVE 9) | read each VM's addresses from its QEMU guest agent. Without it, VMs never become Ready |
+| | | `VM.Monitor` (PVE 8) or `VM.GuestAgent.FileRead` (PVE 9) | read each VM's public SSH host keys, so that HostConfigs accept no other machine. Without it, they accept any key |
 | `/vms/<template>` | ProxmoxOperatorTemplate | `VM.Clone`, `VM.Audit` | clone the template and read its configuration |
 | `/storage/<disk storage>` | ProxmoxOperatorDisk | `Datastore.AllocateSpace`, `Datastore.Audit` | write the clones' disks, check the storage |
 | `/storage/<ISO storage>` | ProxmoxOperatorISO | `Datastore.AllocateTemplate` | upload cloud-init ISOs |

@@ -443,6 +443,21 @@ clusters:
 	if err := k8sClient.Status().Update(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
+	// The VM's SSH host keys aren't known yet
+	got = runHostConfig(t, r, "join")
+	if h := got.Status.Hosts[0]; got.Status.CurrentRun != nil || h.State != v1alpha1.HostPending || h.Message != waitingForKeys {
+		t.Fatalf("run = %+v, host = %+v; want none before the host keys are known", got.Status.CurrentRun, h)
+	}
+	if c := condition(t, got.Status.Conditions, "Ready"); !strings.Contains(c.Message, "SSH host keys of these VMs: workers-aaaaa") {
+		t.Fatalf("condition = %+v", c)
+	}
+	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(pool), pool); err != nil {
+		t.Fatal(err)
+	}
+	pool.Status.VMs[0].HostKeys = []string{testHostKey(100)}
+	if err := k8sClient.Status().Update(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
 	// Labels that Kubernetes doesn't allow never reach a run
 	setTier := func(value string) {
 		t.Helper()
@@ -580,6 +595,7 @@ clusters:
 		t.Fatal(err)
 	}
 	pool.Status.VMs[1].Phase, pool.Status.VMs[1].Addresses = v1alpha1.VMPhaseReady, []string{"192.0.2.11"}
+	pool.Status.VMs[1].HostKeysMessage = "the token may not read them"
 	if err := k8sClient.Status().Update(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
