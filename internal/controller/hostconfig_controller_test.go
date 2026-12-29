@@ -704,6 +704,16 @@ func TestHostConfigValidation(t *testing.T) {
 			proxied("http://proxy.example.com")(s)
 			s.KubeadmJoin.InstallPackages = ptr(false)
 		}, "proxy needs installPackages"},
+		{"images", imagesFrom("registry.example.com:5000/pause:3.10", v1alpha1.RegistryMirror{Registry: "*", URL: "https://mirror.example.com/v2/all"}, v1alpha1.RegistryMirror{Registry: "docker.io", URL: "http://192.0.2.1:5000/"}), ""},
+		{"pause image with a second line", imagesFrom("a\nb"), "images.pause"},
+		{"registry with a path", imagesFrom("", v1alpha1.RegistryMirror{Registry: "../x", URL: "https://a"}), "registry"},
+		{"mirror with a login", imagesFrom("", v1alpha1.RegistryMirror{Registry: "a", URL: "https://me:secret@a"}), "url"},
+		{"two mirrors of a registry", imagesFrom("", v1alpha1.RegistryMirror{Registry: "a", URL: "https://a"}, v1alpha1.RegistryMirror{Registry: "a", URL: "https://b"}), "Duplicate value"},
+		{"a mirror's CA as a path", imagesFrom("", v1alpha1.RegistryMirror{Registry: "a", URL: "https://a", CA: "/etc/ca.crt"}), "ca"},
+		{"images without packages", func(s *v1alpha1.HostConfigSpec) {
+			imagesFrom("a")(s)
+			s.KubeadmJoin.InstallPackages = ptr(false)
+		}, "images needs installPackages"},
 		{"template in address", func(s *v1alpha1.HostConfigSpec) { s.Hosts[0].Address = "{{ x }}" }, "address"},
 	}
 	for i, tt := range tests {

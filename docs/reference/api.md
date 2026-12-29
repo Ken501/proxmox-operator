@@ -383,6 +383,23 @@ _Appears in:_
 | `message` _string_ | Message explains the state. |  | Optional: \{\} <br /> |
 
 
+#### ImageSources
+
+
+
+ImageSources are where containerd gets images from.
+
+
+
+_Appears in:_
+- [KubeadmJoin](#kubeadmjoin)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `pause` _string_ | Pause is the image of the container that keeps a pod's network, for example<br />`registry.example.com/pause:3.10.1`. The default is containerd's own, from registry.k8s.io. |  | MaxLength: 500 <br />Pattern: `^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$` <br />Optional: \{\} <br /> |
+| `mirrors` _[RegistryMirror](#registrymirror) array_ | Mirrors are asked first for the images of a registry. When a mirror doesn't have an image or<br />can't be reached, containerd asks the registry itself. |  | MaxItems: 50 <br />Optional: \{\} <br /> |
+
+
 #### KeyReference
 
 
@@ -420,6 +437,7 @@ _Appears in:_
 | `versions` _[NodeVersions](#nodeversions)_ | Versions are what InstallPackages installs. When unset, hosts get the newest patch of<br />the cluster's minor version, and the distribution's containerd. Hosts that joined<br />already keep theirs. |  | Optional: \{\} <br /> |
 | `kubernetesPackages` _[KubernetesPackages](#kubernetespackages)_ | KubernetesPackages is where InstallPackages gets kubeadm and kubelet from. The default<br />is the operator's, which is pkgs.k8s.io if nothing else was configured. |  | Optional: \{\} <br /> |
 | `proxy` _[Proxy](#proxy)_ | Proxy is the HTTP proxy through which InstallPackages downloads packages, and<br />containerd pulls images. The default is the operator's, which is none if nothing else was<br />configured. Hosts always reach the API server directly. |  | Optional: \{\} <br /> |
+| `images` _[ImageSources](#imagesources)_ | Images is where containerd gets images from, when InstallPackages installs it. The default is<br />the operator's, which is the registries in the images' names if nothing else was configured. |  | Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added<br />too. |  | Optional: \{\} <br /> |
 | `ignorePreflightErrors` _string array_ | IgnorePreflightErrors are kubeadm preflight checks whose errors become warnings. |  | Optional: \{\} <br /> |
 
@@ -761,6 +779,24 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `name` _string_ | Name of the Secret. |  | MinLength: 1 <br /> |
+
+
+#### RegistryMirror
+
+
+
+RegistryMirror is a server that has the images of a registry.
+
+
+
+_Appears in:_
+- [ImageSources](#imagesources)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `registry` _string_ | Registry as it is in the images' names, for example `registry.k8s.io` or `docker.io`. `*` is<br />every registry without a mirror of its own. |  | MaxLength: 253 <br />Pattern: `^(\*\|[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]\{1,5\})?)$` <br /> |
+| `url` _string_ | URL of the mirror, for example `https://mirror.example.com`. With a path, it is the complete<br />address of the registry's API, for example `https://mirror.example.com/v2/k8s`. |  | MaxLength: 500 <br />Pattern: `^https?://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?(/[a-zA-Z0-9._~-]+)*/?$` <br /> |
+| `ca` _string_ | CA is the certificate (PEM) of the authority that signed the mirror's certificate, when the hosts<br />don't trust it already. |  | MaxLength: 50000 <br />Pattern: `^\s*-----BEGIN CERTIFICATE-----` <br />Optional: \{\} <br /> |
 
 
 #### SSHKeyReference

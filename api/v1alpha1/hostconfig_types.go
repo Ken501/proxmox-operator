@@ -188,6 +188,7 @@ type HostFile struct {
 // +kubebuilder:validation:XValidation:rule="!has(self.versions) || !has(self.installPackages) || self.installPackages",message="versions needs installPackages"
 // +kubebuilder:validation:XValidation:rule="!has(self.kubernetesPackages) || !has(self.installPackages) || self.installPackages",message="kubernetesPackages needs installPackages"
 // +kubebuilder:validation:XValidation:rule="!has(self.proxy) || !has(self.installPackages) || self.installPackages",message="proxy needs installPackages"
+// +kubebuilder:validation:XValidation:rule="!has(self.images) || !has(self.installPackages) || self.installPackages",message="images needs installPackages"
 type KubeadmJoin struct {
 	// APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.
 	// When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`
@@ -221,6 +222,11 @@ type KubeadmJoin struct {
 	// +optional
 	Proxy *Proxy `json:"proxy,omitempty"`
 
+	// Images is where containerd gets images from, when InstallPackages installs it. The default is
+	// the operator's, which is the registries in the images' names if nothing else was configured.
+	// +optional
+	Images *ImageSources `json:"images,omitempty"`
+
 	// Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added
 	// too.
 	// +optional
@@ -247,6 +253,46 @@ type KubernetesPackages struct {
 	// +kubebuilder:validation:MaxLength=50000
 	// +optional
 	Key string `json:"key,omitempty"`
+}
+
+// ImageSources are where containerd gets images from.
+type ImageSources struct {
+	// Pause is the image of the container that keeps a pod's network, for example
+	// `registry.example.com/pause:3.10.1`. The default is containerd's own, from registry.k8s.io.
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$`
+	// +kubebuilder:validation:MaxLength=500
+	// +optional
+	Pause string `json:"pause,omitempty"`
+
+	// Mirrors are asked first for the images of a registry. When a mirror doesn't have an image or
+	// can't be reached, containerd asks the registry itself.
+	// +kubebuilder:validation:MaxItems=50
+	// +listType=map
+	// +listMapKey=registry
+	// +optional
+	Mirrors []RegistryMirror `json:"mirrors,omitempty"`
+}
+
+// RegistryMirror is a server that has the images of a registry.
+type RegistryMirror struct {
+	// Registry as it is in the images' names, for example `registry.k8s.io` or `docker.io`. `*` is
+	// every registry without a mirror of its own.
+	// +kubebuilder:validation:Pattern=`^(\*|[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?)$`
+	// +kubebuilder:validation:MaxLength=253
+	Registry string `json:"registry"`
+
+	// URL of the mirror, for example `https://mirror.example.com`. With a path, it is the complete
+	// address of the registry's API, for example `https://mirror.example.com/v2/k8s`.
+	// +kubebuilder:validation:Pattern=`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[a-zA-Z0-9._~-]+)*/?$`
+	// +kubebuilder:validation:MaxLength=500
+	URL string `json:"url"`
+
+	// CA is the certificate (PEM) of the authority that signed the mirror's certificate, when the hosts
+	// don't trust it already.
+	// +kubebuilder:validation:Pattern=`^\s*-----BEGIN CERTIFICATE-----`
+	// +kubebuilder:validation:MaxLength=50000
+	// +optional
+	CA string `json:"ca,omitempty"`
 }
 
 // Proxy is an HTTP proxy.

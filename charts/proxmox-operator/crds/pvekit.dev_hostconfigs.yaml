@@ -191,6 +191,57 @@ spec:
                     items:
                       type: string
                     type: array
+                  images:
+                    description: |-
+                      Images is where containerd gets images from, when InstallPackages installs it. The default is
+                      the operator's, which is the registries in the images' names if nothing else was configured.
+                    properties:
+                      mirrors:
+                        description: |-
+                          Mirrors are asked first for the images of a registry. When a mirror doesn't have an image or
+                          can't be reached, containerd asks the registry itself.
+                        items:
+                          description: RegistryMirror is a server that has the images
+                            of a registry.
+                          properties:
+                            ca:
+                              description: |-
+                                CA is the certificate (PEM) of the authority that signed the mirror's certificate, when the hosts
+                                don't trust it already.
+                              maxLength: 50000
+                              pattern: ^\s*-----BEGIN CERTIFICATE-----
+                              type: string
+                            registry:
+                              description: |-
+                                Registry as it is in the images' names, for example `registry.k8s.io` or `docker.io`. `*` is
+                                every registry without a mirror of its own.
+                              maxLength: 253
+                              pattern: ^(\*|[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?)$
+                              type: string
+                            url:
+                              description: |-
+                                URL of the mirror, for example `https://mirror.example.com`. With a path, it is the complete
+                                address of the registry's API, for example `https://mirror.example.com/v2/k8s`.
+                              maxLength: 500
+                              pattern: ^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[a-zA-Z0-9._~-]+)*/?$
+                              type: string
+                          required:
+                          - registry
+                          - url
+                          type: object
+                        maxItems: 50
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - registry
+                        x-kubernetes-list-type: map
+                      pause:
+                        description: |-
+                          Pause is the image of the container that keeps a pod's network, for example
+                          `registry.example.com/pause:3.10.1`. The default is containerd's own, from registry.k8s.io.
+                        maxLength: 500
+                        pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$
+                        type: string
+                    type: object
                   installPackages:
                     default: true
                     description: |-
@@ -312,6 +363,8 @@ spec:
                     || self.installPackages'
                 - message: proxy needs installPackages
                   rule: '!has(self.proxy) || !has(self.installPackages) || self.installPackages'
+                - message: images needs installPackages
+                  rule: '!has(self.images) || !has(self.installPackages) || self.installPackages'
               playbooks:
                 description: Playbooks run in order on every host. The play's `hosts`
                   should be `all`.

@@ -101,6 +101,16 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 		IgnorePreflightErrors: spec.IgnorePreflightErrors,
 	}
 	j.PackagesURL, j.PackagesKey = packages(spec.KubernetesPackages, r.KubernetesPackages, v)
+	images := spec.Images
+	if images == nil {
+		images = r.Images
+	}
+	if images != nil {
+		j.PauseImage = images.Pause
+		for _, m := range images.Mirrors {
+			j.Mirrors = append(j.Mirrors, ansible.Mirror(m))
+		}
+	}
 	if in.proxy != "" {
 		j.ProxyURL, j.NoProxy = in.proxy, noProxy(r.proxyOf(hc), endpoint)
 	}
@@ -203,6 +213,44 @@ func ParseProxy(s string) (*v1alpha1.Proxy, error) {
 		if !noProxyPattern.MatchString(n) {
 			return nil, fmt.Errorf("noProxy: %q isn't a name, domain, IP address or network", n)
 		}
+	}
+	return &p, nil
+}
+
+var (
+	imagePattern    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$`)
+	registryPattern = regexp.MustCompile(`^(\*|[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?)$`)
+	mirrorPattern   = regexp.MustCompile(`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[a-zA-Z0-9._~-]+)*/?$`)
+	caPattern       = regexp.MustCompile(`^\s*-----BEGIN CERTIFICATE-----`)
+)
+
+// ParseImages reads the operator's own setting, with the rules that the API has for a HostConfig's.
+func ParseImages(s string) (*v1alpha1.ImageSources, error) {
+	var p v1alpha1.ImageSources
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return nil, err
+	}
+	if p.Pause == "" && len(p.Mirrors) == 0 {
+		return nil, nil
+	}
+	if p.Pause != "" && !imagePattern.MatchString(p.Pause) {
+		return nil, fmt.Errorf("pause: %q isn't the name of an image", p.Pause)
+	}
+	seen := map[string]bool{}
+	for _, m := range p.Mirrors {
+		switch {
+		case !registryPattern.MatchString(m.Registry):
+			return nil, fmt.Errorf("mirrors: %q isn't a registry", m.Registry)
+		case seen[m.Registry]:
+			return nil, fmt.Errorf("mirrors: %s is there twice", m.Registry)
+		case !mirrorPattern.MatchString(m.URL):
+			return nil, fmt.Errorf("mirrors: the url of %s isn't the http(s) URL of a server, without a login", m.Registry)
+		case m.CA != "" && !caPattern.MatchString(m.CA):
+			return nil, fmt.Errorf("mirrors: the ca of %s isn't a PEM certificate", m.Registry)
+		}
+		seen[m.Registry] = true
 	}
 	return &p, nil
 }
