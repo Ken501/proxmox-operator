@@ -180,6 +180,12 @@ type VMSpec struct {
 	// +kubebuilder:default=true
 	// +optional
 	StartOnBoot *bool `json:"startOnBoot,omitempty"`
+
+	// Tags are added to the VMs in Proxmox, next to the operator's own tags and those of
+	// the CloudInitConfig. A change only reaches VMs that are created afterwards.
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9_][a-z0-9_.+-]*$`
+	// +optional
+	Tags []string `json:"tags,omitempty"`
 }
 
 // Placement chooses the Proxmox nodes VMs run on.

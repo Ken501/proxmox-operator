@@ -1042,6 +1042,7 @@ _Appears in:_
 | `diskSize` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | DiskSize grows the template's boot disk to this size. Disks are never shrunk;<br />when unset or smaller than the template's disk, the disk keeps its size. |  | Optional: \{\} <br /> |
 | `cpuType` _string_ | CPUType is the Proxmox CPU type, for example `host` or `x86-64-v2-AES`. When<br />unset, the template's CPU type is kept. If that has none either, Proxmox uses<br />a basic model that much of today's software doesn't run on. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 | `startOnBoot` _boolean_ | StartOnBoot starts the VM when its Proxmox node boots. | true | Optional: \{\} <br /> |
+| `tags` _string array_ | Tags are added to the VMs in Proxmox, next to the operator's own tags and those of<br />the CloudInitConfig. A change only reaches VMs that are created afterwards. |  | items:Pattern: `^[a-z0-9_][a-z0-9_.+-]*$` <br />Optional: \{\} <br /> |
 
 
 #### VMStatus

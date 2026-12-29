@@ -194,6 +194,7 @@ smallest number of VMs, and `status.desiredReplicas` the current one.
 | `diskSize` | template's size | grow the boot disk to this size (whole MiB); disks are never shrunk |
 | `cpuType` | template's type | Proxmox CPU type, see [CPU type](#cpu-type) |
 | `startOnBoot` | `true` | start the VM when its Proxmox node boots |
+| `tags` | none | Proxmox tags for this pool's VMs, besides `pvekit`, the pool's name and the [CloudInitConfig's tags](cloudinitconfig.md#tags). Lower-case letters, digits and `_ . + -`. A change only reaches new VMs |
 
 `replicas` always have this size. VMs for pending pods can also have [others](#several-sizes).
 
