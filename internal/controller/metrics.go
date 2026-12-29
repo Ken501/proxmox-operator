@@ -25,6 +25,10 @@ var (
 		Name: "proxmox_operator_vm_create_failures_total",
 		Help: "VMs that couldn't be cloned.",
 	}, []string{"vmnodepool"})
+	vmRepairs = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "proxmox_operator_vm_repairs_total",
+		Help: "Unhealthy VMs that were repaired, by action: restart or replace.",
+	}, []string{"vmnodepool", "action"})
 	hostRuns = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "proxmox_operator_host_runs_total",
 		Help: "Hosts configured by runs of a HostConfig, by result: ok, failed, unreachable or none.",
@@ -63,7 +67,7 @@ func RegisterMetrics(reg prometheus.Registerer, c client.Reader, elected <-chan 
 		ConstLabels: prometheus.Labels{"version": version},
 	})
 	info.Set(1)
-	for _, m := range []prometheus.Collector{vmReadySeconds, vmCreateFailures, hostRuns, notifications, proxmoxRequests, info, &resourceCollector{c, elected}} {
+	for _, m := range []prometheus.Collector{vmReadySeconds, vmCreateFailures, vmRepairs, hostRuns, notifications, proxmoxRequests, info, &resourceCollector{c, elected}} {
 		if err := reg.Register(m); err != nil {
 			return err
 		}

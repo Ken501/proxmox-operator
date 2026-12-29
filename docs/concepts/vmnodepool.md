@@ -501,6 +501,15 @@ disruption:
 - With a schedule or time zone that doesn't exist, `Ready` is `False` with the reason
   `InvalidSpec`: the pool then neither removes empty nodes nor creates VMs until you correct it.
 
+### `repair`
+
+Restarts and replaces VMs that stay unhealthy. Off unless you set it; see [Unhealthy VMs](#unhealthy-vms).
+
+| Field | Default | Meaning |
+|---|---|---|
+| `after` | `10m` | how long a VM must be unhealthy before it is restarted, and how long the restart has to help. At least `1m` |
+| `maxUnhealthy` | `40%` | how many VMs may be unhealthy at the same time for one to be repaired: a number, or a percentage of the pool's VMs, rounded up |
+
 ## Scaling for pending pods
 
 New to this? [Let nodes follow the load](../guides/scale-with-the-load.md) goes through it step by step.
@@ -779,6 +788,47 @@ that have ended don't protect a node.
 
 A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replaced.
 
+## Unhealthy VMs
+
+The operator always starts a VM again that is off. What it doesn't do by itself is touch a VM that runs but doesn't
+work, as it could still hold data or be about to recover. With `repair`, it does:
+
+```yaml
+spec:
+  repair:
+    after: 10m
+    maxUnhealthy: 40%
+```
+
+A VM is unhealthy while its Kubernetes node isn't `Ready`. A VM without a node is unhealthy when it is `Failed`. Then:
+
+1. After 10 minutes, the VM is restarted. The guest gets a minute to shut down, then it is powered off.
+2. When it is still unhealthy 10 minutes after that, it is deleted and the pool creates a new one. The same goes
+   for a VM that breaks again within an hour, this time without another restart.
+
+A VM that never came up isn't restarted but replaced: it would do the same again. When its successors fail as well,
+up to 10 more minutes pass before each new one.
+
+To avoid making things worse, the operator repairs one VM of a pool at a time, and none while
+
+- more VMs are unhealthy than `maxUnhealthy` allows. The cause is then probably something they share, such as the network;
+- another VM of the pool is starting or being deleted.
+
+It never repairs a VM
+
+- whose node is cordoned, by you or by the operator, or has the annotation `pvekit.dev/do-not-disrupt: "true"`. The
+  annotation on a pod doesn't count here: on such a node, the pod doesn't work either;
+- on a Proxmox node that is offline or doesn't answer;
+- that runs but never joined Kubernetes. Its [HostConfig](hostconfig.md) says what is wrong.
+
+`disruption.budgets` don't apply, as the VM is already gone for its pods. What is only on the VM's own disk, such as `emptyDir`
+volumes, is lost when it is replaced.
+
+The condition `RepairingVMs` says what the operator does or waits for. `unhealthySince` and `restartedAt` in
+`status.vms` have the times, and each restart and replacement has an event and counts in the metric
+`proxmox_operator_vm_repairs_total`. To look into a broken VM yourself first, cordon its node or
+[pause](../operations.md#pausing) the pool.
+
 ## Addresses that are taken
 
 When the DHCP range contains an address that the cluster uses itself, a new VM can get it. Two machines then
@@ -814,6 +864,7 @@ This is a safety net, not a replacement for a correct DHCP range:
 | `ConsolidationStopped` | Normal | such a node stays after all; the message says why |
 | `ReplacingOutdated` | Normal | a step of replacing an outdated VM: a new one is created, the pods are being moved, or the VM is deleted |
 | `ReplacingStopped` | Normal | an outdated node stays for now; the message says why |
+| `Repairing` | Warning | an [unhealthy VM](#unhealthy-vms) is restarted or replaced; the message says why |
 | `Draining` | Normal | the pods of a VM's Kubernetes node are being evicted |
 | `Deleted` | Normal | a VM is gone |
 | `NodeDeleted` | Normal | the Kubernetes node of a VM that is gone was deleted |
@@ -908,10 +959,14 @@ the pool's totals, which `limits` are checked against.
 | `ReplacingOutdated` | False | `UpToDate` | no VM is outdated |
 | `ReplacingOutdated` | False | `NotAllowed` | draining nodes is turned off in the Helm values |
 | `ReplacingOutdated` | Unknown | `ReadError` | nodes or pods couldn't be read |
+| `RepairingVMs` | True | `Repairing` | an unhealthy VM is being restarted or replaced |
+| `RepairingVMs` | False | `Waiting` | unhealthy VMs stay for now; the message says why |
+| `RepairingVMs` | False | `Healthy` | all VMs are healthy |
+| `RepairingVMs` | Unknown | `ReadError` | nodes couldn't be read |
 | `OutOfRoom` | True | `PodsElsewhere` | there is room again, and the pods that wait get VMs of the pools in the message |
 
 `ScalingForPendingPods` only exists with `scaling.pendingPods`, `ReplacingOutdated` only with
-`disruption.outdated: Replace`, and `OutOfRoom` only while it is true.
+`disruption.outdated: Replace`, `RepairingVMs` only with `repair`, and `OutOfRoom` only while it is true.
 
 A message names the first ten VMs at most and says how many more there are. `status.vms` has
 the `message` of each VM.
@@ -929,6 +984,7 @@ The API server rejects a VMNodePool when:
 - `scaling.pendingPods` is `true` without `limits.maxVMs`;
 - `vm.cores` or the `cores` of one of `scaling.sizes` is outside 1–512, or there are more than 10 sizes;
 - `disruption.consolidateAfter` isn't a duration like `5m` or `Never`;
+- `repair.after` isn't a duration of at least `1m`, or `repair.maxUnhealthy` is neither a number nor a percentage;
 - a budget in `disruption.budgets` has only one of `schedule` and `duration`, or a `timeZone`
   without them.
 
