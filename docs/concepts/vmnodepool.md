@@ -25,6 +25,7 @@ spec:
   replicas: 2
   vm:
     cores: 2
+    cpuType: x86-64-v2-AES
     memory: 4Gi
     diskSize: 32Gi
 ```
@@ -191,10 +192,21 @@ smallest number of VMs, and `status.desiredReplicas` the current one.
 | `cores` | `2` | CPU cores, 1–512 |
 | `memory` | required | memory, a whole number of MiB (`4Gi`, `3072Mi`), at least `16Mi` |
 | `diskSize` | template's size | grow the boot disk to this size (whole MiB); disks are never shrunk |
-| `cpuType` | template's type | Proxmox CPU type, for example `host` or `x86-64-v2-AES` |
+| `cpuType` | template's type | Proxmox CPU type, see [CPU type](#cpu-type) |
 | `startOnBoot` | `true` | start the VM when its Proxmox node boots |
 
 `replicas` always have this size. VMs for pending pods can also have [others](#several-sizes).
+
+#### CPU type
+
+Set one, here or in the template. Without either, Proxmox gives the VM a basic CPU model without SSE4.2, POPCNT, AES and AVX2. Much
+of today's software doesn't run on it, and stops with `Illegal instruction` or a similar error, although the node is `Ready`. The
+operator warns with the event `NoCPUType`.
+
+- `x86-64-v2-AES` runs on nearly every server of the last ten years, and VMs can move between Proxmox nodes with different CPUs.
+- `host` has all features of the Proxmox node's CPU. Choose it when your nodes have the same CPU.
+
+A change counts for new VMs. To replace the existing ones, see [`disruption.outdated`](#disruption).
 
 ### `placement`
 
@@ -951,6 +963,7 @@ This is a safety net, not a replacement for a correct DHCP range:
 | `CreateFailed` | Warning | a clone failed; the message has Proxmox's error |
 | `VMDisappeared` | Warning | a VM was deleted outside the operator |
 | `VMFailed` | Warning | a VM became `Failed`; the message says why |
+| `NoCPUType` | Warning | a new VM has Proxmox's basic CPU model; set a [CPU type](#cpu-type) |
 | `ProxmoxError`, `ProxmoxNodeOffline` | Warning | Proxmox, or the node of some VMs, can't be reached |
 | `VMOutsidePool` | Warning | a VM being deleted was moved out of the pool; delete it by hand |
 
