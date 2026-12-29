@@ -328,3 +328,25 @@ func TestFailoverHoldsNothingUp(t *testing.T) {
 		return np.Status.OutdatedVMs == 0 && np.Status.ExtraVMs == 0 && s.usable() == 4 && len(np.Status.VMs) == 4+waiting
 	})
 }
+
+// A lost VM keeps its name from vmNames until its node is back. When it is outdated too, the pool
+// doesn't wait for the name, but makes the new VM with a generated one.
+func TestFailoverFixedNames(t *testing.T) {
+	s := startFailover(t, "failover-names", 2, func(spec *v1alpha1.VMNodePoolSpec) {
+		spec.VMNames = []string{"failover-name-a", "failover-name-b"}
+		spec.Disruption.Outdated = v1alpha1.OutdatedReplace
+		spec.Disruption.Budgets = []v1alpha1.DisruptionBudget{{Nodes: "0"}} // only the failover does something
+	})
+	s.templateEverywhere()
+	s.change()
+	s.passes(2)
+	if n := getNodePool(t, s.name).Status.OutdatedVMs; n != 2 {
+		t.Fatalf("%d outdated VMs, want 2", n)
+	}
+	_, gone := s.goDown()
+	s.passes(60)
+	if s.leaving() != len(gone) || s.usable() != 2 {
+		t.Errorf("%d leaving of %d lost, %d usable; conditions %q and %q", s.leaving(), len(gone), s.usable(),
+			s.condition(v1alpha1.ConditionFailover), s.condition(v1alpha1.ConditionReady))
+	}
+}
