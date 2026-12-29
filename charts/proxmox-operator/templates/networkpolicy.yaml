@@ -51,8 +51,8 @@ spec:
       ports:
         - port: {{ $proxmoxPort }}
           protocol: TCP
-    {{- if .Values.notifications.enabled }}
-    # The service of the webhook has no fixed addresses.
+    {{- if or .Values.notifications.enabled .Values.kubernetesVersions.check }}
+    # Neither the service of the webhook nor pkgs.k8s.io has fixed addresses.
     - ports:
         - port: 443
           protocol: TCP

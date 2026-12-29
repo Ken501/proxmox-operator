@@ -146,7 +146,7 @@ A [HostConfig](concepts/hostconfig.md) runs commands as root on other machines.
 ## Network
 
 The operator only needs the Kubernetes API, Proxmox and DNS, plus the webhook when notifications
-are on. The Jobs of HostConfigs only need DNS and the hosts over SSH. The chart can enforce that
+are on, and `pkgs.k8s.io` when `kubernetesVersions.check` is. The Jobs of HostConfigs only need DNS and the hosts over SSH. The chart can enforce that
 with NetworkPolicies:
 
 ```yaml
@@ -164,7 +164,8 @@ networkPolicy:
 - **Use the control plane nodes' own addresses**, not the one of the `kubernetes` Service.
   `kubectl get endpointslices kubernetes` shows them.
 - **DNS is allowed to any address**, since clusters answer it in different places. With
-  notifications on, so is HTTPS, because the service has no fixed addresses.
+  notifications or `kubernetesVersions.check` on, so is HTTPS, because these services have no
+  fixed addresses.
 - **Incoming:** only health checks and metrics, from anywhere in the cluster. Nothing can connect
   to the Jobs.
 
@@ -229,6 +230,12 @@ readable by their administrators: don't put secrets in it.
 With `notifications.enabled`, the operator sends the names and addresses of
 VMs and Proxmox's error messages to the chat service of your webhook, over HTTPS. That is off by default. The webhook's
 URL comes from a Secret and is never logged.
+
+With `kubernetesVersions.check`, the operator downloads the list of Kubernetes packages from
+`pkgs.k8s.io` over HTTPS. That is off by default too. The request says nothing about your cluster
+but its minor version. The address is fixed, so nobody who may only write HostConfigs can make the
+operator ask another server. It only takes version numbers from the list; the packages themselves
+are checked by the package manager of the node that installs them.
 
 ## Checking that a release is genuine
 

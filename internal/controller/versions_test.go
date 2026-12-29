@@ -52,6 +52,7 @@ func TestOtherVersions(t *testing.T) {
 	create(t, hc)
 	exact := func(k, c string) *v1alpha1.NodeVersions { return &v1alpha1.NodeVersions{Kubernetes: k, Containerd: c} }
 	cluster := exact(v1alpha1.SameAsCluster, "")
+	latest := exact(v1alpha1.LatestPatch, "")
 	seen := func(k, c string, d time.Duration) *v1alpha1.PoolNodeVersions {
 		return &v1alpha1.PoolNodeVersions{Kubernetes: k, Containerd: c, Since: *ago(d)}
 	}
@@ -73,6 +74,8 @@ func TestOtherVersions(t *testing.T) {
 		{name: "cluster, just seen", versions: cluster, old: "?", new: "no"},
 		{name: "cluster, changed", versions: cluster, before: seen("1.36.0", "", time.Hour), old: "?", new: "no"},
 		{name: "cluster, a while ago", versions: cluster, before: seen("1.36.1", "", versionSettle), old: "yes", new: "no", since: versionSettle},
+		{name: "latest, just chosen", versions: latest, before: seen("1.36.0", "", time.Hour), old: "?", new: "no"},
+		{name: "latest, a while ago", versions: latest, before: seen("1.36.1", "", versionSettle), old: "yes", new: "no", since: versionSettle},
 		{name: "another minor version", versions: exact("1.35.1", ""), old: "?", new: "?", since: -1},
 		{name: "no server version", versions: cluster, before: seen("1.36.1", "", time.Hour), old: "?", new: "?", since: time.Hour,
 			change: func(p *pass) { p.ServerVersion = func() (string, error) { return "", errors.New("down") } }},
@@ -83,6 +86,10 @@ func TestOtherVersions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			hc.Spec.KubeadmJoin.Versions = tc.versions
 			update(t, hc)
+			hc.Status.KubernetesVersions = &v1alpha1.KubernetesVersions{Version: "1.36.1"}
+			if err := k8sClient.Status().Update(ctx, hc); err != nil {
+				t.Fatal(err)
+			}
 			np := validVMNodePool(name, "c")
 			np.Status.NodeVersions = tc.before
 			np.Status.VMs = []v1alpha1.VMStatus{

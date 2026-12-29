@@ -34,6 +34,7 @@ import (
 
 	pvekitv1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/controller"
+	"github.com/Ken501/proxmox-operator/internal/kubeversions"
 	"github.com/Ken501/proxmox-operator/internal/notify"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
@@ -62,6 +63,7 @@ func main() {
 		notifyEvents   string
 		notifyFormat   string
 		ownSecrets     string
+		checkVersions  time.Duration
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Address the Prometheus metrics endpoint binds to. \"0\" turns it off.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Address the health and readiness probes bind to.")
@@ -79,6 +81,7 @@ func main() {
 	flag.StringVar(&ownSecrets, "own-secrets", "", "Secrets that the operator itself runs with, separated by commas. HostConfigs can't use them.")
 	flag.StringVar(&ansibleImage, "ansible-image", "docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15", "Ansible image that configures the hosts of HostConfigs.")
 	flag.StringVar(&scheduling, "job-scheduling", "{}", "Where HostConfig Jobs may run: a JSON object with the nodeSelector and tolerations of their pods.")
+	flag.DurationVar(&checkVersions, "kubernetes-version-check-interval", 0, "How often to look for new patch versions of Kubernetes on pkgs.k8s.io, for HostConfigs with versions.kubernetes: Latest. 0 never does.")
 	flag.StringVar(&notifyType, "notifications-type", "discord", "Service of the webhook in $NOTIFICATIONS_WEBHOOK_URL: notifier.")
 	flag.StringVar(&notifyEvents, "notifications-events", "failures", "Which events go to the webhook: failures or all.")
 	flag.StringVar(&notifyFormat, "notifications-format", "{}", "How the notifications look: a JSON object with username, avatarURL, content, title and message.")
@@ -252,16 +255,22 @@ func main() {
 		log.Info("the VMTemplate CRD isn't installed, so VMTemplates are left out: apply the chart's CRDs to use them")
 	}
 
+	var kubernetesVersions controller.KubernetesVersions
+	if checkVersions > 0 {
+		kubernetesVersions = kubeversions.New()
+	}
 	if err := (&controller.HostConfigReconciler{
-		Client:        mgr.GetClient(),
-		Reader:        mgr.GetAPIReader(),
-		Recorder:      recorder,
-		Namespace:     namespace,
-		Image:         ansibleImage,
-		Scheduling:    jobScheduling,
-		OwnSecrets:    strings.FieldsFunc(ownSecrets, func(r rune) bool { return r == ',' }),
-		ServerVersion: serverVersion,
-		ResyncPeriod:  resyncPeriod,
+		Client:             mgr.GetClient(),
+		Reader:             mgr.GetAPIReader(),
+		Recorder:           recorder,
+		Namespace:          namespace,
+		Image:              ansibleImage,
+		Scheduling:         jobScheduling,
+		OwnSecrets:         strings.FieldsFunc(ownSecrets, func(r rune) bool { return r == ',' }),
+		ServerVersion:      serverVersion,
+		KubernetesVersions: kubernetesVersions,
+		CheckInterval:      checkVersions,
+		ResyncPeriod:       resyncPeriod,
 	}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "unable to set up the controller", "controller", "HostConfig")
 		os.Exit(1)

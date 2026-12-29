@@ -39,7 +39,7 @@ func (p *pass) otherVersions(ctx context.Context) map[string]bool {
 		}
 		return other
 	}
-	kubernetes, containerd, err := p.wantedVersions(hc.Spec.KubeadmJoin.Versions)
+	kubernetes, containerd, err := p.wantedVersions(hc)
 	if err != nil {
 		log.Info("couldn't tell which versions new nodes get; trying again", "error", err.Error())
 		return nil
@@ -49,7 +49,7 @@ func (p *pass) otherVersions(ctx context.Context) map[string]bool {
 	}
 	since := st.NodeVersions.Since.Time
 	settled := true
-	if hc.Spec.KubeadmJoin.Versions.Kubernetes == v1alpha1.SameAsCluster {
+	if k := hc.Spec.KubeadmJoin.Versions.Kubernetes; k == v1alpha1.SameAsCluster || k == v1alpha1.LatestPatch {
 		if left := versionSettle - p.now().Sub(since); left > 0 {
 			settled = false
 			p.recheckIn(left)
@@ -85,7 +85,7 @@ func (p *pass) otherVersions(ctx context.Context) map[string]bool {
 	return other
 }
 
-func (p *pass) wantedVersions(want *v1alpha1.NodeVersions) (kubernetes, containerd string, err error) {
+func (p *pass) wantedVersions(hc *v1alpha1.HostConfig) (kubernetes, containerd string, err error) {
 	server, err := p.ServerVersion()
 	if err != nil {
 		return "", "", err
@@ -94,7 +94,7 @@ func (p *pass) wantedVersions(want *v1alpha1.NodeVersions) (kubernetes, containe
 	if err != nil {
 		return "", "", err
 	}
-	return nodeVersions(want, v)
+	return nodeVersions(hc, v)
 }
 
 // plainVersion returns 1.36.4 for v1.36.4 and 2.2.1 for containerd://2.2.1-0ubuntu1.
