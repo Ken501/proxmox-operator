@@ -170,7 +170,8 @@ type VMSpec struct {
 	DiskSize *resource.Quantity `json:"diskSize,omitempty"`
 
 	// CPUType is the Proxmox CPU type, for example `host` or `x86-64-v2-AES`. When
-	// unset, the template's CPU type is kept.
+	// unset, the template's CPU type is kept. If that has none either, Proxmox uses
+	// a basic model that much of today's software doesn't run on.
 	// +kubebuilder:validation:MinLength=1
 	// +optional
 	CPUType string `json:"cpuType,omitempty"`
@@ -179,6 +180,12 @@ type VMSpec struct {
 	// +kubebuilder:default=true
 	// +optional
 	StartOnBoot *bool `json:"startOnBoot,omitempty"`
+
+	// Tags are added to the VMs in Proxmox, next to the operator's own tags and those of
+	// the CloudInitConfig. A change only reaches VMs that are created afterwards.
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9_][a-z0-9_.+-]*$`
+	// +optional
+	Tags []string `json:"tags,omitempty"`
 }
 
 // Placement chooses the Proxmox nodes VMs run on.

@@ -237,13 +237,42 @@ For production:
 
 - Give Kubernetes and Proxmox at least two nodes each, and put the control plane VMs on
   different Proxmox nodes. Otherwise both replicas go down together.
-- Point `proxmox.url` at an address that works while a Proxmox node is down, such as a load
-  balancer in front of the nodes.
+- Give the operator [more than one address](#when-a-proxmox-node-is-down) of the Proxmox cluster.
 - Make sure the operator always runs on the control plane, with
   [`nodeSelector`](reference/configuration.md#running-on-the-control-plane).
 - Turn on the [alerts](#prometheus-and-grafana).
 
 A HostConfig's Job runs on its own: it goes on when the active replica changes.
+
+### When a Proxmox node is down
+
+`proxmox.url` is usually one node of the Proxmox cluster. While that node is down, the operator
+can't manage the VMs on the others either. Name the other nodes as well:
+
+```yaml
+proxmox:
+  url: https://pve1.example.com:8006
+  fallbackURLs:
+    - https://pve2.example.com:8006
+    - https://pve3.example.com:8006
+```
+
+Before a request, the operator checks the address if the last check is more than 30 seconds ago, or
+if a request got no answer. It goes on with the next one when the current one
+
+- doesn't answer within 10 seconds, or answers with a server error,
+- or reaches less than half of the cluster's nodes. Such a node only knows how things were.
+
+It stays with the new address when the old one is back. The log has a line with the reason, "using
+another address of the Proxmox VE API".
+
+A change that got no answer isn't sent again, as Proxmox may have made it. The operator looks at
+what is there first, as it always does.
+
+All addresses must belong to the same Proxmox cluster, accept the same token, and have a
+certificate that the operator trusts. An address is refused when none of its nodes has a known
+name. The operator doesn't look for other nodes by itself. A load balancer or a virtual address in
+front of the nodes works too, with `proxmox.url` alone.
 
 ## How many VMs
 

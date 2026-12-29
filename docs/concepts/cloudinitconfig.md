@@ -177,7 +177,7 @@ When set, every VM joins the cluster the operator runs in. See
 ### `tags`
 
 Proxmox tags added to every VM, next to the operator's own. Lower-case letters,
-digits and `_ . + -`.
+digits and `_ . + -`. For tags of a single node pool, use its [`vm.tags`](vmnodepool.md#vm-required).
 
 ## Joining Kubernetes
 

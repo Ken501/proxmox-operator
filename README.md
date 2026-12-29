@@ -74,6 +74,7 @@ spec:
   replicas: 2
   vm:
     cores: 2
+    cpuType: x86-64-v2-AES
     memory: 4Gi
     diskSize: 32Gi
 ```
