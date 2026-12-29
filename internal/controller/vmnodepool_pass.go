@@ -995,7 +995,7 @@ func (p *pass) hardware(e *v1alpha1.VMStatus, cfg proxmox.VMConfig) url.Values {
 		"cores":  {strconv.Itoa(int(size.cores))},
 		"memory": {strconv.FormatInt(size.mib, 10)},
 		"onboot": {boolParam(ptrValue(vm.StartOnBoot))},
-		"tags":   {strings.Join(append([]string{managedTag, p.nodePool.Name}, p.cic.Spec.Tags...), ";")},
+		"tags":   {strings.Join(vmTags(p.nodePool, p.cic), ";")},
 		"agent":  {"enabled=1"},
 	}
 	if vm.CPUType != "" {

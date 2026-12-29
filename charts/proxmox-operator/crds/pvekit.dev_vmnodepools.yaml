@@ -399,6 +399,14 @@ spec:
                     default: true
                     description: StartOnBoot starts the VM when its Proxmox node boots.
                     type: boolean
+                  tags:
+                    description: |-
+                      Tags are added to the VMs in Proxmox, next to the operator's own tags and those of
+                      the CloudInitConfig. A change only reaches VMs that are created afterwards.
+                    items:
+                      pattern: ^[a-z0-9_][a-z0-9_.+-]*$
+                      type: string
+                    type: array
                 required:
                 - memory
                 type: object

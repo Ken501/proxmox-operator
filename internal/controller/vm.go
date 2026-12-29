@@ -175,6 +175,17 @@ func managed(cfg proxmox.VMConfig) bool {
 	return slices.Contains(tagsOf(cfg["tags"]), managedTag)
 }
 
+// vmTags returns the tags of a node pool's new VMs, each once.
+func vmTags(nodePool *v1alpha1.VMNodePool, cic *v1alpha1.CloudInitConfig) []string {
+	var tags []string
+	for _, t := range slices.Concat([]string{managedTag, nodePool.Name}, cic.Spec.Tags, nodePool.Spec.VM.Tags) {
+		if !slices.Contains(tags, t) {
+			tags = append(tags, t)
+		}
+	}
+	return tags
+}
+
 // tagsOf splits Proxmox's list of tags.
 func tagsOf(tags string) []string {
 	return strings.FieldsFunc(tags, func(r rune) bool { return r == ';' || r == ',' || r == ' ' })
