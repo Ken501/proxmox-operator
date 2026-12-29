@@ -91,6 +91,10 @@ const DoNotDisruptAnnotation = "pvekit.dev/do-not-disrupt"
 // nodes it would empty.
 const ConsolidationDryRunAnnotation = "pvekit.dev/consolidation-dry-run"
 
+// ReplaceAnnotation on a VMNodePool makes the operator replace the VMs that it names, separated
+// by commas. The operator removes each name once the VM is being deleted.
+const ReplaceAnnotation = "pvekit.dev/replace"
+
 // Annotations on the Kubernetes nodes of a VMNodePool's VMs: what the VM was built from.
 const (
 	// ConfigHashAnnotation is a hash of the configuration the VM was created with.

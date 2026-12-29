@@ -343,6 +343,7 @@ workers   ubuntu   3          3     3       2          12d
 | `Configuration` | `vm` or the sizes of the VMNodePool; or the template's name or VMID, the storage, network, user, SSH keys, `userData` or `installGuestAgent` of the CloudInitConfig |
 | `Template` | the template it was cloned from is gone, has another name now, or was built again by a [VMTemplate](vmtemplate.md) |
 | `Versions` | its Kubernetes node has another version of Kubernetes or containerd than [`kubeadmJoin.versions`](hostconfig.md#versions) of the HostConfig sets |
+| `Requested` | nothing: the annotation [`pvekit.dev/replace`](#replacing-one-vm) names the VM. It isn't counted in `OUTDATED` |
 
 - **Not counted:** `replicas`, `placement`, names, labels, taints, Proxmox tags and the ISO
   storage. They don't make another VM.
@@ -396,6 +397,37 @@ disruption:
 - **When `replicas` is lowered,** outdated VMs go first.
 
 The condition `ReplacingOutdated` says how far it is, and what it waits for.
+
+##### Replacing one VM
+
+To replace a particular VM, for example a slow one or one on the wrong Proxmox node, name it in an annotation of the
+VMNodePool, with commas between several:
+
+```bash
+kubectl annotate vmnodepool workers pvekit.dev/replace=workers-7xk2p
+```
+
+It is replaced in the steps above, also when `disruption.outdated` is `Keep`. The operator takes the name off the
+annotation once the VM is being deleted. Until then, you can take it back:
+
+```bash
+kubectl annotate vmnodepool workers pvekit.dev/replace-
+```
+
+- **What is different:** `disruption.budgets` don't apply, since you decide when. A node that you have cordoned is
+  replaced as well.
+- **What isn't:** the node stays while it, or a pod on it, is protected by `pvekit.dev/do-not-disrupt`, and while its
+  pods can't leave. `limits` must allow one VM more.
+- **The new VM can land on the same Proxmox node.** `placement` decides that as usual.
+- **To remove the VM without a new one,** lower `replicas` in the same step. Named VMs go first:
+
+    ```bash
+    kubectl patch vmnodepool workers --type merge \
+      -p '{"metadata":{"annotations":{"pvekit.dev/replace":"workers-7xk2p"}},"spec":{"replicas":2}}'
+    ```
+
+- **Don't put the annotation in Git.** A tool such as Argo CD would set it again and again, and a VM with a name from
+  `vmNames` would be replaced each time.
 
 #### Everything known about a VM
 
@@ -812,8 +844,8 @@ This is a safety net, not a replacement for a correct DHCP range:
 | `ScalingDown` | Normal | a VM was picked for deletion |
 | `Consolidating` | Normal | the pods of an underused node are being moved to others |
 | `ConsolidationStopped` | Normal | such a node stays after all; the message says why |
-| `ReplacingOutdated` | Normal | a step of replacing an outdated VM: a new one is created, the pods are being moved, or the VM is deleted |
-| `ReplacingStopped` | Normal | an outdated node stays for now; the message says why |
+| `ReplacingOutdated` | Normal | a step of replacing an outdated or [named](#replacing-one-vm) VM: a new one is created, the pods are being moved, or the VM is deleted |
+| `ReplacingStopped` | Normal, Warning | a node whose VM was to be replaced stays for now, or `pvekit.dev/replace` names a VM that doesn't exist; the message says why |
 | `Draining` | Normal | the pods of a VM's Kubernetes node are being evicted |
 | `Deleted` | Normal | a VM is gone |
 | `NodeDeleted` | Normal | the Kubernetes node of a VM that is gone was deleted |
@@ -903,15 +935,15 @@ the pool's totals, which `limits` are checked against.
 | `ScalingForPendingPods` | False | `NotJoined` | no HostConfig joins the pool's VMs to Kubernetes, or it is paused |
 | `ScalingForPendingPods` | Unknown | `ReadError` | pods or nodes couldn't be read; tried again |
 | `OutOfRoom` | True | `NoRoom` | no Proxmox node can take another VM of the pool; the message says why for each |
-| `ReplacingOutdated` | True | `Replacing` | an outdated VM is being replaced; the message says how many are left |
-| `ReplacingOutdated` | False | `Waiting` | outdated VMs stay for now; the message says why |
+| `ReplacingOutdated` | True | `Replacing` | a VM is being replaced; the message says how many are left |
+| `ReplacingOutdated` | False | `Waiting` | the VMs to replace stay for now; the message says why |
 | `ReplacingOutdated` | False | `UpToDate` | no VM is outdated |
 | `ReplacingOutdated` | False | `NotAllowed` | draining nodes is turned off in the Helm values |
 | `ReplacingOutdated` | Unknown | `ReadError` | nodes or pods couldn't be read |
 | `OutOfRoom` | True | `PodsElsewhere` | there is room again, and the pods that wait get VMs of the pools in the message |
 
 `ScalingForPendingPods` only exists with `scaling.pendingPods`, `ReplacingOutdated` only with
-`disruption.outdated: Replace`, and `OutOfRoom` only while it is true.
+`disruption.outdated: Replace` or while [a VM is to be replaced](#replacing-one-vm), and `OutOfRoom` only while it is true.
 
 A message names the first ten VMs at most and says how many more there are. `status.vms` has
 the `message` of each VM.
