@@ -66,14 +66,14 @@ type labelled struct {
 
 // vmLabels returns the labels of a VM's node. Values that Kubernetes doesn't allow in a
 // label, such as a name of more than 63 characters, are left out.
-func vmLabels(nodePool *v1alpha1.VMNodePool, e v1alpha1.VMStatus, cores int32, memoryMiB int64) map[string]string {
+func vmLabels(nodePool *v1alpha1.VMNodePool, e v1alpha1.VMStatus, size vmSize) map[string]string {
 	labels := map[string]string{
 		nodePoolLabel:    nodePool.Name,
 		proxmoxNodeLabel: e.Node,
 		vmidLabel:        strconv.Itoa(int(e.VMID)),
 		configLabel:      nodePool.Spec.CloudInitConfigRef.Name,
-		cpuLabel:         strconv.Itoa(int(cores)),
-		memoryLabel:      strconv.FormatInt(memoryMiB, 10),
+		cpuLabel:         strconv.Itoa(int(size.cores)),
+		memoryLabel:      strconv.FormatInt(size.mib, 10),
 	}
 	maps.DeleteFunc(labels, func(_, v string) bool { return v == "" || len(validation.IsValidLabelValue(v)) > 0 })
 	return labels
@@ -101,8 +101,8 @@ func (p *pass) labelNodes(ctx context.Context) {
 		if !ok || e.Phase != v1alpha1.VMPhaseReady || !managed(obs.cfg) {
 			continue
 		}
-		cores, memory := p.size(obs)
-		want := vmLabels(p.nodePool, *e, cores, memory)
+		size := p.size(e, obs)
+		want := vmLabels(p.nodePool, *e, size)
 		origin := originOf(obs.cfg["description"])
 		role := roleOf(p.nodePool)
 		check := labelled{role: role, labels: formatLabels(want), annotations: formatLabels(origin), at: p.now()}

@@ -111,6 +111,33 @@ type Scaling struct {
 	// VMs go again.
 	// +optional
 	PendingPods bool `json:"pendingPods,omitempty"`
+
+	// Sizes are other sizes that VMs for pending pods can have, besides the one in VM. For all
+	// waiting pods together, the operator takes the VMs that need the least memory and cores.
+	// Replicas always have the size in VM.
+	// +kubebuilder:validation:MaxItems=10
+	// +listType=atomic
+	// +optional
+	Sizes []VMSize `json:"sizes,omitempty"`
+}
+
+// VMSize is a size that a VM can have.
+type VMSize struct {
+	// Cores is the number of CPU cores.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=512
+	Cores int32 `json:"cores"`
+
+	// Memory is the VM's memory, a whole number of MiB.
+	Memory resource.Quantity `json:"memory"`
+}
+
+// PlannedVMs are VMs of one size that pending pods need.
+type PlannedVMs struct {
+	VMSize `json:",inline"`
+
+	// Count is how many of them there will be.
+	Count int32 `json:"count"`
 }
 
 // VMSpec is the size and hardware of a VM.
@@ -459,6 +486,11 @@ type VMNodePoolStatus struct {
 	// +optional
 	DesiredReplicas int32 `json:"desiredReplicas,omitempty"`
 
+	// PlannedVMs are the VMs to create for pending pods, when Scaling has Sizes.
+	// +listType=atomic
+	// +optional
+	PlannedVMs []PlannedVMs `json:"plannedVMs,omitempty"`
+
 	// Resources are the resources the pool's VMs have in total; Limits are checked
 	// against them.
 	// +optional
@@ -468,6 +500,11 @@ type VMNodePoolStatus struct {
 	// what a new VM will offer, also while the pool has none.
 	// +optional
 	NodeOffer *NodeOffer `json:"nodeOffer,omitempty"`
+
+	// SizeOffers are the same for the VMs of Scaling's Sizes.
+	// +listType=atomic
+	// +optional
+	SizeOffers []NodeOffer `json:"sizeOffers,omitempty"`
 
 	// CreateFailures exists with Scaling, from a VM that couldn't be created until one is
 	// Ready or the spec changes.

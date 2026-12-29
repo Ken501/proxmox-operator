@@ -177,6 +177,7 @@ a VM that would take the pool over one of them, and says which limit stopped it 
 | Field | Default | Meaning |
 |---|---|---|
 | `pendingPods` | `false` | add VMs beyond `replicas` for [pods that can't be scheduled](#scaling-for-pending-pods) |
+| `sizes` | | up to 10 other sizes these VMs can have, each with `cores` and `memory`; see [Several sizes](#several-sizes) |
 
 It needs three things: `limits.maxVMs`, so that a mistake can't fill your Proxmox; a
 [HostConfig](hostconfig.md#joining-the-cluster) that joins the pool's VMs to Kubernetes; and the
@@ -193,7 +194,7 @@ smallest number of VMs, and `status.desiredReplicas` the current one.
 | `cpuType` | template's type | Proxmox CPU type, for example `host` or `x86-64-v2-AES` |
 | `startOnBoot` | `true` | start the VM when its Proxmox node boots |
 
-A pool has a single VM size. For several sizes, create several VMNodePools.
+`replicas` always have this size. VMs for pending pods can also have [others](#several-sizes).
 
 ### `placement`
 
@@ -450,7 +451,7 @@ whether a new VM of a pool would take it:
   StorageClass has `volumeBindingMode: WaitForFirstConsumer`, a provisioner, and either no
   `allowedTopologies` or ones that match the labels of the pool's nodes;
 - its requests fit on one VM, next to the DaemonSets that run there. What a VM offers is known
-  from the pool's nodes, and kept in `status.nodeOffer` when they are gone. Before the first
+  from the pool's nodes, and kept in `status.nodeOffer` and `status.sizeOffers` when they are gone. Before the first
   one, it's estimated on the low side: about 10% and 100 MiB of the memory are left out.
 
 Pods with a required anti-affinity over `kubernetes.io/hostname`, such as replicas that must never share a
@@ -504,6 +505,46 @@ driver runs there: when the driver is a DaemonSet, it must tolerate the pool's t
 How long it takes depends on your storage and on the HostConfig: a VM is cloned, boots, is
 configured and joins. A HostConfig has one run at a time, so VMs that boot during a run join
 with the next one.
+
+### Several sizes
+
+With one size, a pool either wastes memory on small pods or can't run large ones. With `scaling.sizes`, the
+operator chooses:
+
+```yaml
+spec:
+  replicas: 0
+  limits:
+    maxVMs: 6
+    cores: 24            # for all VMs together
+    memory: 48Gi
+  vm:
+    cores: 2
+    memory: 4Gi
+  scaling:
+    pendingPods: true
+    sizes:               # besides the one in vm
+      - cores: 4
+        memory: 8Gi
+      - cores: 8
+        memory: 16Gi
+```
+
+For all waiting pods together, it takes the VMs that need the least memory and cores in total. Many small pods
+may share a large VM, because each VM also needs something for its system, and a single small pod gets a small one.
+With equal plans, it takes the one with fewer VMs.
+
+- `limits` hold for all sizes together. When they leave some pods without a VM, the plan that serves the most
+  pods wins.
+- When no Proxmox node has room for a size at the moment, the others are used where they fit. A pod that needs
+  that size waits. It doesn't go to another pool, because this one still has room for smaller VMs.
+- `status.plannedVMs` shows the VMs that aren't created yet. Until then, the plan follows the pods.
+- Existing VMs keep their size. A large one that is hardly used isn't replaced by a smaller one, but it does go
+  when its pods have [room elsewhere](#underused-nodes).
+- All sizes share the pool's other settings, such as `diskSize`, labels and taints.
+
+The labels `pvekit.dev/cpu` and `pvekit.dev/memory` of each node have its own size, so a pod can ask for
+[a minimum](#everything-known-about-a-vm).
 
 ### When there is no room
 
@@ -793,7 +834,7 @@ The API server rejects a VMNodePool when:
   together with `vmNamePrefix`;
 - `replicas` is negative or above `limits.maxVMs`;
 - `scaling.pendingPods` is `true` without `limits.maxVMs`;
-- `vm.cores` is outside 1–512;
+- `vm.cores` or the `cores` of one of `scaling.sizes` is outside 1–512, or there are more than 10 sizes;
 - `disruption.consolidateAfter` isn't a duration like `5m` or `Never`;
 - a budget in `disruption.budgets` has only one of `schedule` and `duration`, or a `timeZone`
   without them.

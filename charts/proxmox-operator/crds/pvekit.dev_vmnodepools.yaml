@@ -316,6 +316,35 @@ spec:
                       Kubernetes, and the Helm value `scaleForPendingPods`. Disruption says when the
                       VMs go again.
                     type: boolean
+                  sizes:
+                    description: |-
+                      Sizes are other sizes that VMs for pending pods can have, besides the one in VM. For all
+                      waiting pods together, the operator takes the VMs that need the least memory and cores.
+                      Replicas always have the size in VM.
+                    items:
+                      description: VMSize is a size that a VM can have.
+                      properties:
+                        cores:
+                          description: Cores is the number of CPU cores.
+                          format: int32
+                          maximum: 512
+                          minimum: 1
+                          type: integer
+                        memory:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: Memory is the VM's memory, a whole number of
+                            MiB.
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                      required:
+                      - cores
+                      - memory
+                      type: object
+                    maxItems: 10
+                    type: array
+                    x-kubernetes-list-type: atomic
                 type: object
               vm:
                 description: VM is the size of every VM in the pool.
@@ -549,6 +578,36 @@ spec:
                   for.
                 format: int64
                 type: integer
+              plannedVMs:
+                description: PlannedVMs are the VMs to create for pending pods, when
+                  Scaling has Sizes.
+                items:
+                  description: PlannedVMs are VMs of one size that pending pods need.
+                  properties:
+                    cores:
+                      description: Cores is the number of CPU cores.
+                      format: int32
+                      maximum: 512
+                      minimum: 1
+                      type: integer
+                    count:
+                      description: Count is how many of them there will be.
+                      format: int32
+                      type: integer
+                    memory:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: Memory is the VM's memory, a whole number of MiB.
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                  required:
+                  - cores
+                  - count
+                  - memory
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               readyReplicas:
                 description: ReadyReplicas is the number of VMs in the Ready phase.
                 format: int32
@@ -577,6 +636,47 @@ spec:
                 - cores
                 - memory
                 type: object
+              sizeOffers:
+                description: SizeOffers are the same for the VMs of Scaling's Sizes.
+                items:
+                  description: NodeOffer is what nodes of one VM size offer to pods.
+                  properties:
+                    allocatable:
+                      additionalProperties:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                        x-kubernetes-int-or-string: true
+                      description: Allocatable is the least that a node of this size
+                        offered.
+                      type: object
+                    cores:
+                      description: Cores, Memory and DiskSize are the VM size it is
+                        about, as in the spec.
+                      format: int32
+                      type: integer
+                    diskSize:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: DiskSize of the VM.
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    memory:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: Memory of the VM.
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                  required:
+                  - allocatable
+                  - cores
+                  - memory
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               vms:
                 description: VMs are the pool's VMs.
                 items:

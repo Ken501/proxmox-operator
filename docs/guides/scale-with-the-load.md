@@ -126,4 +126,4 @@ kubectl describe pod -l app=hello
 | protect a node or a pod from being moved | the annotation `pvekit.dev/do-not-disrupt: "true"` |
 | choose which Proxmox nodes get the VMs | [`placement`](../concepts/vmnodepool.md#placement) |
 | keep one node ready at all times | `replicas: 1` |
-| offer more than one size | one pool per size: a pod gets the smallest that fits |
+| let the operator choose between several sizes | [`scaling.sizes`](../concepts/vmnodepool.md#several-sizes) |
