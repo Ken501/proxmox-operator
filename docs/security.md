@@ -102,7 +102,8 @@ the whole cluster: RBAC can't limit that to its own nodes, but the operator only
 labelled `pvekit.dev/vmnodepool`. Set `drainNodes=false` and `labelNodes=false` to drop these
 permissions. With `scaleForPendingPods`, which is off by default, it may also read all pods,
 DaemonSets, volumes and StorageClasses of the cluster. Pods can have passwords in their environment
-variables; the operator doesn't log or store those. Everything else is
+variables; the operator doesn't log or store those. With `checkAddresses`, also off by default, it
+may list all Services. Everything else is
 a Role in one namespace:
 
 - in the operator's namespace: leader election, and what HostConfigs need (Jobs, their

@@ -99,6 +99,8 @@ type VMNodePoolReconciler struct {
 	DrainTimeout time.Duration
 	// LabelNodes keeps the labels and annotations of the VMs' Kubernetes nodes up to date.
 	LabelNodes bool
+	// CheckAddresses powers off new VMs that get an address the cluster already uses.
+	CheckAddresses bool
 	// ScaleForPods lets node pools with spec.scaling.pendingPods add VMs for pods that can't
 	// be scheduled. For that the operator reads the pods of all namespaces.
 	ScaleForPods bool
