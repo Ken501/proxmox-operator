@@ -171,7 +171,11 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 		}
 		rest = append(rest, pod)
 	}
-	chosen, moved := assign(pools, rest, volumes, left)
+	spreads, rest, err := p.spreads(ctx, rest, left)
+	if err != nil {
+		return metav1.Condition{}, err
+	}
+	chosen, moved := assign(pools, rest, volumes, spreads, left)
 	for _, pod := range rest {
 		if c := chosen[pod]; c != nil && c.pool.Name == np.Name {
 			own, mine = c, append(mine, pod)
@@ -179,18 +183,18 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	}
 	p.outside = moved[np.Name]
 	if len(mine) > 0 {
-		if mine, err = p.withoutPlace(ctx, own, mine, volumes, left); err != nil {
+		if mine, err = p.withoutPlace(ctx, own, mine, volumes, spreads, left); err != nil {
 			return metav1.Condition{}, err
 		}
 	}
 	var vms, without int
 	if len(mine) > 0 {
-		needed, _ := fit.Pack(own.node, mine, 0, own.coming)
+		needed, _ := fit.Pack(own.node, mine, spreads, 0, own.coming)
 		own.coming -= p.wantFewer(own.coming - needed)
-		if vms, without = fit.Pack(own.node, mine, own.coming, own.room); vms > 0 && own.coming == 0 {
+		if vms, without = fit.Pack(own.node, mine, spreads, own.coming, own.room); vms > 0 && own.coming == 0 {
 			// Whether a VM helped can only be told once all have arrived.
 			if mine = p.withoutTried(mine, left); len(mine) > 0 {
-				vms, without = fit.Pack(own.node, mine, own.coming, own.room)
+				vms, without = fit.Pack(own.node, mine, spreads, own.coming, own.room)
 			}
 		}
 	}
@@ -451,7 +455,7 @@ func choose(pools []*candidate, pod *corev1.Pod, volumes fit.Volumes) (*candidat
 // withoutPlace returns the pods that don't fit on the pool's nodes as they are now. When a
 // pod fits and waits all the same, the scheduler has a reason that the operator doesn't know,
 // and another VM of the same kind wouldn't help either. These pods go to left.
-func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Pod, volumes fit.Volumes, left map[*corev1.Pod]string) ([]*corev1.Pod, error) {
+func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Pod, volumes fit.Volumes, spreads fit.Spreads, left map[*corev1.Pod]string) ([]*corev1.Pod, error) {
 	free, there := make([]*corev1.Node, len(c.ready)), make([][]corev1.Pod, len(c.ready))
 	errs := make([]error, len(c.ready))
 	inParallel(len(c.ready), func(i int) {
@@ -468,7 +472,7 @@ func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Po
 	for _, pod := range pods {
 		i := -1
 		for at, n := range free {
-			if c.shape.Judge(n, pod, volumes) == nil && fit.Apart(pod, there[at]) == nil {
+			if c.shape.Judge(n, pod, volumes) == nil && fit.Apart(pod, there[at]) == nil && spreads.Allow(pod, n) {
 				i = at
 				break
 			}

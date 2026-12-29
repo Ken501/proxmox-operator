@@ -456,6 +456,16 @@ whether a new VM of a pool would take it:
 Pods with a required anti-affinity over `kubernetes.io/hostname`, such as replicas that must never share a
 node, each count on a VM of their own.
 
+Pods with a topology spread constraint over `kubernetes.io/hostname` and `DoNotSchedule` get as many
+VMs as the scheduler needs to keep to `maxSkew`. Two things about these constraints often surprise:
+
+- With no other node, one VM can take all the pods, because no node is ahead of another one. Set
+  `minDomains` when you want several.
+- The scheduler counts every node that the pod's node selector and affinity allow, also those whose
+  taints keep the pod off, such as control plane nodes. They never get one of the pods, so with
+  `maxSkew: 1` each pod then needs a VM of its own. Select the pool's nodes, or set
+  `nodeTaintsPolicy: Honor`.
+
 Then it packs the pods onto as few VMs as possible, counts the VMs that are still on their way,
 and adds the rest within `limits`. A VM whose node has been `NotReady` for 5 minutes no longer
 counts as on its way, so that its pods get another one. When several pools fit, the one with the smallest VMs
@@ -465,7 +475,8 @@ takes over.
 **No VM is added** for a pod when the operator can't tell that it would help:
 
 - with required pod affinity, required anti-affinity over anything but `kubernetes.io/hostname` or with a
-  `namespaceSelector`, topology spread with `DoNotSchedule`, host ports or resource claims;
+  `namespaceSelector`, topology spread with `DoNotSchedule` over anything but `kubernetes.io/hostname`, host ports or
+  resource claims;
 - with a claim that isn't bound for another reason. A new node doesn't help when its StorageClass
   has `volumeBindingMode: Immediate`, or `kubernetes.io/no-provisioner` as its provisioner;
 - when it selects nodes by host name, `pvekit.dev/proxmox-node` or `pvekit.dev/vmid`;

@@ -64,6 +64,7 @@ func joinNodes(t *testing.T, name string, age time.Duration) {
 			continue
 		}
 		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: e.Name, Labels: vmLabels(&np, e, np.Spec.VM.Cores, mib(np.Spec.VM.Memory))}}
+		node.Labels[corev1.LabelHostname] = e.Name
 		create(t, node)
 		node.Spec.Taints = nil // new nodes get not-ready, which a controller removes in a real cluster
 		if err := k8sClient.Update(context.Background(), node); err != nil {

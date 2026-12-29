@@ -113,8 +113,11 @@ func TestJudge(t *testing.T) {
 			p.Spec.Affinity = &corev1.Affinity{PodAntiAffinity: &corev1.PodAntiAffinity{PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{{Weight: 1, PodAffinityTerm: term[0]}}}}
 		})},
 		"hard spread": {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) {
-			p.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{{WhenUnsatisfiable: corev1.DoNotSchedule}}
-		}), want: "topology spread"},
+			p.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{{TopologyKey: corev1.LabelHostname, WhenUnsatisfiable: corev1.DoNotSchedule}}
+		})},
+		"hard spread over zones": {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) {
+			p.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{{TopologyKey: "zone", WhenUnsatisfiable: corev1.DoNotSchedule}}
+		}), want: "only supported over kubernetes.io/hostname, not zone"},
 		"soft spread": {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) {
 			p.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{{WhenUnsatisfiable: corev1.ScheduleAnyway}}
 		})},
@@ -212,7 +215,7 @@ func TestPack(t *testing.T) {
 		"too large for any VM":       {pods: many(1, "5", "1Gi"), most: 5, left: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if vms, left := Pack(node, tt.pods, tt.coming, tt.most); vms != tt.vms || left != tt.left {
+			if vms, left := Pack(node, tt.pods, nil, tt.coming, tt.most); vms != tt.vms || left != tt.left {
 				t.Errorf("Pack = %d VMs, %d left; want %d, %d", vms, left, tt.vms, tt.left)
 			}
 		})
@@ -228,7 +231,7 @@ func TestSplit(t *testing.T) {
 		pods = append(pods, pod(cpu, "1Gi", func(p *corev1.Pod) { p.Name = fmt.Sprint(i) }))
 	}
 	for coming, want := range []string{" 0 1 2 3", "0 1 2 3", "0 1 3 2", "0 1 2 3 "} {
-		in, out := Split(node, nil, pods, coming)
+		in, out := Split(node, nil, pods, nil, coming)
 		var got []string
 		for _, p := range in {
 			got = append(got, p.Name)
@@ -249,7 +252,7 @@ func TestSplit(t *testing.T) {
 func TestSplitFirst(t *testing.T) {
 	node := &corev1.Node{Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("8Gi"), corev1.ResourcePods: resource.MustParse("10")}}}
 	first, large, small := pod("2", "1Gi"), pod("3", "1Gi"), pod("1", "1Gi")
-	in, out := Split(node, []*corev1.Pod{first}, []*corev1.Pod{large, small}, 1)
+	in, out := Split(node, []*corev1.Pod{first}, []*corev1.Pod{large, small}, nil, 1)
 	if len(in) != 1 || in[0] != small || len(out) != 1 || out[0] != large {
 		t.Errorf("in = %v, out = %v; want the small one in and the large one out", in, out)
 	}
@@ -263,6 +266,6 @@ func BenchmarkPack(b *testing.B) {
 		pods = append(pods, pod(fmt.Sprintf("%dm", 100+i%900), "256Mi", func(p *corev1.Pod) { p.Name = fmt.Sprint(i) }))
 	}
 	for b.Loop() {
-		Pack(node, pods, 0, 5000)
+		Pack(node, pods, nil, 0, 5000)
 	}
 }
