@@ -25,6 +25,10 @@ import (
 // It isn't removingAnnotation: a pod that waits doesn't get such a node back.
 const replacingAnnotation = "pvekit.dev/replacing-since"
 
+// outdatedTaint makes the scheduler prefer other nodes, so that pods that are moved don't land on
+// a node that goes next.
+var outdatedTaint = corev1.Taint{Key: "pvekit.dev/outdated", Effect: corev1.TaintEffectPreferNoSchedule}
+
 // notOutdated is why a node stays after a change was taken back.
 const notOutdated = "its VM isn't outdated any more"
 
@@ -136,6 +140,7 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 		ours := false
 		if o.node != nil {
 			_, ours = replacingSince(o.node)
+			p.preferOthers(ctx, o.node, len(e.Outdated) > 0)
 		}
 		if len(e.Outdated) == 0 {
 			if ours {
@@ -388,6 +393,29 @@ func (p *pass) cordonToReplace(ctx context.Context, node *corev1.Node) error {
 	return p.Patch(ctx, node, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 }
 
+// preferOthers sets or removes outdatedTaint on a node. done is false when that failed; the
+// next pass tries again.
+func (p *pass) preferOthers(ctx context.Context, node *corev1.Node, others bool) (done bool) {
+	is := func(t corev1.Taint) bool { return t.MatchTaint(&outdatedTaint) }
+	if slices.ContainsFunc(node.Spec.Taints, is) == others {
+		return true
+	}
+	base := node.DeepCopy()
+	if others {
+		node.Spec.Taints = append(node.Spec.Taints, outdatedTaint)
+	} else {
+		node.Spec.Taints = slices.DeleteFunc(node.Spec.Taints, is)
+	}
+	// The lock keeps taints that somebody else sets at the same time.
+	if err := p.Patch(ctx, node, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); client.IgnoreNotFound(err) != nil {
+		ctrl.LoggerFrom(ctx).Info("couldn't change the taint "+outdatedTaint.Key+" of node "+node.Name+"; trying again", "error", err.Error())
+		base.DeepCopyInto(node)
+		p.recheckIn(removingPause)
+		return false
+	}
+	return true
+}
+
 // giveUp lets pods on a node again whose VM was being replaced.
 func (p *pass) giveUp(ctx context.Context, o old, why string) (done bool) {
 	base := o.node.DeepCopy()
@@ -426,6 +454,7 @@ func (p *pass) stopReplacing(ctx context.Context, why string) (done bool) {
 			if _, ours := replacingSince(node); ours {
 				done = p.giveUp(ctx, old{e, node}, why) && done
 			}
+			done = p.preferOthers(ctx, node, false) && done
 		}
 	}
 	return done

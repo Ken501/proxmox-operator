@@ -378,6 +378,9 @@ disruption:
   for the same reasons as [underused nodes](#underused-nodes): the annotation
   `pvekit.dev/do-not-disrupt`, a PodDisruptionBudget, data on the node, or no room elsewhere. Pods
   with rules about other pods are moved here, though.
+- **Pods that are moved go to up-to-date nodes, if these have room.** The outdated nodes get the
+  taint `pvekit.dev/outdated` with the effect `PreferNoSchedule` until then. It doesn't move pods
+  and doesn't keep any from starting there.
 - **Pods aren't forced.** If they haven't left within `drainTimeout`, the node takes pods again,
   and the operator tries again later, after a longer pause each time.
 - **With `vmNames`,** the old VM goes first, because the new one gets its name. The pool has one VM

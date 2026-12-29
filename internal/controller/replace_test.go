@@ -165,7 +165,21 @@ func TestReplaceOutdated(t *testing.T) {
 	if s.left() != 3 || s.most != 3 || !strings.HasPrefix(s.says(), "False UpToDate") {
 		t.Fatalf("%d of the first VMs, at most %d, %s; want nothing to happen", s.left(), s.most, s.says())
 	}
+	node := nodeOf(t, s.name, 0)
+	node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{Key: "example.com/own", Effect: corev1.TaintEffectPreferNoSchedule})
+	update(t, node)
 	s.change()
+	s.pass()
+	if taints := nodeOf(t, s.name, 0).Spec.Taints; avoidedNodes(t, s.name) != 3 || len(taints) != 2 {
+		t.Errorf("%d nodes are avoided, want 3; the first has the taints %v, want its own too", avoidedNodes(t, s.name), taints)
+	}
+	s.until("begun", func() bool { return s.left() == 2 })
+	s.pass()
+	for i, e := range getNodePool(t, s.name).Status.VMs {
+		if !nodeGone(t, e.Name) && avoided(nodeOf(t, s.name, i)) != (len(e.Outdated) > 0) {
+			t.Errorf("node %s of a VM that is outdated %v has the taints %v", e.Name, e.Outdated, nodeOf(t, s.name, i).Spec.Taints)
+		}
+	}
 	s.until("replaced", s.finished)
 	s.passes(3)
 	if s.most != 4 || s.fewest < 3 || !s.finished() {
@@ -316,11 +330,17 @@ func TestReplaceOutdatedMeanwhile(t *testing.T) {
 		s := startReplacing(t, "replace-off", 2, nil)
 		s.change()
 		s.moving()
+		if avoidedNodes(t, s.name) != 2 {
+			t.Errorf("%d nodes are avoided, want both outdated ones", avoidedNodes(t, s.name))
+		}
 		s.edit(func(s *v1alpha1.VMNodePoolSpec) { s.Disruption.Outdated = v1alpha1.OutdatedKeep })
 		s.passes(10)
 		np := getNodePool(t, s.name)
 		if len(np.Status.VMs) != 2 || np.Status.ExtraVMs != 0 || cordonedNodes(t, s.name) != 0 || s.says() != "" || s.left() != 1 {
 			t.Errorf("%d VMs, %d extra, %d cordoned, %d old, says %q; want 2 VMs, one of them old", len(np.Status.VMs), np.Status.ExtraVMs, cordonedNodes(t, s.name), s.left(), s.says())
+		}
+		if n := avoidedNodes(t, s.name); n != 0 {
+			t.Errorf("%d nodes still have the taint", n)
 		}
 	})
 	t.Run("another leader each time", func(t *testing.T) {
@@ -351,21 +371,33 @@ func TestReplaceOutdatedMeanwhile(t *testing.T) {
 		s := startReplacing(t, "replace-back", 2, nil)
 		s.change()
 		s.moving()
+		if avoidedNodes(t, s.name) != 2 {
+			t.Errorf("%d nodes are avoided, want both outdated ones", avoidedNodes(t, s.name))
+		}
 		s.edit(func(s *v1alpha1.VMNodePoolSpec) { s.VM.CPUType = "" })
 		s.passes(10)
 		np := getNodePool(t, s.name)
 		if s.left() != 2 || len(np.Status.VMs) != 2 || np.Status.ExtraVMs != 0 || cordonedNodes(t, s.name) != 0 {
 			t.Errorf("%d old VMs of %d, %d extra, %d cordoned; want the 2 old ones", s.left(), len(np.Status.VMs), np.Status.ExtraVMs, cordonedNodes(t, s.name))
 		}
+		if n := avoidedNodes(t, s.name); n != 0 {
+			t.Errorf("%d nodes still have the taint", n)
+		}
 	})
 	t.Run("changed back without a new VM", func(t *testing.T) {
 		s := startReplacing(t, "replace-back-fixed", 2, func(s *v1alpha1.VMNodePoolSpec) { s.VMNames = []string{"back-a", "back-b"} })
 		s.change()
 		s.moving()
+		if avoidedNodes(t, s.name) != 2 {
+			t.Errorf("%d nodes are avoided, want both outdated ones", avoidedNodes(t, s.name))
+		}
 		s.edit(func(s *v1alpha1.VMNodePoolSpec) { s.VM.CPUType = "" })
 		s.passes(4)
 		if s.left() != 2 || cordonedNodes(t, s.name) != 0 || !strings.HasPrefix(s.says(), "False UpToDate") {
 			t.Errorf("%d old VMs, %d cordoned, says %q; want both to take pods", s.left(), cordonedNodes(t, s.name), s.says())
+		}
+		if n := avoidedNodes(t, s.name); n != 0 {
+			t.Errorf("%d nodes still have the taint", n)
 		}
 	})
 	t.Run("fewer replicas", func(t *testing.T) {
@@ -527,6 +559,21 @@ func replaceScaling(t *testing.T, name, after string) {
 			t.Fatalf("%d VMs left without any pod", vmsLeft(t, name))
 		}
 	}
+}
+
+func avoided(node *corev1.Node) bool {
+	return slices.ContainsFunc(node.Spec.Taints, func(t corev1.Taint) bool { return t.Key == outdatedTaint.Key })
+}
+
+// avoidedNodes is how many nodes of a pool have outdatedTaint.
+func avoidedNodes(t *testing.T, name string) (n int) {
+	t.Helper()
+	for i, e := range getNodePool(t, name).Status.VMs {
+		if !nodeGone(t, e.Name) && avoided(nodeOf(t, name, i)) {
+			n++
+		}
+	}
+	return n
 }
 
 func isCordoned(t *testing.T, name string) bool {
