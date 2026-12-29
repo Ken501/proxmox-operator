@@ -60,6 +60,14 @@ spec:
               VMTemplateSpec describes a Proxmox VM template that the operator builds from a
               distribution's cloud image.
             properties:
+              cpuType:
+                description: |-
+                  CPUType is the Proxmox CPU type of the template, for example `x86-64-v2-AES` or `host`. VMs get
+                  it unless their VMNodePool sets another. It counts for templates built from now on. When
+                  unset, Proxmox uses a basic model that much of today's software doesn't run on.
+                maxLength: 100
+                minLength: 1
+                type: string
               image:
                 description: |-
                   Image is the cloud image. Another checksum builds a new template, which replaces

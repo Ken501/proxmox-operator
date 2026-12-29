@@ -70,6 +70,7 @@ func TestConfigHash(t *testing.T) {
 			np.Spec.Placement.Weights = map[string]v1alpha1.NodeWeight{"pve1": 2}
 		}, true},
 		"tags":        {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.Tags = []string{"x"} }, true},
+		"pool's tags": {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.VM.Tags = []string{"x"} }, true},
 		"ISO storage": {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.ISOStorage = "x" }, true},
 	} {
 		np, cic := hashInput()

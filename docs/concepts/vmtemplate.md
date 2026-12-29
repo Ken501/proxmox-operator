@@ -13,6 +13,7 @@ spec:
   image:
     url: https://cloud-images.ubuntu.com/releases/noble/release-20261201/ubuntu-24.04-server-cloudimg-amd64.img
     checksum: sha256:<the 64 digits from the SHA256SUMS file next to the image>
+  cpuType: x86-64-v2-AES
   storage: local-lvm
   imageStorage: shared-nfs
 ```
@@ -66,6 +67,7 @@ VMTemplates, apply the chart's CRDs first: `helm upgrade` doesn't add them.
 | `image.format` | `qcow2` (default), `raw` or `vmdk`. Most cloud images are qcow2, also when they are called `.img` |
 | `storage` | storage for the template's disk. It can't be changed: create another VMTemplate |
 | `imageStorage` | storage for the download, with the content type `import` |
+| `cpuType` | the CPU type of VMs from this template, unless their VMNodePool sets another. Set it here or there, see [CPU type](vmnodepool.md#cpu-type). It counts for templates built from now on |
 | `nodes` | the Proxmox nodes that get a template. By default one node if `storage` is shared, and otherwise every node that has it |
 
 Use a URL that names a release. Behind a URL such as `.../current/...` the image changes, and then

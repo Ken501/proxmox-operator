@@ -52,15 +52,10 @@ func (c *Client) UploadISO(ctx context.Context, node, storage, filename string, 
 	}
 
 	path := storagePath(node, storage, "/upload")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url(path), &body)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", c.auth)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Content-Type", form.FormDataContentType())
 	var upid string
-	err = c.send(req, path, &upid)
+	err = c.send(ctx, func(u *url.URL) (bool, error) {
+		return c.request(ctx, u, http.MethodPost, path, "", bytes.NewReader(body.Bytes()), form.FormDataContentType(), &upid)
+	})
 	return upid, err
 }
 
