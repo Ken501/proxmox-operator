@@ -140,7 +140,8 @@ Ansible playbooks, run in order. Each is either `inline` YAML or a `configMapRef
 inventory has only the hosts of the run. Tasks run as root (`become` is on).
 
 The Job uses the image in the Helm value `hostConfigs.image`. A playbook can only use
-the collections in it; build your own image from it to add some.
+the collections in it; build your own image from it to add some. Another image for only one
+HostConfig goes into [`job.image`](#job).
 Next to it are `imagePullPolicy`, `imagePullSecrets` for a private registry, and `resources` for
 the Job's CPU and memory.
 
@@ -328,6 +329,23 @@ HostConfig's own `proxy` replaces it as a whole. Only hosts that join afterwards
 also when the login changes.
 
 The operator itself doesn't use this proxy.
+### `job`
+
+`job.image` is the Ansible image for this HostConfig, instead of the Helm value
+`hostConfigs.image`. Use it for an exception, such as collections that only a few hosts need, or
+an older Ansible for old hosts:
+
+```yaml
+job:
+  image: registry.example.com/ansible/network:1.4.0
+```
+
+- **It must be allowed.** The Helm value `hostConfigs.allowedImages` lists the images that
+  HostConfigs may choose. By default there are none, and the HostConfig says `ImageNotAllowed`.
+- **It needs** `ansible-playbook`, an OpenSSH client and a POSIX shell, like the default image.
+- **The pull policy, pull secrets, CPU and memory** in the Helm values apply to it too.
+- **Another image doesn't configure hosts again.** Hosts that are new, changed or failed get it
+  with their next run. To use it for all, [run it again](#how-a-run-works).
 
 ### `timeout`
 
@@ -372,7 +390,7 @@ sequenceDiagram
 
 A change to the spec, or to a Secret or ConfigMap it uses for files, playbooks or variables, configures
 every host again. Changes in ConfigMaps and Secrets are noticed within the operator's
-`resyncPeriod`. Changing only `ssh` or `timeout` doesn't start a run.
+`resyncPeriod`. Changing only `ssh`, `job` or `timeout` doesn't start a run.
 
 To run again without a change:
 
@@ -444,6 +462,7 @@ status:
 | `Ready` | False | `NodesNotReady` | hosts joined but their nodes aren't Ready |
 | `Ready` | False | `VMNodePoolNotFound`, `SecretNotFound`, `ConfigMapNotFound` | something the HostConfig names doesn't exist |
 | `Ready` | False | `SecretNotAllowed` | it names a Secret that the operator itself runs with, such as the Proxmox token |
+| `Ready` | False | `ImageNotAllowed` | the Helm value `hostConfigs.allowedImages` doesn't have its `job.image` |
 | `Ready` | False | `JoinNotPossible` | the cluster has no usable `kube-public/cluster-info`, a label or taint isn't valid, or `versions.kubernetes` can't be used |
 | `Ready` | False | `Paused` | it is [paused](../operations.md#pausing); the rest of the message says how it is otherwise |
 | `Ready` | Unknown | `RunError` | a Kubernetes API call failed; retried with backoff |

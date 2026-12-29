@@ -256,6 +256,57 @@ func TestHostConfigLifecycle(t *testing.T) {
 	}
 }
 
+func TestHostConfigImage(t *testing.T) {
+	const own = "example.com/ansible/network:1"
+	r := hostConfigReconciler()
+	hc := newHostConfig("own-image", func(s *v1alpha1.HostConfigSpec) { s.Job = &v1alpha1.JobSpec{Image: own} })
+	createSSHSecret(t, hc)
+	create(t, hc)
+	refused := func(when string) {
+		t.Helper()
+		got := runHostConfig(t, r, hc.Name)
+		if c := condition(t, got.Status.Conditions, "Ready"); c.Reason != v1alpha1.ReasonImageNotAllowed || !strings.Contains(c.Message, own) || got.Status.CurrentRun != nil {
+			t.Fatalf("%s: Ready = %s: %s, run %v; want %s and no run", when, c.Reason, c.Message, got.Status.CurrentRun, v1alpha1.ReasonImageNotAllowed)
+		}
+	}
+	image := func(job string) string {
+		t.Helper()
+		var j batchv1.Job
+		if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: testNamespace, Name: job}, &j); err != nil {
+			t.Fatal(err)
+		}
+		return j.Spec.Template.Spec.Containers[0].Image
+	}
+	refused("nothing allowed")
+	r.JobPod.AllowedImages = []string{"example.com/ansible/*"}
+	got := runHostConfig(t, r, hc.Name)
+	if got.Status.CurrentRun == nil {
+		t.Fatalf("no run with an allowed image: %+v", got.Status.Conditions)
+	}
+	if i := image(got.Status.CurrentRun.JobName); i != own {
+		t.Errorf("the Job has the image %s, want %s", i, own)
+	}
+	finishJob(t, got.Status.CurrentRun.JobName, "a ok\nb ok\n", true)
+	if got = runHostConfig(t, r, hc.Name); hostStates(got) != "a=Configured b=Configured" {
+		t.Fatalf("hosts: %s", hostStates(got))
+	}
+
+	// No longer allowed
+	r.JobPod.AllowedImages = nil
+	refused("taken from the list")
+
+	// The operator's image is always allowed, and another image configures nobody again
+	got = getHostConfig(t, hc.Name)
+	got.Spec.Job.Image = r.Image
+	if err := k8sClient.Update(context.Background(), got); err != nil {
+		t.Fatal(err)
+	}
+	got = runHostConfig(t, r, hc.Name)
+	if c := condition(t, got.Status.Conditions, "Ready"); c.Status != metav1.ConditionTrue || got.Status.Runs != 1 {
+		t.Errorf("Ready = %s: %s after %d runs, want True after 1", c.Reason, c.Message, got.Status.Runs)
+	}
+}
+
 func TestHostConfigRecreatesMissingJob(t *testing.T) {
 	r := hostConfigReconciler()
 	hc := newHostConfig("missing", nil)
@@ -714,6 +765,7 @@ func TestHostConfigValidation(t *testing.T) {
 			imagesFrom("a")(s)
 			s.KubeadmJoin.InstallPackages = ptr(false)
 		}, "images needs installPackages"},
+		{"image with a space", func(s *v1alpha1.HostConfigSpec) { s.Job = &v1alpha1.JobSpec{Image: "example.com/a b"} }, "image"},
 		{"template in address", func(s *v1alpha1.HostConfigSpec) { s.Hosts[0].Address = "{{ x }}" }, "address"},
 	}
 	for i, tt := range tests {

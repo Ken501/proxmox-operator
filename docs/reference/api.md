@@ -312,6 +312,7 @@ _Appears in:_
 | `variables` _object (keys:string, values:string)_ | Variables are passed to the playbooks as extra variables. They are stored in<br />plain text: use VariablesSecretRef for secrets. |  | Optional: \{\} <br /> |
 | `variablesSecretRef` _[KeyReference](#keyreference)_ | VariablesSecretRef selects a Secret key that holds a YAML or JSON document of<br />extra variables. They take precedence over Variables. |  | Optional: \{\} <br /> |
 | `kubeadmJoin` _[KubeadmJoin](#kubeadmjoin)_ | KubeadmJoin, when set, joins every host to the cluster the operator runs in with<br />`kubeadm join`, after the playbooks. Each host becomes a worker node named after<br />the host. |  | Optional: \{\} <br /> |
+| `job` _[JobSpec](#jobspec)_ | Job has settings of the Jobs that configure the hosts. |  | Optional: \{\} <br /> |
 | `timeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#duration-v1-meta)_ | Timeout bounds one run, including its retries. | 30m | Optional: \{\} <br /> |
 
 
@@ -415,6 +416,22 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `pause` _string_ | Pause is the image of the container that keeps a pod's network, for example<br />`registry.example.com/pause:3.10.1`. The default is containerd's own, from registry.k8s.io. |  | MaxLength: 500 <br />Pattern: `^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$` <br />Optional: \{\} <br /> |
 | `mirrors` _[RegistryMirror](#registrymirror) array_ | Mirrors are asked first for the images of a registry. When a mirror doesn't have an image or<br />can't be reached, containerd asks the registry itself. |  | MaxItems: 50 <br />Optional: \{\} <br /> |
+
+
+#### JobSpec
+
+
+
+JobSpec are settings of a HostConfig's Jobs.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `image` _string_ | Image replaces the Ansible image of the operator's Helm values (`hostConfigs.image`),<br />for example for more collections. The Helm value `hostConfigs.allowedImages` must allow<br />it. Another image doesn't configure hosts again. |  | MaxLength: 512 <br />Pattern: `^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$` <br />Optional: \{\} <br /> |
 
 
 #### KeyReference

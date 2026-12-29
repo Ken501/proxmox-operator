@@ -172,6 +172,18 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              job:
+                description: Job has settings of the Jobs that configure the hosts.
+                properties:
+                  image:
+                    description: |-
+                      Image replaces the Ansible image of the operator's Helm values (`hostConfigs.image`),
+                      for example for more collections. The Helm value `hostConfigs.allowedImages` must allow
+                      it. Another image doesn't configure hosts again.
+                    maxLength: 512
+                    pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$
+                    type: string
+                type: object
               kubeadmJoin:
                 description: |-
                   KubeadmJoin, when set, joins every host to the cluster the operator runs in with

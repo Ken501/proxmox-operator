@@ -56,6 +56,7 @@ const (
 	ReasonSecretNotFound          = "SecretNotFound"
 	ReasonSecretNotAllowed        = "SecretNotAllowed"
 	ReasonConfigMapNotFound       = "ConfigMapNotFound"
+	ReasonImageNotAllowed         = "ImageNotAllowed"
 	ReasonJoinNotPossible         = "JoinNotPossible"
 	ReasonWaitingForHosts         = "WaitingForHosts"
 	ReasonRunning                 = "Running"

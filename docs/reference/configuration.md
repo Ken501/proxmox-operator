@@ -17,6 +17,7 @@ would change it. To see those of a published version:
 | `proxmox.pool` | `proxmox-operator` | resource pool the operator creates its VMs in, and the only place it looks for them |
 | `proxmox.vmidRange` | `""` | VMIDs for new VMs, `MIN-MAX` (for example `8000-8999`); empty uses Proxmox's next free VMID |
 | `hostConfigs.image` | `docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15` | Ansible image of the Jobs that run [HostConfigs](../concepts/hostconfig.md); it needs `ansible-playbook`, an OpenSSH client and a POSIX shell |
+| `hostConfigs.allowedImages` | `[]` | other images that a HostConfig may choose with [`job.image`](../concepts/hostconfig.md#job). An entry that ends in `*` allows all images that begin so |
 | `hostConfigs.imagePullPolicy` | `IfNotPresent` | when nodes download that image: `IfNotPresent`, `Always` or `Never` |
 | `hostConfigs.imagePullSecrets` | `[]` | Secrets in the operator's namespace with the login of a private registry, for that image |
 | `hostConfigs.resources` | `{}` | CPU and memory of those Jobs. See [How many VMs](../operations.md#how-many-vms) for what they need |
@@ -125,7 +126,7 @@ nodeSelector:
 | `--kubernetes-packages` | `{}` | see `hostConfigs.kubernetesPackages`, as JSON |
 | `--proxy` | `{}` | see `hostConfigs.proxy`, as JSON |
 | `--images` | `{}` | see `hostConfigs.images`, as JSON |
-| `--job-pod` | `{}` | JSON object with the `imagePullPolicy`, `imagePullSecrets` and `resources` of HostConfig Jobs |
+| `--job-pod` | `{}` | JSON object with the `imagePullPolicy`, `imagePullSecrets`, `resources` and `allowedImages` of HostConfig Jobs |
 | `--job-scheduling` | `{}` | JSON object with the `nodeSelector` and `tolerations` of HostConfig Jobs; the chart passes its own |
 | `--notifications-type` | `discord` | see `notifications.type` |
 | `--notifications-events` | `failures` | see `notifications.events` |
