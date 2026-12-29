@@ -612,6 +612,11 @@ spec:
                   more when pending pods needed them.
                 format: int32
                 type: integer
+              emptiedProxmoxNodes:
+                description: |-
+                  EmptiedProxmoxNodes is the value of the annotation `pvekit.dev/proxmox-maintenance` once
+                  the pool has no VM on the Proxmox nodes it names.
+                type: string
               extraVMs:
                 description: ExtraVMs is 1 while the pool has, or gets, one VM more
                   to replace an outdated one.
@@ -881,6 +886,7 @@ spec:
                         - Template
                         - Versions
                         - Requested
+                        - Maintenance
                         type: string
                       type: array
                       x-kubernetes-list-type: set

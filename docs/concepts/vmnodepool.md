@@ -357,6 +357,7 @@ workers   ubuntu   3          3     3       2          12d
 | `Template` | the template it was cloned from is gone, has another name now, or was built again by a [VMTemplate](vmtemplate.md) |
 | `Versions` | its Kubernetes node has another version of Kubernetes or containerd than [`kubeadmJoin.versions`](hostconfig.md#versions) of the HostConfig sets |
 | `Requested` | nothing: the annotation [`pvekit.dev/replace`](#replacing-one-vm) names the VM. It isn't counted in `OUTDATED` |
+| `Maintenance` | nothing: its Proxmox node [is to be emptied](#emptying-a-proxmox-node). It isn't counted in `OUTDATED` |
 
 - **Not counted:** `replicas`, `placement`, names, labels, taints, Proxmox tags and the ISO
   storage. They don't make another VM.
@@ -886,6 +887,41 @@ The condition `RepairingVMs` says what the operator does or waits for. `unhealth
 `proxmox_operator_vm_repairs_total`. To look into a broken VM yourself first, cordon its node or
 [pause](../operations.md#pausing) the pool.
 
+## Emptying a Proxmox node
+
+Before you update or shut down a Proxmox node, let the operator move its VMs away. Name the node in an annotation of all
+VMNodePools, with commas between several:
+
+```bash
+kubectl annotate vmnodepool --all pvekit.dev/proxmox-maintenance=pve1
+```
+
+The pools then create no VMs on `pve1`, and replace those that are there, [one at a time](#replacing-them): a new VM comes up on another
+Proxmox node, the pods move, and the old VM is deleted. Wait until every pool is done:
+
+```bash
+kubectl wait vmnodepool --all --for=jsonpath='{.status.emptiedProxmoxNodes}'=pve1 --timeout=2h
+```
+
+The value must be the same as in the annotation. Afterwards, take the annotation away:
+
+```bash
+kubectl annotate vmnodepool --all pvekit.dev/proxmox-maintenance-
+```
+
+The condition `EmptyingProxmoxNodes` says which VMs are left, and why if they can't go.
+
+- **It is a request, like [replacing one VM](#replacing-one-vm):** it also works with `disruption.outdated: Keep`, and
+  `disruption.budgets` don't apply. `pvekit.dev/do-not-disrupt`, PodDisruptionBudgets and `emptyDir` volumes hold a VM as they do there.
+- **The other nodes need room.** VMs stay while `placement` or `limits` allow no VM elsewhere, for example with
+  `placement.nodes: [pve1]`.
+- **Only the VMs of VMNodePools move.** Others on the Proxmox node are up to you, and so is a [VMTemplate](vmtemplate.md) that is being
+  built there.
+- **Templates stay where they are.** If only `pve1` has the template, no pool can create VMs while it is off, and nothing can
+  be replaced: put one on each node first.
+- **A VMNodePool that you create later** needs the annotation as well.
+- **The VMs don't move back** by themselves. New ones are spread over all nodes again.
+
 ## Proxmox nodes that fail
 
 When a Proxmox node goes offline, the pool waits for it: its VMs count as before, so nothing takes their place. With `failover`,
@@ -1060,6 +1096,9 @@ the pool's totals, which `limits` are checked against.
 | `FailingOver` | False | `Waiting` | VMs of an offline Proxmox node stay for now; the message says why |
 | `FailingOver` | False | `Healthy` | no Proxmox node with VMs of the pool is offline |
 | `FailingOver` | Unknown | `ReadError` | nodes couldn't be read |
+| `EmptyingProxmoxNodes` | True | `Emptying` | the pool has VMs on [Proxmox nodes under maintenance](#emptying-a-proxmox-node); the message says which, and why they stay |
+| `EmptyingProxmoxNodes` | False | `Empty` | it has none there any more |
+| `EmptyingProxmoxNodes` | False | `NodeNotFound` | the annotation names a Proxmox node that doesn't exist |
 | `RepairingVMs` | True | `Repairing` | an unhealthy VM is being restarted or replaced |
 | `RepairingVMs` | False | `Waiting` | unhealthy VMs stay for now; the message says why |
 | `RepairingVMs` | False | `Healthy` | all VMs are healthy |
@@ -1068,7 +1107,8 @@ the pool's totals, which `limits` are checked against.
 
 `ScalingForPendingPods` only exists with `scaling.pendingPods`, `ReplacingOutdated` only with
 `disruption.outdated: Replace` or while [a VM is to be replaced](#replacing-one-vm), `RepairingVMs` only with `repair`,
-`FailingOver` only with `failover`, and `OutOfRoom` only while it is true.
+`FailingOver` only with `failover`, `EmptyingProxmoxNodes` only with the annotation `pvekit.dev/proxmox-maintenance`, and
+`OutOfRoom` only while it is true.
 
 A message names the first ten VMs at most and says how many more there are. `status.vms` has
 the `message` of each VM.

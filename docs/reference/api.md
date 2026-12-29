@@ -660,7 +660,7 @@ OutdatedReason is what a VM was built from that has changed since, or why else i
 replaced.
 
 _Validation:_
-- Enum: [Configuration Template Versions Requested]
+- Enum: [Configuration Template Versions Requested Maintenance]
 
 _Appears in:_
 - [VMStatus](#vmstatus)
@@ -671,6 +671,7 @@ _Appears in:_
 | `Template` | OutdatedTemplate means new VMs are cloned from another template.<br /> |
 | `Versions` | OutdatedVersions means the Kubernetes node has other versions than the HostConfig's<br />`kubeadmJoin.versions`.<br /> |
 | `Requested` | OutdatedRequested means the VMNodePool's annotation `pvekit.dev/replace` names the VM.<br /> |
+| `Maintenance` | OutdatedMaintenance means the VMNodePool's annotation `pvekit.dev/proxmox-maintenance`<br />names the VM's Proxmox node.<br /> |
 
 
 #### Placement
@@ -1061,6 +1062,7 @@ _Appears in:_
 | `outdatedVMs` _integer_ | OutdatedVMs is the number of VMs that were built from an older configuration or template. |  | Optional: \{\} <br /> |
 | `nodeVersions` _[PoolNodeVersions](#poolnodeversions)_ | NodeVersions are the versions that new Kubernetes nodes of the pool get, when the<br />HostConfig sets them. |  | Optional: \{\} <br /> |
 | `extraVMs` _integer_ | ExtraVMs is 1 while the pool has, or gets, one VM more to replace an outdated one. |  | Optional: \{\} <br /> |
+| `emptiedProxmoxNodes` _string_ | EmptiedProxmoxNodes is the value of the annotation `pvekit.dev/proxmox-maintenance` once<br />the pool has no VM on the Proxmox nodes it names. |  | Optional: \{\} <br /> |
 | `desiredReplicas` _integer_ | DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or<br />more when pending pods needed them. |  | Optional: \{\} <br /> |
 | `plannedVMs` _[PlannedVMs](#plannedvms) array_ | PlannedVMs are the VMs to create for pending pods, when Scaling has Sizes. |  | Optional: \{\} <br /> |
 | `resources` _[PoolResources](#poolresources)_ | Resources are the resources the pool's VMs have in total; Limits are checked<br />against them. |  | Optional: \{\} <br /> |
@@ -1166,7 +1168,7 @@ _Appears in:_
 | `lostSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | LostSince is since when the VM's Proxmox node has been offline and its Kubernetes node not<br />Ready, in pools with Failover. |  | Optional: \{\} <br /> |
 | `unhealthySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnhealthySince is since when the VM has been unhealthy, in pools with Repair. |  | Optional: \{\} <br /> |
 | `restartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | RestartedAt is when the operator last restarted the VM because it was unhealthy. It is<br />forgotten when the VM has been well an hour later. |  | Optional: \{\} <br /> |
-| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. Disruption.Outdated says what happens to it.<br />A VM that is `Requested` is replaced in any case. |  | Enum: [Configuration Template Versions Requested] <br />Optional: \{\} <br /> |
+| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. Disruption.Outdated says what happens to it.<br />A VM that is `Requested` is replaced in any case. |  | Enum: [Configuration Template Versions Requested Maintenance] <br />Optional: \{\} <br /> |
 | `message` _string_ | Message explains the phase, for example why the VM failed. |  | Optional: \{\} <br /> |
 
 

@@ -47,6 +47,7 @@ func (p *pass) watch(ctx context.Context, base *v1alpha1.VMNodePool) (ctrl.Resul
 		p.problem = &c
 	} else {
 		p.look(ctx)
+		p.maintenance()
 	}
 	ready := p.readyCondition()
 	if p.deleting {

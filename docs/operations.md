@@ -393,7 +393,10 @@ Pausing a VMNodePool doesn't pause its HostConfig, or the other way round. The a
 `ProxmoxOperatorResourceNotReady` ignores paused resources, and a paused VMNodePool sends no
 warnings about VMs that fail or are deleted.
 
-To stop every change of every resource, for example during Proxmox maintenance, stop the operator:
+Before you update or shut down a single Proxmox node, let the operator
+[move its VMs away](concepts/vmnodepool.md#emptying-a-proxmox-node). It has to run for that.
+
+To stop every change of every resource, for example while all of Proxmox is being worked on, stop the operator:
 
 ```bash
 kubectl -n proxmox-operator scale deploy/proxmox-operator --replicas=0

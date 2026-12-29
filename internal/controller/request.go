@@ -18,7 +18,12 @@ const cordonedAnnotation = "pvekit.dev/cordoned-before"
 
 // toReplace returns the names in a node pool's ReplaceAnnotation.
 func toReplace(np *v1alpha1.VMNodePool) []string {
-	return strings.FieldsFunc(np.Annotations[v1alpha1.ReplaceAnnotation], func(r rune) bool {
+	return splitNames(np.Annotations[v1alpha1.ReplaceAnnotation])
+}
+
+// splitNames returns the names in the value of an annotation.
+func splitNames(value string) []string {
+	return strings.FieldsFunc(value, func(r rune) bool {
 		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
 	})
 }
@@ -62,8 +67,8 @@ func (r *VMNodePoolReconciler) forgetReplaced(ctx context.Context, np *v1alpha1.
 	return nil
 }
 
-// markRequested records in the status which VMs are to be replaced because of
-// ReplaceAnnotation. VMs that are being deleted keep the mark, for freesName.
+// markRequested records in the status which VMs are to be replaced because of ReplaceAnnotation or
+// MaintenanceAnnotation. VMs that are being deleted keep the mark, for freesName.
 func (p *pass) markRequested() {
 	names := toReplace(p.nodePool)
 	for i := range p.nodePool.Status.VMs {
@@ -71,20 +76,30 @@ func (p *pass) markRequested() {
 		if e.Phase == v1alpha1.VMPhaseDeleting {
 			continue
 		}
-		want := slices.ContainsFunc(names, func(name string) bool { return named(e, name) })
-		if want == requested(e) {
-			continue
-		}
-		if want {
-			e.Outdated = append(e.Outdated, v1alpha1.OutdatedRequested)
-		} else {
-			e.Outdated = slices.DeleteFunc(e.Outdated, func(r v1alpha1.OutdatedReason) bool { return r == v1alpha1.OutdatedRequested })
-		}
+		mark(e, v1alpha1.OutdatedRequested, slices.ContainsFunc(names, func(name string) bool { return named(e, name) }))
+		mark(e, v1alpha1.OutdatedMaintenance, inMaintenance(p.nodePool, e.Node))
 	}
 }
 
+// mark adds a reason to those why a VM is to be replaced, or removes it.
+func mark(e *v1alpha1.VMStatus, reason v1alpha1.OutdatedReason, on bool) {
+	switch {
+	case on == slices.Contains(e.Outdated, reason):
+	case on:
+		e.Outdated = append(e.Outdated, reason)
+	default:
+		e.Outdated = slices.DeleteFunc(e.Outdated, func(r v1alpha1.OutdatedReason) bool { return r == reason })
+	}
+}
+
+// isRequest reports whether a reason is that somebody asked for it, and not a change.
+func isRequest(r v1alpha1.OutdatedReason) bool {
+	return r == v1alpha1.OutdatedRequested || r == v1alpha1.OutdatedMaintenance
+}
+
+// requested reports whether somebody asked to replace a VM, by its name or its Proxmox node.
 func requested(e *v1alpha1.VMStatus) bool {
-	return slices.Contains(e.Outdated, v1alpha1.OutdatedRequested)
+	return slices.ContainsFunc(e.Outdated, isRequest)
 }
 
 // askedAndBroken reports whether somebody asked to replace a VM whose node doesn't work. Its pods
@@ -95,7 +110,7 @@ func askedAndBroken(o old) bool {
 
 // isOld reports whether something a VM was built from has changed.
 func isOld(e *v1alpha1.VMStatus) bool {
-	return slices.ContainsFunc(e.Outdated, func(r v1alpha1.OutdatedReason) bool { return r != v1alpha1.OutdatedRequested })
+	return slices.ContainsFunc(e.Outdated, func(r v1alpha1.OutdatedReason) bool { return !isRequest(r) })
 }
 
 // mustGo reports whether a VM is to be replaced: because somebody asked for it, or because it is

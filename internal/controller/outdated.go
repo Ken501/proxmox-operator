@@ -76,7 +76,7 @@ func (p *pass) markOutdated(ctx context.Context) {
 		}
 		values := descriptionValues(obs.cfg["description"])
 		hash, madeWith := values[v1alpha1.ConfigHashAnnotation], values[descHashKey]
-		asked := requested(e)
+		asked := slices.DeleteFunc(slices.Clone(e.Outdated), func(r v1alpha1.OutdatedReason) bool { return !isRequest(r) })
 		e.Outdated = nil
 		if hash != "" && (madeWith == "" || madeWith == keyID(key)) && !slices.Contains(hashes, hash) {
 			e.Outdated = append(e.Outdated, v1alpha1.OutdatedConfiguration)
@@ -87,9 +87,7 @@ func (p *pass) markOutdated(ctx context.Context) {
 		if other {
 			e.Outdated = append(e.Outdated, v1alpha1.OutdatedVersions)
 		}
-		if asked {
-			e.Outdated = append(e.Outdated, v1alpha1.OutdatedRequested)
-		}
+		e.Outdated = append(e.Outdated, asked...)
 	}
 }
 

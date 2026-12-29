@@ -47,6 +47,10 @@ func (p *pass) withRoom(s surroundings, size vmSize) ([]proxmox.Resource, error)
 		if !online(p.nodes, node.Node) || len(where.Nodes) > 0 && !slices.Contains(where.Nodes, node.Node) {
 			continue
 		}
+		if inMaintenance(p.nodePool, node.Node) {
+			why = append(why, node.Node+": it is under maintenance")
+			continue
+		}
 		if msg := p.noRoom(node, s, size); msg != "" {
 			why = append(why, node.Node+": "+msg)
 			continue

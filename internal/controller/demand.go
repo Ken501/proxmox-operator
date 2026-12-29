@@ -470,7 +470,7 @@ func freePlaces(np *v1alpha1.VMNodePool, nodes []proxmox.Resource) int64 {
 	}
 	free := int64(0)
 	for _, n := range nodes {
-		if online(nodes, n.Node) && (len(where.Nodes) == 0 || slices.Contains(where.Nodes, n.Node)) {
+		if online(nodes, n.Node) && !inMaintenance(np, n.Node) && (len(where.Nodes) == 0 || slices.Contains(where.Nodes, n.Node)) {
 			free += max(0, int64(*where.MaxVMsPerNode)-int64(vmsOn(np, n.Node)))
 		}
 	}
