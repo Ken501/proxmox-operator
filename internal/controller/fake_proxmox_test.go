@@ -76,6 +76,7 @@ type fakeVM struct {
 	pool     string
 	running  bool
 	template bool
+	haState  string
 	// hidden VMs exist but the token can't see them, like VMs of other users.
 	hidden bool
 	// clonePool is the pool a clone in flight joins when it finishes.
@@ -209,7 +210,7 @@ func (f *fakeProxmox) Resources(_ context.Context, typ proxmox.ResourceType) ([]
 			if v.template {
 				tpl = 1
 			}
-			out = append(out, proxmox.Resource{ID: fmt.Sprintf("qemu/%d", id), Type: "qemu", Node: v.node, VMID: proxmox.Int(id),
+			out = append(out, proxmox.Resource{ID: fmt.Sprintf("qemu/%d", id), Type: "qemu", Node: v.node, VMID: proxmox.Int(id), HAState: v.haState,
 				Name: v.cfg["name"], Template: tpl, Pool: v.pool, Status: status, Tags: v.cfg["tags"]})
 		}
 		return append(out, f.extra...), nil

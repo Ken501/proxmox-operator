@@ -218,6 +218,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, errors.Join(err, r.patchStatus(ctx, &nodePool, base))
 	}
 	p.sync(ctx)
+	p.failover(ctx)     // before anything counts the VMs
 	p.markOutdated(ctx) // before anything is decided by it
 	p.demand(ctx)
 	p.repair(ctx)

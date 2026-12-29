@@ -130,6 +130,16 @@ func TestVMNodePoolValidation(t *testing.T) {
 			wantErr: "spec.repair.after",
 		},
 		{
+			name:    "failover.after is too short",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Failover = &v1alpha1.Failover{After: "30s"} },
+			wantErr: "must be at least 1m",
+		},
+		{
+			name:    "failover.maxNodes",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Failover = &v1alpha1.Failover{MaxNodes: -1} },
+			wantErr: "spec.failover.maxNodes",
+		},
+		{
 			name:    "repair.maxUnhealthy",
 			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Repair = &v1alpha1.Repair{MaxUnhealthy: "half"} },
 			wantErr: "spec.repair.maxUnhealthy",

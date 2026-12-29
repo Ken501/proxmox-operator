@@ -238,6 +238,9 @@ func (p *pass) sync(ctx context.Context) {
 		}
 		if why, ok := p.offline[int(e.VMID)]; ok {
 			// It keeps its phase: the VM may still run, or come back with its node.
+			if e.Phase == v1alpha1.VMPhaseDeleting {
+				why += ", the VM is deleted when it's back"
+			}
 			e.Message = why
 			kept = append(kept, e)
 			continue
@@ -1321,7 +1324,7 @@ func (p *pass) readyCondition() metav1.Condition {
 	}
 	desired := wanted(p.nodePool)
 	active := activeVMs(vms)
-	ready, deletingCount := 0, len(vms)-len(active)
+	ready, deletingCount := 0, p.leavingVMs()
 	var failed, waiting, offline []string
 	for _, i := range active {
 		if _, ok := p.offline[int(vms[i].VMID)]; ok {
@@ -1341,6 +1344,9 @@ func (p *pass) readyCondition() metav1.Condition {
 	}
 	failed = append(failed, p.failures...)
 	summary := fmt.Sprintf("%d/%d VMs ready", ready, desired)
+	if n := len(vms) - len(active) - deletingCount; n > 0 {
+		summary += fmt.Sprintf(", and %d to delete when their Proxmox node is back", n)
+	}
 	switch {
 	case len(failed) > 0:
 		return notReady(v1alpha1.ReasonVMFailed, "%s; %s", summary, list(failed, "; "))

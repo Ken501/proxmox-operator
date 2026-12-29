@@ -110,8 +110,8 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 	if len(active) > wanted(np) {
 		return waiting("%d outdated VM(s) stay for now: the pool has more VMs than it should", outdated)
 	}
-	if len(active) < len(vms) {
-		return working("%d outdated VM(s) left; waiting until %d VM(s) are deleted", outdated, len(vms)-len(active))
+	if n := p.leavingVMs(); n > 0 {
+		return working("%d outdated VM(s) left; waiting until %d VM(s) are deleted", outdated, n)
 	}
 
 	var nodes corev1.NodeList
@@ -347,7 +347,8 @@ func (p *pass) haveRoom(ctx context.Context, from *corev1.Node, pods []*corev1.P
 // VM gets.
 func (p *pass) freesName() bool {
 	return replacesOutdated(p.nodePool) && slices.ContainsFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool {
-		return e.Phase == v1alpha1.VMPhaseDeleting && len(e.Outdated) > 0 && slices.Contains(p.nodePool.Spec.VMNames, e.Name)
+		_, offline := p.offline[int(e.VMID)] // that may take days
+		return e.Phase == v1alpha1.VMPhaseDeleting && len(e.Outdated) > 0 && !offline && slices.Contains(p.nodePool.Spec.VMNames, e.Name)
 	})
 }
 

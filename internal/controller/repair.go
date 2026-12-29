@@ -132,8 +132,8 @@ func (p *pass) repairNext(ctx context.Context) metav1.Condition {
 		p.recheckIn(time.Minute)
 		may = append(may, sick{e, why})
 	}
-	if len(active) < len(vms) {
-		underway = fmt.Sprintf("%d VM(s) are being deleted", len(vms)-len(active))
+	if n := p.leavingVMs(); n > 0 {
+		underway = fmt.Sprintf("%d VM(s) are being deleted", n)
 	}
 	most := budgetNodes(maxUnhealthy(np), len(active))
 	switch {
