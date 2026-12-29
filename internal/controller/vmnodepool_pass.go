@@ -1068,9 +1068,20 @@ func (p *pass) storageBusy(ctx context.Context, vmid int, disks map[string][]str
 	p.mu.Unlock()
 	for id, upid := range others {
 		// A task Proxmox can't tell about holds up nothing: its node may be gone for good.
-		if ts, err := p.Proxmox.TaskStatus(ctx, upid); err == nil && !ts.Done() {
+		ts, err := p.Proxmox.TaskStatus(ctx, upid)
+		if err != nil {
+			continue
+		}
+		if !ts.Done() {
 			return id, true
 		}
+		// Don't ask again for each VM that is still to be deleted.
+		p.mu.Lock()
+		if d, ok := p.destroys[id]; ok && d.upid == upid {
+			d.disks = nil
+			p.destroys[id] = d
+		}
+		p.mu.Unlock()
 	}
 	return 0, false
 }
