@@ -208,6 +208,15 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 		if msg := p.notUp(vms, active, nodeOf, len(nodes.Items) > 0); msg != "" {
 			return waiting("%d VM(s) to replace stay for now: %s", outdated, msg)
 		}
+		var why []string
+		for _, o := range may {
+			if _, err := p.podsToMove(ctx, o); err != nil {
+				why = append(why, fmt.Sprintf("%s: %v", o.vm.Name, err))
+			}
+		}
+		if len(why) == len(may) { // a new VM would only stand idle
+			return waiting("%d VM(s) to replace stay for now: %s", outdated, list(append(why, stay...), "; "))
+		}
 		np.Status.ExtraVMs = 1 // withoutExtra takes it back when limits or room don't allow it
 		return working("%d VM(s) to replace left; creating a new one", outdated)
 	}
@@ -317,9 +326,25 @@ func (p *pass) notUp(vms []v1alpha1.VMStatus, active []int, nodeOf func(*v1alpha
 // mayEmpty returns why the pods on a node can't leave it, nil when they can. Whether each finds
 // a place is up to the scheduler: there is a new node for them.
 func (p *pass) mayEmpty(ctx context.Context, o old) error {
+	move, err := p.podsToMove(ctx, o)
+	if err != nil {
+		return err
+	}
+	if err := p.haveRoom(ctx, o.node, move); err != nil {
+		return err
+	}
+	return p.mayEvict(ctx, move)
+}
+
+// podsToMove returns the pods that leave a VM's node before the VM is replaced, or why one of them
+// must stay, wherever there is room.
+func (p *pass) podsToMove(ctx context.Context, o old) ([]*corev1.Pod, error) {
+	if o.node == nil || askedAndBroken(o) {
+		return nil, nil
+	}
 	var pods corev1.PodList
 	if err := p.Reader.List(ctx, &pods, client.MatchingFields{"spec.nodeName": o.node.Name}); err != nil {
-		return err
+		return nil, err
 	}
 	var move []*corev1.Pod
 	for i := range pods.Items {
@@ -328,14 +353,11 @@ func (p *pass) mayEmpty(ctx context.Context, o old) error {
 			continue
 		}
 		if err := fit.Replaceable(pod, p.nodePool.Spec.Disruption.DeleteEmptyDirData); err != nil {
-			return fmt.Errorf("pod %s/%s: %w", pod.Namespace, pod.Name, err)
+			return nil, fmt.Errorf("pod %s/%s: %w", pod.Namespace, pod.Name, err)
 		}
 		move = append(move, pod)
 	}
-	if err := p.haveRoom(ctx, o.node, move); err != nil {
-		return err
-	}
-	return p.mayEvict(ctx, move)
+	return move, nil
 }
 
 // haveRoom returns which of the pods has no room on the other nodes, nil when all have. Pods

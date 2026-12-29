@@ -73,7 +73,10 @@ func TestMove(t *testing.T) {
 		{"Job", []*corev1.Pod{moving("p", "1", "1Gi", func(p *corev1.Pod) { p.OwnerReferences[0].Kind = "Job" })}, []Target{place("x", "4", "8Gi")}, "start over"},
 		{"no requests", []*corev1.Pod{moving("p", "0", "0", nil)}, []Target{place("x", "0", "0")}, ""},
 		{"volume tied to its node", []*corev1.Pod{moving("p", "1", "1Gi", volume(corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "c"}}))}, []Target{place("x", "4", "8Gi")}, "no room"},
-		{"emptyDir", []*corev1.Pod{moving("p", "1", "1Gi", volume(corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}))}, []Target{place("x", "4", "8Gi")}, "is on the node"},
+		{"emptyDir", []*corev1.Pod{moving("p", "1", "1Gi", volume(corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}))}, []Target{place("x", "4", "8Gi")}, "disruption.deleteEmptyDirData allows"},
+		{"emptyDir and hostPath", []*corev1.Pod{moving("p", "1", "1Gi", func(p *corev1.Pod) {
+			p.Spec.Volumes = []corev1.Volume{{Name: "a", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}, {Name: "b", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/d"}}}}
+		})}, []Target{place("x", "4", "8Gi")}, "volume b is on the node"},
 		{"ephemeral volume", []*corev1.Pod{moving("p", "1", "1Gi", volume(corev1.VolumeSource{Ephemeral: &corev1.EphemeralVolumeSource{}}))}, []Target{place("x", "4", "8Gi")}, "would be deleted"},
 		{"hostPath", []*corev1.Pod{moving("p", "1", "1Gi", volume(corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/d"}}))}, []Target{place("x", "4", "8Gi")}, "is on the node"},
 	} {

@@ -378,6 +378,11 @@ at a time:
 2. It cordons the node of the oldest outdated VM and evicts its pods.
 3. When the pods are gone, it deletes the VM and goes on with the next one.
 
+A pod with an `emptyDir` volume, for example for `/tmp`, keeps its VM, because what is in the volume
+would be lost. `disruption.deleteEmptyDirData: true` lets such pods go. While no outdated VM can be
+emptied because of its pods, no new VM is created either. The condition `ReplacingOutdated` names the
+pod and the reason.
+
 To do that only at night, close the day with a budget:
 
 ```yaml
