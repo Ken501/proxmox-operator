@@ -96,9 +96,11 @@ func TestJudge(t *testing.T) {
 		})},
 		"soft taint": {shape: shape(func(s *Shape) { s.Taints = []corev1.Taint{{Key: "x", Effect: corev1.TaintEffectPreferNoSchedule}} }), pod: pod("1", "1Gi")},
 
-		"pod affinity": {shape: shape(), pod: pod("1", "1Gi", func(p *corev1.Pod) {
-			p.Spec.Affinity = &corev1.Affinity{PodAffinity: &corev1.PodAffinity{RequiredDuringSchedulingIgnoredDuringExecution: term}}
-		}), want: "pod affinity"},
+		"pod affinity over nodes": {shape: shape(), pod: pod("1", "1Gi", near("web"))},
+		"pod affinity over zones": {shape: shape(), pod: pod("1", "1Gi", near("web", func(t *corev1.PodAffinityTerm) { t.TopologyKey = corev1.LabelTopologyZone })), want: "pod affinity is only supported over"},
+		"pod affinity and spread": {shape: shape(), pod: pod("1", "1Gi", near("web"), func(p *corev1.Pod) {
+			p.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{{MaxSkew: 1, TopologyKey: corev1.LabelHostname, WhenUnsatisfiable: corev1.DoNotSchedule}}
+		}), want: "together with a topology spread"},
 		"apart by host": {shape: shape(), pod: pod("1", "1Gi", apart("a"))},
 		"apart from a DaemonSet": {shape: shape(func(s *Shape) {
 			ds := appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "agent"}}
@@ -215,7 +217,7 @@ func TestPack(t *testing.T) {
 		"too large for any VM":       {pods: many(1, "5", "1Gi"), most: 5, left: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if vms, left := Pack(node, tt.pods, nil, tt.coming, tt.most); vms != tt.vms || left != tt.left {
+			if vms, left := Pack(node, tt.pods, Ties{}, tt.coming, tt.most); vms != tt.vms || left != tt.left {
 				t.Errorf("Pack = %d VMs, %d left; want %d, %d", vms, left, tt.vms, tt.left)
 			}
 		})
@@ -231,7 +233,7 @@ func TestSplit(t *testing.T) {
 		pods = append(pods, pod(cpu, "1Gi", func(p *corev1.Pod) { p.Name = fmt.Sprint(i) }))
 	}
 	for coming, want := range []string{" 0 1 2 3", "0 1 2 3", "0 1 3 2", "0 1 2 3 "} {
-		in, out := Split(node, nil, pods, nil, coming)
+		in, out := Split(node, nil, pods, Ties{}, coming)
 		var got []string
 		for _, p := range in {
 			got = append(got, p.Name)
@@ -252,7 +254,7 @@ func TestSplit(t *testing.T) {
 func TestSplitFirst(t *testing.T) {
 	node := &corev1.Node{Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("8Gi"), corev1.ResourcePods: resource.MustParse("10")}}}
 	first, large, small := pod("2", "1Gi"), pod("3", "1Gi"), pod("1", "1Gi")
-	in, out := Split(node, []*corev1.Pod{first}, []*corev1.Pod{large, small}, nil, 1)
+	in, out := Split(node, []*corev1.Pod{first}, []*corev1.Pod{large, small}, Ties{}, 1)
 	if len(in) != 1 || in[0] != small || len(out) != 1 || out[0] != large {
 		t.Errorf("in = %v, out = %v; want the small one in and the large one out", in, out)
 	}
@@ -266,6 +268,6 @@ func BenchmarkPack(b *testing.B) {
 		pods = append(pods, pod(fmt.Sprintf("%dm", 100+i%900), "256Mi", func(p *corev1.Pod) { p.Name = fmt.Sprint(i) }))
 	}
 	for b.Loop() {
-		Pack(node, pods, nil, 0, 5000)
+		Pack(node, pods, Ties{}, 0, 5000)
 	}
 }

@@ -98,7 +98,7 @@ func TestSpread(t *testing.T) {
 				spreads[p] = s
 				pods = append(pods, p)
 			}
-			if vms, left := Pack(fresh, pods, spreads, tt.coming, 10); vms != tt.want || left != 0 {
+			if vms, left := Pack(fresh, pods, Ties{Spreads: spreads}, tt.coming, 10); vms != tt.want || left != 0 {
 				t.Errorf("Pack = %d VMs, %d left; want %d", vms, left, tt.want)
 			}
 			allowed := ""

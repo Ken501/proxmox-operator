@@ -175,7 +175,16 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	if err != nil {
 		return metav1.Condition{}, err
 	}
-	chosen, moved := assign(pools, rest, volumes, spreads, left)
+	places := takers(pools, rest, volumes, left)
+	rest = slices.DeleteFunc(rest, func(pod *corev1.Pod) bool { return len(places[pod]) == 0 })
+	groups, alone, err := fit.Join(rest, places, offers(pools), p.matching(ctx))
+	if err != nil {
+		return metav1.Condition{}, err
+	}
+	maps.Copy(left, alone)
+	rest = slices.DeleteFunc(rest, func(pod *corev1.Pod) bool { return alone[pod] != "" })
+	ties := fit.Ties{Spreads: spreads, Groups: groups}
+	chosen, moved := assign(pools, places, rest, ties)
 	for _, pod := range rest {
 		if c := chosen[pod]; c != nil && c.pool.Name == np.Name {
 			own, mine = c, append(mine, pod)
@@ -183,18 +192,18 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	}
 	p.outside = moved[np.Name]
 	if len(mine) > 0 {
-		if mine, err = p.withoutPlace(ctx, own, mine, volumes, spreads, left); err != nil {
+		if mine, err = p.withoutPlace(ctx, own, mine, volumes, ties, left); err != nil {
 			return metav1.Condition{}, err
 		}
 	}
 	var vms, without int
 	if len(mine) > 0 {
-		needed, _ := fit.Pack(own.node, mine, spreads, 0, own.coming)
+		needed, _ := fit.Pack(own.node, mine, ties, 0, own.coming)
 		own.coming -= p.wantFewer(own.coming - needed)
-		if vms, without = fit.Pack(own.node, mine, spreads, own.coming, own.room); vms > 0 && own.coming == 0 {
+		if vms, without = fit.Pack(own.node, mine, ties, own.coming, own.room); vms > 0 && own.coming == 0 {
 			// Whether a VM helped can only be told once all have arrived.
-			if mine = p.withoutTried(mine, left); len(mine) > 0 {
-				vms, without = fit.Pack(own.node, mine, spreads, own.coming, own.room)
+			if mine = p.withoutTried(mine, groups, left); len(mine) > 0 {
+				vms, without = fit.Pack(own.node, mine, ties, own.coming, own.room)
 			}
 		}
 	}
@@ -432,10 +441,28 @@ func room(np *v1alpha1.VMNodePool, nodes []proxmox.Resource) int {
 	return int(max(0, most))
 }
 
-// choose returns the first of the pools whose VMs a pod fits on, or why there is none.
-func choose(pools []*candidate, pod *corev1.Pod, volumes fit.Volumes) (*candidate, string) {
+// takers returns the pools whose VMs each pod fits on, by their place in pools. The pods that
+// fit on none go to left.
+func takers(pools []*candidate, pods []*corev1.Pod, volumes fit.Volumes, left map[*corev1.Pod]string) map[*corev1.Pod][]int {
+	// Pods that must share a VM need a pool that takes them all, so each of them is looked up.
+	all := slices.ContainsFunc(pods, fit.MustJoin)
+	places := make(map[*corev1.Pod][]int, len(pods))
+	for _, pod := range pods {
+		in, why := takersOf(pools, pod, volumes, all)
+		if len(in) == 0 {
+			left[pod] = why
+			continue
+		}
+		places[pod] = in
+	}
+	return places
+}
+
+// takersOf does that for one pod. Without all, it stops at the first pool that isn't full. The
+// text says why there is none.
+func takersOf(pools []*candidate, pod *corev1.Pod, volumes fit.Volumes, all bool) (in []int, _ string) {
 	var why []string
-	for _, c := range pools {
+	for i, c := range pools {
 		err := c.shape.Judge(c.node, pod, volumes)
 		switch {
 		case err != nil:
@@ -443,19 +470,30 @@ func choose(pools []*candidate, pod *corev1.Pod, volumes fit.Volumes) (*candidat
 		case c.room == 0 && c.coming == 0:
 			why = append(why, fmt.Sprintf("%s: its limits allow no more VMs", c.pool.Name))
 		default:
-			return c, ""
+			in = append(in, i)
+			if !all && !c.full {
+				return in, ""
+			}
 		}
 	}
 	if len(why) == 0 {
-		return nil, "no VMNodePool can add VMs now"
+		return in, "no VMNodePool can add VMs now"
 	}
-	return nil, list(why, "; ")
+	return in, list(why, "; ")
+}
+
+func offers(pools []*candidate) []fit.Offer {
+	out := make([]fit.Offer, len(pools))
+	for i, c := range pools {
+		out[i] = fit.Offer{Shape: c.shape, Node: c.node}
+	}
+	return out
 }
 
 // withoutPlace returns the pods that don't fit on the pool's nodes as they are now. When a
 // pod fits and waits all the same, the scheduler has a reason that the operator doesn't know,
 // and another VM of the same kind wouldn't help either. These pods go to left.
-func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Pod, volumes fit.Volumes, spreads fit.Spreads, left map[*corev1.Pod]string) ([]*corev1.Pod, error) {
+func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Pod, volumes fit.Volumes, ties fit.Ties, left map[*corev1.Pod]string) ([]*corev1.Pod, error) {
 	free, there := make([]*corev1.Node, len(c.ready)), make([][]corev1.Pod, len(c.ready))
 	errs := make([]error, len(c.ready))
 	inParallel(len(c.ready), func(i int) {
@@ -468,11 +506,11 @@ func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Po
 			return nil, fmt.Errorf("listing the pods on node %s: %w", c.ready[i].Name, err)
 		}
 	}
-	var without []*corev1.Pod
+	var without, placed []*corev1.Pod
 	for _, pod := range pods {
 		i := -1
 		for at, n := range free {
-			if c.shape.Judge(n, pod, volumes) == nil && fit.Apart(pod, there[at]) == nil && spreads.Allow(pod, n) {
+			if c.shape.Judge(n, pod, volumes) == nil && fit.Apart(pod, there[at]) == nil && ties.Spreads.Allow(pod, n) && ties.Groups.Allow(pod, there[at]) {
 				i = at
 				break
 			}
@@ -481,7 +519,12 @@ func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Po
 			without = append(without, pod)
 			continue
 		}
+		placed = append(placed, pod)
 		left[pod] = fmt.Sprintf("there is room for it on node %s, so another VM wouldn't help; see what the scheduler says", free[i].Name)
+	}
+	without, dropped := ties.Groups.Keep(without, placed)
+	for _, pod := range dropped {
+		left[pod] = "there is room on a node for a pod that it must run next to, so another VM wouldn't help; see what the scheduler says"
 	}
 	return without, nil
 }

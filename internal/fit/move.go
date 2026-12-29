@@ -38,6 +38,9 @@ func Movable(pod *corev1.Pod, emptyDir bool) error {
 	if len(antiAffinity(pod)) > 0 {
 		return errors.New("moving pods with required pod anti-affinity isn't supported")
 	}
+	if MustJoin(pod) {
+		return errors.New("moving pods with required pod affinity isn't supported")
+	}
 	if MustSpread(pod) {
 		return errors.New("moving pods with topology spread constraints with DoNotSchedule isn't supported")
 	}
