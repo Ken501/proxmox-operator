@@ -70,6 +70,8 @@ type Resource struct {
 	Template Int    `json:"template"`
 	Tags     string `json:"tags"`
 	Pool     string `json:"pool"`
+	// HAState is empty for guests that Proxmox HA doesn't manage.
+	HAState string `json:"hastate"`
 	// VMs, containers and nodes.
 	MaxCPU Int `json:"maxcpu"`
 	MaxMem Int `json:"maxmem"`

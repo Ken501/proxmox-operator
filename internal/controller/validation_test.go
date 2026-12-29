@@ -120,6 +120,31 @@ func TestVMNodePoolValidation(t *testing.T) {
 			wantErr: "spec.replicas",
 		},
 		{
+			name:    "repair too soon",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Repair = &v1alpha1.Repair{After: "30s"} },
+			wantErr: "must be at least 1m",
+		},
+		{
+			name:    "repair after no duration",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Repair = &v1alpha1.Repair{After: "soon"} },
+			wantErr: "spec.repair.after",
+		},
+		{
+			name:    "failover.after is too short",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Failover = &v1alpha1.Failover{After: "30s"} },
+			wantErr: "must be at least 1m",
+		},
+		{
+			name:    "failover.maxNodes",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Failover = &v1alpha1.Failover{MaxNodes: -1} },
+			wantErr: "spec.failover.maxNodes",
+		},
+		{
+			name:    "repair.maxUnhealthy",
+			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Repair = &v1alpha1.Repair{MaxUnhealthy: "half"} },
+			wantErr: "spec.repair.maxUnhealthy",
+		},
+		{
 			name:    "invalid consolidateAfter",
 			mutate:  func(s *v1alpha1.VMNodePoolSpec) { s.Disruption.ConsolidateAfter = "5 minutes" },
 			wantErr: "spec.disruption.consolidateAfter",
@@ -217,6 +242,7 @@ func TestVMNodePoolValidation(t *testing.T) {
 func TestVMNodePoolDefaults(t *testing.T) {
 	nodePool := validVMNodePool("defaults-vmnp", "any")
 	nodePool.Spec.VM.Cores = 0
+	nodePool.Spec.Repair = &v1alpha1.Repair{}
 	create(t, nodePool)
 
 	s := nodePool.Spec
@@ -228,6 +254,9 @@ func TestVMNodePoolDefaults(t *testing.T) {
 	}
 	if s.VM.StartOnBoot == nil || !*s.VM.StartOnBoot {
 		t.Errorf("vm.startOnBoot = %v, want true", s.VM.StartOnBoot)
+	}
+	if s.Repair == nil || s.Repair.After != "10m" || s.Repair.MaxUnhealthy != "40%" {
+		t.Errorf("repair = %+v, want 10m and 40%%", s.Repair)
 	}
 	if s.Disruption.ConsolidateAfter != "5m" {
 		t.Errorf("disruption.consolidateAfter = %q, want 5m", s.Disruption.ConsolidateAfter)

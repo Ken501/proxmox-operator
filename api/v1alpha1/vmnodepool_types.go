@@ -77,6 +77,17 @@ type VMNodePoolSpec struct {
 	// +kubebuilder:default={}
 	// +optional
 	Disruption Disruption `json:"disruption,omitempty"`
+
+	// Repair restarts VMs that stay unhealthy, and replaces them when that doesn't help. A VM is
+	// unhealthy while its Kubernetes node isn't Ready, or when it failed and has no node. Without
+	// this field, the operator only reports them.
+	// +optional
+	Repair *Repair `json:"repair,omitempty"`
+
+	// Failover replaces the VMs of a Proxmox node that is offline with new ones on other nodes. The old
+	// VMs are deleted when their node is back. Without this field, the pool waits for the node.
+	// +optional
+	Failover *Failover `json:"failover,omitempty"`
 }
 
 // CloudInitConfigReference names a CloudInitConfig.
@@ -242,6 +253,46 @@ type KubernetesNode struct {
 	// Taints are added to every node.
 	// +optional
 	Taints []corev1.Taint `json:"taints,omitempty"`
+}
+
+// Repair says when unhealthy VMs are repaired.
+type Repair struct {
+	// After is how long a VM must be unhealthy before it is restarted, and how long that may
+	// take to help before the VM is replaced. At least `1m`.
+	// +kubebuilder:default="10m"
+	// +kubebuilder:validation:Pattern=`^([0-9]{1,6}(s|m|h))+$`
+	// +kubebuilder:validation:MaxLength=20
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m')",message="must be at least 1m"
+	// +optional
+	After string `json:"after,omitempty"`
+
+	// MaxUnhealthy is how many VMs may be unhealthy at the same time for one to be repaired: a
+	// number, or a percentage of the pool's VMs, rounded up. With more, the cause is probably
+	// something else, such as the network, and the operator repairs none.
+	// +kubebuilder:default="40%"
+	// +kubebuilder:validation:Pattern=`^([0-9]{1,5}|[0-9]{1,2}%|100%)$`
+	// +optional
+	MaxUnhealthy string `json:"maxUnhealthy,omitempty"`
+}
+
+// Failover says when the VMs of a Proxmox node that is offline are replaced.
+type Failover struct {
+	// After is how long a VM's Proxmox node must be offline, and its Kubernetes node not Ready, before
+	// the VM is replaced. At least `1m`.
+	// +kubebuilder:default="10m"
+	// +kubebuilder:validation:Pattern=`^([0-9]{1,6}(s|m|h))+$`
+	// +kubebuilder:validation:MaxLength=20
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m')",message="must be at least 1m"
+	// +optional
+	After string `json:"after,omitempty"`
+
+	// MaxNodes is how many Proxmox nodes with VMs of the pool may be offline for their VMs to be
+	// replaced. With more, the cause is probably the network, and the operator waits.
+	// +kubebuilder:default=1
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000
+	// +optional
+	MaxNodes int32 `json:"maxNodes,omitempty"`
 }
 
 // Disruption controls when the operator removes VMs that aren't needed.
@@ -483,6 +534,20 @@ type VMStatus struct {
 	// +optional
 	UnderusedSince *metav1.Time `json:"underusedSince,omitempty"`
 
+	// LostSince is since when the VM's Proxmox node has been offline and its Kubernetes node not
+	// Ready, in pools with Failover.
+	// +optional
+	LostSince *metav1.Time `json:"lostSince,omitempty"`
+
+	// UnhealthySince is since when the VM has been unhealthy, in pools with Repair.
+	// +optional
+	UnhealthySince *metav1.Time `json:"unhealthySince,omitempty"`
+
+	// RestartedAt is when the operator last restarted the VM because it was unhealthy. It is
+	// forgotten when the VM has been well an hour later.
+	// +optional
+	RestartedAt *metav1.Time `json:"restartedAt,omitempty"`
+
 	// Outdated is what has changed since the VM was built. A new VM would be another one: its
 	// `Configuration` or its `Template` differs. Disruption.Outdated says what happens to it.
 	// A VM that is `Requested` is replaced in any case.
@@ -596,8 +661,9 @@ type VMNodePoolStatus struct {
 
 	// Conditions describe the pool's state. `Ready` is true when every VM is Ready
 	// and the pool has all the VMs it should have. `ScalingForPendingPods` says what
-	// Scaling does, `OutOfRoom` that no Proxmox node can take another VM, and
-	// `ReplacingOutdated` how far the replacement of outdated VMs is.
+	// Scaling does, `OutOfRoom` that no Proxmox node can take another VM,
+	// `ReplacingOutdated` how far the replacement of outdated VMs is, and `RepairingVMs`
+	// what is done about unhealthy ones.
 	// +listType=map
 	// +listMapKey=type
 	// +optional

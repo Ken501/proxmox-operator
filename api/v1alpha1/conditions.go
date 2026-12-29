@@ -23,6 +23,14 @@ const (
 	// ConditionReplacing is set on VMNodePools whose outdated VMs are replaced: True while the
 	// operator is at it, and otherwise the message says what it waits for.
 	ConditionReplacing = "ReplacingOutdated"
+
+	// ConditionRepairing is set on VMNodePools whose unhealthy VMs are repaired: True while the
+	// operator restarts or replaces one, and otherwise the message says what it waits for.
+	ConditionRepairing = "RepairingVMs"
+
+	// ConditionFailover is set on VMNodePools that replace the VMs of an offline Proxmox node: True
+	// while it does or the old VMs still wait for their node, and otherwise the message says why not.
+	ConditionFailover = "FailingOver"
 )
 
 // Condition reasons.
@@ -68,6 +76,9 @@ const (
 	ReasonReplacing               = "Replacing"
 	ReasonWaiting                 = "Waiting"
 	ReasonUpToDate                = "UpToDate"
+	ReasonRepairing               = "Repairing"
+	ReasonHealthy                 = "Healthy"
+	ReasonFailedOver              = "FailedOver"
 )
 
 // Finalizer keeps a VMNodePool until its VMs are deleted.
