@@ -70,6 +70,11 @@ spec:
             - {{ printf "--kubernetes-packages=%s" (dict "url" .url "key" .key | toJson) | quote }}
             {{- end }}
             {{- end }}
+            {{- with .Values.hostConfigs.proxy }}
+            {{- if or .url .noProxy .loginSecretName }}
+            - {{ printf "--proxy=%s" (dict "url" .url "noProxy" .noProxy "loginSecretRef" (dict "name" .loginSecretName) | toJson) | quote }}
+            {{- end }}
+            {{- end }}
             - --ansible-image={{ .Values.hostConfigs.image }}
             - {{ printf "--job-pod=%s" (pick .Values.hostConfigs "imagePullPolicy" "imagePullSecrets" "resources" | toJson) | quote }}
             - {{ printf "--job-scheduling=%s" (dict "nodeSelector" .Values.nodeSelector "tolerations" .Values.tolerations | toJson) | quote }}

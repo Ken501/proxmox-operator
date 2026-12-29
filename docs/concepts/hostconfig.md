@@ -168,6 +168,7 @@ after the playbooks. See [Joining the cluster](#joining-the-cluster).
 | `installPackages` | `true` | prepare the host and install containerd, kubeadm and kubelet (Debian and Ubuntu) |
 | `versions` | none | [which versions](#versions) `installPackages` installs |
 | `kubernetesPackages` | `pkgs.k8s.io` | [where](#kubernetespackages) `installPackages` gets kubeadm and kubelet from |
+| `proxy` | none | [HTTP proxy](#proxy) for the downloads of `installPackages` and the images that containerd pulls |
 | `labels` | none | labels of the nodes |
 | `ignorePreflightErrors` | none | kubeadm preflight checks that only warn |
 
@@ -262,6 +263,33 @@ a whole. Only hosts that join afterwards use it.
 
 Only the Kubernetes packages come from there. containerd comes from the distribution's servers, as the host's apt is
 configured.
+
+#### `proxy`
+
+For hosts that only reach the internet through an HTTP proxy:
+
+```yaml
+kubeadmJoin:
+  proxy:
+    url: http://proxy.example.com:3128
+    noProxy: [registry.example.com, .internal.example.com, 192.0.2.0/24]
+    loginSecretRef:
+      name: proxy-login
+```
+
+- apt, the download of the package key and containerd use it, for `http` and `https`. The settings stay on the host, so that later
+  updates and image pulls work too.
+- `noProxy` are names, domains, IP addresses and networks that hosts reach directly. The API server and the host itself always are.
+  apt only knows names and IPv4 addresses, so list a package mirror by its name.
+- `loginSecretRef` is a Secret in the operator's namespace with the keys `username` and `password`. On the hosts, only
+  root can read the files with the login. Don't put a login in `url`; the API refuses it.
+- `kubeadm join`, the kubelet and your playbooks don't use the proxy. Neither do pods: they need settings of their own.
+
+To use a proxy for all HostConfigs, set the Helm value [`hostConfigs.proxy`](../reference/configuration.md#helm-values). A
+HostConfig's own `proxy` replaces it as a whole. Only hosts that join afterwards use it: joined hosts keep what they have,
+also when the login changes.
+
+The operator itself doesn't use this proxy.
 
 ### `timeout`
 

@@ -92,6 +92,18 @@ hostConfigs:
     # -- The public key it is signed with (ASCII-armored). When empty, hosts get it from
     # Release.key in the repository, and trust whoever runs the server.
     key: ""
+  # HTTP proxy through which hosts that join download packages, and their containerd pulls images,
+  # unless their HostConfig says otherwise. The operator itself doesn't use it.
+  proxy:
+    # -- URL of the proxy, for example http://proxy.example.com:3128. Empty is no proxy. A change
+    # only affects hosts that join afterwards.
+    url: ""
+    # -- Names, domains (.example.com), IP addresses and networks (192.0.2.0/24) that hosts reach
+    # without the proxy. The API server is always one of them.
+    noProxy: []
+    # -- Secret in the operator's namespace with the keys username and password, for a proxy
+    # that needs a login.
+    loginSecretName: ""
 
 # New patch versions of Kubernetes, for HostConfigs with versions.kubernetes: Latest.
 kubernetesVersions:
