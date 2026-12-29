@@ -10,6 +10,7 @@ would change it. To see those of a published version:
 | Value | Default | Meaning |
 |---|---|---|
 | `proxmox.url` | required | URL of the Proxmox VE API, for example `https://pve.example.com:8006` |
+| `proxmox.fallbackURLs` | `[]` | other addresses of the same Proxmox cluster, for when that one [can't be used](../operations.md#when-a-proxmox-node-is-down) |
 | `proxmox.existingSecret` | required | Secret in the release namespace with the keys `tokenID` and `tokenSecret` |
 | `proxmox.caConfigMap` | `""` | ConfigMap whose `ca.crt` key holds the CA of the API's certificate |
 | `proxmox.insecureSkipVerify` | `false` | turn off TLS verification; the operator says so in its log at every start |
@@ -71,7 +72,7 @@ would change it. To see those of a published version:
 | `networkPolicy.enabled` | `false` | create [NetworkPolicies](../security.md#network) for the operator and the Jobs of HostConfigs |
 | `networkPolicy.kubernetesCIDRs` | `[]` | addresses of the control plane nodes; required when enabled |
 | `networkPolicy.kubernetesPort` | `6443` | port of the API server on them |
-| `networkPolicy.proxmoxCIDRs` | `[]` | addresses `proxmox.url` leads to; required when enabled |
+| `networkPolicy.proxmoxCIDRs` | `[]` | addresses that `proxmox.url` and `proxmox.fallbackURLs` lead to; required when enabled |
 | `networkPolicy.hostCIDRs` | `[]` | networks of the hosts that HostConfigs configure; when empty, the Jobs reach none |
 | `networkPolicy.hostPorts` | `[22]` | their SSH ports |
 | `networkPolicy.extraEgress`, `networkPolicy.extraJobEgress` | `[]` | more egress rules for the operator, and for the Jobs |

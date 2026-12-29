@@ -19,6 +19,7 @@ func TestVMNodePoolLog(t *testing.T) {
 	cic := readyConfig(t, pve, "log-config", nil)
 	nodePool := validVMNodePool("log", cic.Name)
 	nodePool.Spec.Replicas = ptr(int32(1))
+	nodePool.Spec.VM.CPUType = "host"
 	create(t, nodePool)
 
 	var info, debugLines []string

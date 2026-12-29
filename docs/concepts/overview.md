@@ -66,8 +66,8 @@ the operator creates:
 - is in the operator's **resource pool**, the only place its token can create or
   delete VMs;
 - is named after its node pool, `<node pool>-<5 random characters>`;
-- carries the Proxmox **tags** `pvekit`, the node pool's name and the CloudInitConfig's
-  tags, which also make it easy to find in the web UI;
+- carries the Proxmox **tags** `pvekit`, the node pool's name and the tags of the
+  CloudInitConfig and the node pool, which also make it easy to find in the web UI;
 - has a **description** naming the Kubernetes cluster (the UID of its `kube-system`
   namespace) and the VMNodePool that own it.
 

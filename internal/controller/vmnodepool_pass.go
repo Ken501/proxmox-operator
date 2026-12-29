@@ -769,6 +769,9 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 			fail("reading the VM's configuration", err)
 			return
 		}
+		if cfg["cpu"] == "" {
+			p.event(ctx, e, warning, "NoCPUType", "VM %s (VMID %d) gets Proxmox's basic CPU model, which much of today's software doesn't run on: neither vm.cpuType nor the template sets a type", e.Name, e.VMID)
+		}
 	}
 
 	// A VM that has run and is powered off is only started again: spec changes apply to
@@ -1002,7 +1005,7 @@ func (p *pass) hardware(e *v1alpha1.VMStatus, cfg proxmox.VMConfig) url.Values {
 		"cores":  {strconv.Itoa(int(size.cores))},
 		"memory": {strconv.FormatInt(size.mib, 10)},
 		"onboot": {boolParam(ptrValue(vm.StartOnBoot))},
-		"tags":   {strings.Join(append([]string{managedTag, p.nodePool.Name}, p.cic.Spec.Tags...), ";")},
+		"tags":   {strings.Join(vmTags(p.nodePool, p.cic), ";")},
 		"agent":  {"enabled=1"},
 	}
 	if vm.CPUType != "" {

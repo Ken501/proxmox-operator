@@ -341,6 +341,7 @@ func proxmoxConfigFromEnv() proxmox.Config {
 	insecure, _ := strconv.ParseBool(os.Getenv("PROXMOX_INSECURE_SKIP_VERIFY"))
 	return proxmox.Config{
 		URL:                os.Getenv("PROXMOX_URL"),
+		FallbackURLs:       strings.FieldsFunc(os.Getenv("PROXMOX_FALLBACK_URLS"), func(r rune) bool { return r == ',' }),
 		TokenID:            os.Getenv("PROXMOX_TOKEN_ID"),
 		TokenSecret:        os.Getenv("PROXMOX_TOKEN_SECRET"),
 		CAFile:             os.Getenv("PROXMOX_CA_FILE"),

@@ -25,6 +25,14 @@ type VMTemplateSpec struct {
 	// +kubebuilder:validation:MaxLength=100
 	ImageStorage string `json:"imageStorage"`
 
+	// CPUType is the Proxmox CPU type of the template, for example `x86-64-v2-AES` or `host`. VMs get
+	// it unless their VMNodePool sets another. It counts for templates built from now on. When
+	// unset, Proxmox uses a basic model that much of today's software doesn't run on.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=100
+	// +optional
+	CPUType string `json:"cpuType,omitempty"`
+
 	// Nodes are the Proxmox nodes that get a template. When unset, one node does if Storage is
 	// shared, and every node that has Storage does if it isn't.
 	// +kubebuilder:validation:MinItems=1
