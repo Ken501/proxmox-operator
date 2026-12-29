@@ -71,7 +71,7 @@ website: ## Build the documentation website into website/build/site. Needs Pytho
 
 .PHONY: test
 test: setup-envtest ## Run the tests against a local API server.
-	@$(ENVTEST_ASSETS); set -x; go test ./... -coverprofile cover.out
+	@$(ENVTEST_ASSETS); hack/test.sh
 
 .PHONY: e2e
 e2e: setup-envtest ## Run the end-to-end test against a real Proxmox (creates VMs; see docs/development.md).
