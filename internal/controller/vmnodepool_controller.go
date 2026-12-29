@@ -213,7 +213,9 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, errors.Join(err, r.patchStatus(ctx, &nodePool, base))
 	}
 	p.sync(ctx)
+	p.markOutdated(ctx) // before anything is decided by it
 	p.demand(ctx)
+	p.replaceOutdated(ctx)
 	p.scale(ctx)
 	p.afterScaling(ctx)
 	if deletes(nodePool.Status.VMs, base.Status.VMs) {
@@ -225,7 +227,6 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		base = nodePool.DeepCopy()
 	}
 	p.progress(ctx)
-	p.markOutdated(ctx)
 	p.labelNodes(ctx)
 	p.setConditions(configCond, p.readyCondition())
 

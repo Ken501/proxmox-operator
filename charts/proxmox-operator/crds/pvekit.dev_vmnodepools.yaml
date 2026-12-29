@@ -112,6 +112,7 @@ spec:
                             enum:
                             - Empty
                             - Underutilized
+                            - Outdated
                             type: string
                           maxItems: 5
                           type: array
@@ -167,6 +168,16 @@ spec:
                       DeleteEmptyDirData also lets pods with emptyDir volumes be moved off underused nodes. What
                       is in these volumes is lost then. Without it, such a pod keeps its node.
                     type: boolean
+                  outdated:
+                    default: Keep
+                    description: |-
+                      Outdated is what happens to VMs that were built from an older configuration or template:
+                      `Keep` leaves them, `Replace` replaces them one at a time. For that, the pool gets one VM
+                      more for a while, which Limits must allow.
+                    enum:
+                    - Keep
+                    - Replace
+                    type: string
                 type: object
               kubernetes:
                 description: |-
@@ -446,7 +457,8 @@ spec:
                 description: |-
                   Conditions describe the pool's state. `Ready` is true when every VM is Ready
                   and the pool has all the VMs it should have. `ScalingForPendingPods` says what
-                  Scaling does, and `OutOfRoom` that no Proxmox node can take another VM.
+                  Scaling does, `OutOfRoom` that no Proxmox node can take another VM, and
+                  `ReplacingOutdated` how far the replacement of outdated VMs is.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -536,6 +548,11 @@ spec:
                 description: |-
                   DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or
                   more when pending pods needed them.
+                format: int32
+                type: integer
+              extraVMs:
+                description: ExtraVMs is 1 while the pool has, or gets, one VM more
+                  to replace an outdated one.
                 format: int32
                 type: integer
               nodeOffer:
@@ -765,7 +782,7 @@ spec:
                     outdated:
                       description: |-
                         Outdated is what has changed since the VM was built. A new VM would be another one: its
-                        `Configuration` or its `Template` differs. The operator leaves such VMs as they are.
+                        `Configuration` or its `Template` differs. Disruption.Outdated says what happens to it.
                       items:
                         description: OutdatedReason is what a VM was built from that
                           has changed since.

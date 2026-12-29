@@ -21,6 +21,24 @@ type Target struct {
 // Movable returns why a running pod must not be moved to another node, nil when it may be. The
 // data in its emptyDir volumes would be lost, which emptyDir allows.
 func Movable(pod *corev1.Pod, emptyDir bool) error {
+	if err := Replaceable(pod, emptyDir); err != nil {
+		return err
+	}
+	if len(antiAffinity(pod)) > 0 {
+		return errors.New("moving pods with required pod anti-affinity isn't supported")
+	}
+	if MustJoin(pod) {
+		return errors.New("moving pods with required pod affinity isn't supported")
+	}
+	if MustSpread(pod) {
+		return errors.New("moving pods with topology spread constraints with DoNotSchedule isn't supported")
+	}
+	return Shape{}.judgeable(pod)
+}
+
+// Replaceable returns why evicting a pod would lose something, nil when another one takes its
+// place. It says nothing about where that one can run.
+func Replaceable(pod *corev1.Pod, emptyDir bool) error {
 	switch owner := metav1.GetControllerOf(pod); {
 	case owner == nil:
 		return errors.New("nothing would create it again")
@@ -35,16 +53,7 @@ func Movable(pod *corev1.Pod, emptyDir bool) error {
 			return fmt.Errorf("its volume %s would be deleted with it", v.Name)
 		}
 	}
-	if len(antiAffinity(pod)) > 0 {
-		return errors.New("moving pods with required pod anti-affinity isn't supported")
-	}
-	if MustJoin(pod) {
-		return errors.New("moving pods with required pod affinity isn't supported")
-	}
-	if MustSpread(pod) {
-		return errors.New("moving pods with topology spread constraints with DoNotSchedule isn't supported")
-	}
-	return Shape{}.judgeable(pod)
+	return nil
 }
 
 // Move returns why not all of the pods have room on the targets together, nil when they have.
