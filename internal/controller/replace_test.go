@@ -238,6 +238,21 @@ func TestReplaceOutdatedStops(t *testing.T) {
 	}
 }
 
+// While no pod may leave the only outdated VM, no new one is created that would stand idle.
+func TestReplaceOutdatedNoIdleVM(t *testing.T) {
+	s := startReplacing(t, "replace-idle", 1, nil)
+	podOn(t, s.first[0], s.name+"-a", owned("100m", func(p *corev1.Pod) {
+		p.Spec.Volumes = []corev1.Volume{{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+	}))
+	s.change()
+	s.passes(40)
+	if s.most != 1 || s.left() != 1 || !strings.Contains(s.says(), "tmp would be deleted, which disruption.deleteEmptyDirData allows") {
+		t.Fatalf("up to %d VMs, %d of the first, says %q", s.most, s.left(), s.says())
+	}
+	s.edit(func(spec *v1alpha1.VMNodePoolSpec) { spec.Disruption.DeleteEmptyDirData = true })
+	s.until("replaced", s.finished)
+}
+
 // Pods that must not be moved keep their node; the others are replaced.
 func TestReplaceOutdatedPodsStay(t *testing.T) {
 	for name, tt := range map[string]struct {
@@ -248,7 +263,7 @@ func TestReplaceOutdatedPodsStay(t *testing.T) {
 		"protect": {owned("100m", func(p *corev1.Pod) { p.Annotations = map[string]string{v1alpha1.DoNotDisruptAnnotation: "true"} }), v1alpha1.DoNotDisruptAnnotation},
 		"data": {owned("100m", func(p *corev1.Pod) {
 			p.Spec.Volumes = []corev1.Volume{{Name: "scratch", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
-		}), "volume scratch is on the node"},
+		}), "disruption.deleteEmptyDirData allows"},
 		"big": {owned("3", nil), "no room on another node"},
 		"pdb": {owned("100m", nil), "a PodDisruptionBudget holds"},
 	} {

@@ -46,11 +46,16 @@ func Replaceable(pod *corev1.Pod, emptyDir bool) error {
 		return errors.New("it belongs to a Job, which would start over")
 	}
 	for _, v := range pod.Spec.Volumes {
-		if v.EmptyDir != nil && !emptyDir || v.HostPath != nil {
+		if v.HostPath != nil {
 			return fmt.Errorf("its volume %s is on the node", v.Name)
 		}
 		if v.Ephemeral != nil {
 			return fmt.Errorf("its volume %s would be deleted with it", v.Name)
+		}
+	}
+	for _, v := range pod.Spec.Volumes { // last, so that the setting helps when it is named
+		if v.EmptyDir != nil && !emptyDir {
+			return fmt.Errorf("its emptyDir volume %s would be deleted, which disruption.deleteEmptyDirData allows", v.Name)
 		}
 	}
 	return nil
