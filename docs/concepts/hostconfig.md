@@ -164,8 +164,68 @@ after the playbooks. See [Joining the cluster](#joining-the-cluster).
 |---|---|---|
 | `apiServerEndpoint` | from `kube-public/cluster-info` | `host:port` of the API server the hosts join |
 | `installPackages` | `true` | prepare the host and install containerd, kubeadm and kubelet (Debian and Ubuntu) |
+| `versions` | none | [which versions](#versions) `installPackages` installs |
 | `labels` | none | labels of the nodes |
 | `ignorePreflightErrors` | none | kubeadm preflight checks that only warn |
+
+#### `versions`
+
+By default, a node gets the newest patch of the cluster's minor version, and the containerd of
+its distribution. Nodes that join months apart then differ by a patch, which Kubernetes supports.
+To choose them yourself:
+
+```yaml
+kubeadmJoin:
+  versions:
+    kubernetes: "1.36.4"
+    containerd: "2.2.1"
+```
+
+- `kubernetes` is the version of kubeadm and kubelet. Its minor version must be the cluster's.
+  Otherwise the HostConfig says so (`JoinNotPossible`) and no host joins, so change it when you
+  upgrade the cluster to another minor version. `Cluster` always takes the API server's own
+  version.
+- `containerd` must be a version that the distribution still offers. Ubuntu and Debian keep only
+  a few, so an exact version can stop working after a while. The run then fails at
+  `Install containerd`.
+- Only hosts that haven't joined yet get these versions. The VMs of a VMNodePool whose nodes have
+  others are [outdated](vmnodepool.md#outdated-vms), and with `disruption.outdated: Replace`, the
+  operator [replaces them](vmnodepool.md#replacing-them) one at a time. So with
+  `kubernetes: Cluster`, the nodes follow the control plane after you have upgraded it.
+- As with every change of a HostConfig, your playbooks run again on all hosts.
+
+##### The newest patch version
+
+```yaml
+kubeadmJoin:
+  versions:
+    kubernetes: Latest
+    minAge: 168h
+```
+
+With `Latest`, the operator looks for new patch versions by itself, and nodes get the newest one.
+It needs the Helm value [`kubernetesVersions.check`](../reference/configuration.md#helm-values),
+which is off by default, because the operator then asks `pkgs.k8s.io` once a day. Together with
+`disruption.outdated: Replace` of the VMNodePool, existing nodes are moved to a new version too,
+one at a time and within the [budgets](vmnodepool.md#disruption).
+
+- **Only patch versions.** The minor version is always the control plane's, which the operator
+  never upgrades.
+- **`minAge`** is how long the operator must have known a version before nodes get it, in case it
+  has a problem. The default is a week, and `0s` takes new versions at once. The list has no
+  dates: when the operator looks for the first time, it takes the second newest version, and the
+  newest one after `minAge`.
+- **Never older than the control plane:** when that has a newer patch version than the chosen one,
+  nodes get it without waiting.
+- **When it can't look**, nodes keep getting the version they got before. If there is none yet,
+  no host joins, and the condition says why (`JoinNotPossible`).
+
+`status.kubernetesVersions` has the version that nodes get, newer ones that wait for `minAge`,
+when the operator last looked, and why that failed:
+
+```sh
+kubectl get hostconfig workers -o jsonpath='{.status.kubernetesVersions}'
+```
 
 ### `timeout`
 
@@ -282,11 +342,12 @@ status:
 | `Ready` | False | `NodesNotReady` | hosts joined but their nodes aren't Ready |
 | `Ready` | False | `VMNodePoolNotFound`, `SecretNotFound`, `ConfigMapNotFound` | something the HostConfig names doesn't exist |
 | `Ready` | False | `SecretNotAllowed` | it names a Secret that the operator itself runs with, such as the Proxmox token |
-| `Ready` | False | `JoinNotPossible` | the cluster has no usable `kube-public/cluster-info`, or a label or taint isn't valid |
+| `Ready` | False | `JoinNotPossible` | the cluster has no usable `kube-public/cluster-info`, a label or taint isn't valid, or `versions.kubernetes` can't be used |
 | `Ready` | False | `Paused` | it is [paused](../operations.md#pausing); the rest of the message says how it is otherwise |
 | `Ready` | Unknown | `RunError` | a Kubernetes API call failed; retried with backoff |
 
-Events: `RunStarted`, `RunSucceeded` and `RunFailed`.
+Events: `RunStarted`, `RunSucceeded` and `RunFailed`, and `KubernetesVersionChosen` when `Latest` stands for another
+version.
 
 ## Validation
 

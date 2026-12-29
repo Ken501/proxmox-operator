@@ -74,6 +74,14 @@ hostConfigs:
   # permission.
   kubeadmJoin: true
 
+# New patch versions of Kubernetes, for HostConfigs with versions.kubernetes: Latest.
+kubernetesVersions:
+  # -- Let the operator look for them on pkgs.k8s.io, where nodes install Kubernetes from. It then
+  # needs access to the internet over HTTPS. Without it, such a HostConfig joins no nodes.
+  check: false
+  # -- How often it looks.
+  interval: 24h
+
 # -- How often everything is compared with Proxmox when nothing changed in Kubernetes. It's how
 # long it can take until a VM that was powered off or deleted by hand is noticed. Shorter
 # reacts sooner, and sends more requests to Proxmox.
@@ -111,6 +119,13 @@ labelNodes: true
 # the pods of all namespaces, with their environment variables, and nodes, DaemonSets and
 # volumes. Leave it off when your pools have a fixed size, to do without these permissions.
 scaleForPendingPods: false
+
+# -- Power off a new VM when the DHCP server gave it an address that a LoadBalancer Service or
+# another node of the cluster already has. Without this, both answer for the address, and the
+# Service or node is disturbed. The VM is replaced ten minutes after its start. For that the
+# operator may list the Services of all namespaces, and nodes. It's a safety net: leave such
+# addresses out of the DHCP range anyway.
+checkAddresses: false
 
 # -- Allow building Proxmox VM templates from cloud images, as VMTemplates describe them. The
 # Proxmox token then needs more rights, see docs/concepts/vmtemplate.md. A VMTemplate makes a

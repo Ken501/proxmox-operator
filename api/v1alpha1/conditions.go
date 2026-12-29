@@ -19,6 +19,10 @@ const (
 	// that scales for pending pods. It only exists then. Pods that need a new VM go to
 	// other pools once it has been true for a minute.
 	ConditionOutOfRoom = "OutOfRoom"
+
+	// ConditionReplacing is set on VMNodePools whose outdated VMs are replaced: True while the
+	// operator is at it, and otherwise the message says what it waits for.
+	ConditionReplacing = "ReplacingOutdated"
 )
 
 // Condition reasons.
@@ -61,6 +65,9 @@ const (
 	ReasonBuildFailed             = "BuildFailed"
 	ReasonInUse                   = "InUse"
 	ReasonNameTaken               = "NameTaken"
+	ReasonReplacing               = "Replacing"
+	ReasonWaiting                 = "Waiting"
+	ReasonUpToDate                = "UpToDate"
 )
 
 // Finalizer keeps a VMNodePool until its VMs are deleted.

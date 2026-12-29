@@ -111,6 +111,33 @@ type Scaling struct {
 	// VMs go again.
 	// +optional
 	PendingPods bool `json:"pendingPods,omitempty"`
+
+	// Sizes are other sizes that VMs for pending pods can have, besides the one in VM. For all
+	// waiting pods together, the operator takes the VMs that need the least memory and cores.
+	// Replicas always have the size in VM.
+	// +kubebuilder:validation:MaxItems=10
+	// +listType=atomic
+	// +optional
+	Sizes []VMSize `json:"sizes,omitempty"`
+}
+
+// VMSize is a size that a VM can have.
+type VMSize struct {
+	// Cores is the number of CPU cores.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=512
+	Cores int32 `json:"cores"`
+
+	// Memory is the VM's memory, a whole number of MiB.
+	Memory resource.Quantity `json:"memory"`
+}
+
+// PlannedVMs are VMs of one size that pending pods need.
+type PlannedVMs struct {
+	VMSize `json:",inline"`
+
+	// Count is how many of them there will be.
+	Count int32 `json:"count"`
 }
 
 // VMSpec is the size and hardware of a VM.
@@ -239,6 +266,13 @@ type Disruption struct {
 	// +optional
 	ConsolidateAfter string `json:"consolidateAfter,omitempty"`
 
+	// Outdated is what happens to VMs that were built from an older configuration or template:
+	// `Keep` leaves them, `Replace` replaces them one at a time. For that, the pool gets one VM
+	// more for a while, which Limits must allow.
+	// +kubebuilder:default=Keep
+	// +optional
+	Outdated OutdatedPolicy `json:"outdated,omitempty"`
+
 	// Budgets limit how many VMs the operator may remove at the same time, and when. Of those
 	// that hold at the moment, the strictest counts. Without any, there is no limit. They don't
 	// apply to what you ask for yourself, such as fewer Replicas.
@@ -259,8 +293,19 @@ const (
 	WhenEmptyOrUnderutilized ConsolidationPolicy = "WhenEmptyOrUnderutilized"
 )
 
+// OutdatedPolicy is what happens to outdated VMs.
+// +kubebuilder:validation:Enum=Keep;Replace
+type OutdatedPolicy string
+
+const (
+	// OutdatedKeep leaves outdated VMs as they are.
+	OutdatedKeep OutdatedPolicy = "Keep"
+	// OutdatedReplace replaces them.
+	OutdatedReplace OutdatedPolicy = "Replace"
+)
+
 // DisruptionReason is why the operator removes a VM by itself.
-// +kubebuilder:validation:Enum=Empty;Underutilized
+// +kubebuilder:validation:Enum=Empty;Underutilized;Outdated
 type DisruptionReason string
 
 const (
@@ -268,6 +313,8 @@ const (
 	DisruptionEmpty DisruptionReason = "Empty"
 	// DisruptionUnderutilized is the removal of nodes whose pods have room on other nodes.
 	DisruptionUnderutilized DisruptionReason = "Underutilized"
+	// DisruptionOutdated is the replacement of outdated VMs.
+	DisruptionOutdated DisruptionReason = "Outdated"
 )
 
 // DisruptionBudget limits how many VMs may be on their way out at the same time.
@@ -304,6 +351,35 @@ type DisruptionBudget struct {
 	// +kubebuilder:validation:MaxItems=5
 	// +optional
 	Reasons []DisruptionReason `json:"reasons,omitempty"`
+}
+
+// OutdatedReason is what a VM was built from that has changed since.
+// +kubebuilder:validation:Enum=Configuration;Template;Versions
+type OutdatedReason string
+
+const (
+	// OutdatedConfiguration means the VMNodePool's `vm` or the CloudInitConfig changed.
+	OutdatedConfiguration OutdatedReason = "Configuration"
+	// OutdatedTemplate means new VMs are cloned from another template.
+	OutdatedTemplate OutdatedReason = "Template"
+	// OutdatedVersions means the Kubernetes node has other versions than the HostConfig's
+	// `kubeadmJoin.versions`.
+	OutdatedVersions OutdatedReason = "Versions"
+)
+
+// PoolNodeVersions are the versions new Kubernetes nodes of a pool get.
+type PoolNodeVersions struct {
+	// Kubernetes is the version of kubeadm and kubelet.
+	// +optional
+	Kubernetes string `json:"kubernetes,omitempty"`
+
+	// Containerd is the version of containerd.
+	// +optional
+	Containerd string `json:"containerd,omitempty"`
+
+	// Since is when the operator first saw these. Only VMs that are older can be outdated
+	// because of them.
+	Since metav1.Time `json:"since"`
 }
 
 // VMPhase is where a VM is in its life.
@@ -344,6 +420,15 @@ type VMStatus struct {
 	// Node is the Proxmox node the VM runs on.
 	Node string `json:"node"`
 
+	// Cores is how many CPU cores the VM has in Proxmox, once it is configured. VMs keep their
+	// size when the pool gets another one.
+	// +optional
+	Cores int32 `json:"cores,omitempty"`
+
+	// Memory is how much memory the VM has in Proxmox, once it is configured.
+	// +optional
+	Memory *resource.Quantity `json:"memory,omitempty"`
+
 	// Phase is where the VM is in its life.
 	Phase VMPhase `json:"phase"`
 
@@ -352,6 +437,11 @@ type VMStatus struct {
 	// addresses.
 	// +optional
 	Addresses []string `json:"addresses,omitempty"`
+
+	// TakenAddress is an address that the VM got although the cluster already used it. The VM is
+	// kept off, and replaced later.
+	// +optional
+	TakenAddress string `json:"takenAddress,omitempty"`
 
 	// HostKeys are the VM's public SSH host keys, as its QEMU guest agent reports them.
 	// HostConfigs only accept these.
@@ -389,6 +479,12 @@ type VMStatus struct {
 	// nodes, in pools whose underused nodes are removed.
 	// +optional
 	UnderusedSince *metav1.Time `json:"underusedSince,omitempty"`
+
+	// Outdated is what has changed since the VM was built. A new VM would be another one: its
+	// `Configuration` or its `Template` differs. Disruption.Outdated says what happens to it.
+	// +listType=set
+	// +optional
+	Outdated []OutdatedReason `json:"outdated,omitempty"`
 
 	// Message explains the phase, for example why the VM failed.
 	// +optional
@@ -445,10 +541,28 @@ type VMNodePoolStatus struct {
 	// +optional
 	ReadyReplicas int32 `json:"readyReplicas"`
 
+	// OutdatedVMs is the number of VMs that were built from an older configuration or template.
+	// +optional
+	OutdatedVMs int32 `json:"outdatedVMs,omitempty"`
+
+	// NodeVersions are the versions that new Kubernetes nodes of the pool get, when the
+	// HostConfig sets them.
+	// +optional
+	NodeVersions *PoolNodeVersions `json:"nodeVersions,omitempty"`
+
+	// ExtraVMs is 1 while the pool has, or gets, one VM more to replace an outdated one.
+	// +optional
+	ExtraVMs int32 `json:"extraVMs,omitempty"`
+
 	// DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or
 	// more when pending pods needed them.
 	// +optional
 	DesiredReplicas int32 `json:"desiredReplicas,omitempty"`
+
+	// PlannedVMs are the VMs to create for pending pods, when Scaling has Sizes.
+	// +listType=atomic
+	// +optional
+	PlannedVMs []PlannedVMs `json:"plannedVMs,omitempty"`
 
 	// Resources are the resources the pool's VMs have in total; Limits are checked
 	// against them.
@@ -459,6 +573,11 @@ type VMNodePoolStatus struct {
 	// what a new VM will offer, also while the pool has none.
 	// +optional
 	NodeOffer *NodeOffer `json:"nodeOffer,omitempty"`
+
+	// SizeOffers are the same for the VMs of Scaling's Sizes.
+	// +listType=atomic
+	// +optional
+	SizeOffers []NodeOffer `json:"sizeOffers,omitempty"`
 
 	// CreateFailures exists with Scaling, from a VM that couldn't be created until one is
 	// Ready or the spec changes.
@@ -473,7 +592,8 @@ type VMNodePoolStatus struct {
 
 	// Conditions describe the pool's state. `Ready` is true when every VM is Ready
 	// and the pool has all the VMs it should have. `ScalingForPendingPods` says what
-	// Scaling does, and `OutOfRoom` that no Proxmox node can take another VM.
+	// Scaling does, `OutOfRoom` that no Proxmox node can take another VM, and
+	// `ReplacingOutdated` how far the replacement of outdated VMs is.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -496,6 +616,7 @@ type VMNodePoolStatus struct {
 // +kubebuilder:printcolumn:name="Replicas",type=integer,JSONPath=`.spec.replicas`
 // +kubebuilder:printcolumn:name="VMs",type=integer,JSONPath=`.status.replicas`
 // +kubebuilder:printcolumn:name="Ready",type=integer,JSONPath=`.status.readyReplicas`
+// +kubebuilder:printcolumn:name="Outdated",type=integer,JSONPath=`.status.outdatedVMs`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 type VMNodePool struct {
 	metav1.TypeMeta   `json:",inline"`

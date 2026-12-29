@@ -34,6 +34,7 @@ import (
 
 	pvekitv1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/controller"
+	"github.com/Ken501/proxmox-operator/internal/kubeversions"
 	"github.com/Ken501/proxmox-operator/internal/notify"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
@@ -58,10 +59,12 @@ func main() {
 		labelNodes     bool
 		scaleForPods   bool
 		buildTemplates bool
+		checkAddresses bool
 		notifyType     string
 		notifyEvents   string
 		notifyFormat   string
 		ownSecrets     string
+		checkVersions  time.Duration
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Address the Prometheus metrics endpoint binds to. \"0\" turns it off.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Address the health and readiness probes bind to.")
@@ -69,6 +72,7 @@ func main() {
 	flag.DurationVar(&resyncPeriod, "proxmox-resync-period", 5*time.Minute, "How often objects are checked against Proxmox again when nothing changed in Kubernetes.")
 	flag.BoolVar(&labelNodes, "label-nodes", true, "Keep the labels and annotations of the VMs' Kubernetes nodes up to date.")
 	flag.BoolVar(&scaleForPods, "scale-for-pending-pods", false, "Let VMNodePools with scaling.pendingPods add VMs for pods that can't be scheduled. The operator then reads the pods of all namespaces.")
+	flag.BoolVar(&checkAddresses, "check-addresses", false, "Power off new VMs that get an address which a LoadBalancer Service or another node already has. The operator then lists the Services of all namespaces.")
 	flag.BoolVar(&buildTemplates, "build-templates", false, "Build Proxmox VM templates from the cloud images in VMTemplates.")
 	flag.DurationVar(&drainTimeout, "drain-timeout", controller.DefaultDrainTimeout, "How long the pods of a VM's Kubernetes node may take to leave before the VM is deleted. 0 neither drains nor deletes nodes.")
 	flag.DurationVar(&readyTimeout, "vm-ready-timeout", controller.DefaultVMReadyTimeout, "How long a new VM may take to report an address before it counts as failed.")
@@ -79,6 +83,7 @@ func main() {
 	flag.StringVar(&ownSecrets, "own-secrets", "", "Secrets that the operator itself runs with, separated by commas. HostConfigs can't use them.")
 	flag.StringVar(&ansibleImage, "ansible-image", "docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15", "Ansible image that configures the hosts of HostConfigs.")
 	flag.StringVar(&scheduling, "job-scheduling", "{}", "Where HostConfig Jobs may run: a JSON object with the nodeSelector and tolerations of their pods.")
+	flag.DurationVar(&checkVersions, "kubernetes-version-check-interval", 0, "How often to look for new patch versions of Kubernetes on pkgs.k8s.io, for HostConfigs with versions.kubernetes: Latest. 0 never does.")
 	flag.StringVar(&notifyType, "notifications-type", "discord", "Service of the webhook in $NOTIFICATIONS_WEBHOOK_URL: notifier.")
 	flag.StringVar(&notifyEvents, "notifications-events", "failures", "Which events go to the webhook: failures or all.")
 	flag.StringVar(&notifyFormat, "notifications-format", "{}", "How the notifications look: a JSON object with username, avatarURL, content, title and message.")
@@ -190,6 +195,18 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("managing VMs", "pool", pool, "vmidRange", vmidRange, "maxNewVMs", maxNewVMs, "vmReadyTimeout", readyTimeout.String(), "drainTimeout", drainTimeout.String(), "resyncPeriod", resyncPeriod.String(), "clusterID", clusterID)
+	disco, err := discovery.NewDiscoveryClientForConfig(restCfg)
+	if err != nil {
+		log.Error(err, "unable to create the discovery client")
+		os.Exit(1)
+	}
+	serverVersion := func() (string, error) {
+		v, err := disco.ServerVersion()
+		if err != nil {
+			return "", err
+		}
+		return v.GitVersion, nil
+	}
 	if err := (&controller.VMNodePoolReconciler{
 		Client:         mgr.GetClient(),
 		Reader:         mgr.GetAPIReader(),
@@ -204,8 +221,10 @@ func main() {
 		DrainTimeout:   drainTimeout,
 		LabelNodes:     labelNodes,
 		ScaleForPods:   scaleForPods,
+		CheckAddresses: checkAddresses,
 		Namespace:      namespace,
 		Version:        version,
+		ServerVersion:  serverVersion,
 	}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "unable to set up the controller", "controller", "VMNodePool")
 		os.Exit(1)
@@ -239,27 +258,22 @@ func main() {
 		log.Info("the VMTemplate CRD isn't installed, so VMTemplates are left out: apply the chart's CRDs to use them")
 	}
 
-	disco, err := discovery.NewDiscoveryClientForConfig(restCfg)
-	if err != nil {
-		log.Error(err, "unable to create the discovery client")
-		os.Exit(1)
+	var kubernetesVersions controller.KubernetesVersions
+	if checkVersions > 0 {
+		kubernetesVersions = kubeversions.New()
 	}
 	if err := (&controller.HostConfigReconciler{
-		Client:     mgr.GetClient(),
-		Reader:     mgr.GetAPIReader(),
-		Recorder:   recorder,
-		Namespace:  namespace,
-		Image:      ansibleImage,
-		Scheduling: jobScheduling,
-		OwnSecrets: strings.FieldsFunc(ownSecrets, func(r rune) bool { return r == ',' }),
-		ServerVersion: func() (string, error) {
-			v, err := disco.ServerVersion()
-			if err != nil {
-				return "", err
-			}
-			return v.GitVersion, nil
-		},
-		ResyncPeriod: resyncPeriod,
+		Client:             mgr.GetClient(),
+		Reader:             mgr.GetAPIReader(),
+		Recorder:           recorder,
+		Namespace:          namespace,
+		Image:              ansibleImage,
+		Scheduling:         jobScheduling,
+		OwnSecrets:         strings.FieldsFunc(ownSecrets, func(r rune) bool { return r == ',' }),
+		ServerVersion:      serverVersion,
+		KubernetesVersions: kubernetesVersions,
+		CheckInterval:      checkVersions,
+		ResyncPeriod:       resyncPeriod,
 	}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "unable to set up the controller", "controller", "HostConfig")
 		os.Exit(1)

@@ -177,6 +177,7 @@ a VM that would take the pool over one of them, and says which limit stopped it 
 | Field | Default | Meaning |
 |---|---|---|
 | `pendingPods` | `false` | add VMs beyond `replicas` for [pods that can't be scheduled](#scaling-for-pending-pods) |
+| `sizes` | | up to 10 other sizes these VMs can have, each with `cores` and `memory`; see [Several sizes](#several-sizes) |
 
 It needs three things: `limits.maxVMs`, so that a mistake can't fill your Proxmox; a
 [HostConfig](hostconfig.md#joining-the-cluster) that joins the pool's VMs to Kubernetes; and the
@@ -193,7 +194,7 @@ smallest number of VMs, and `status.desiredReplicas` the current one.
 | `cpuType` | template's type | Proxmox CPU type, for example `host` or `x86-64-v2-AES` |
 | `startOnBoot` | `true` | start the VM when its Proxmox node boots |
 
-A pool has a single VM size. For several sizes, create several VMNodePools.
+`replicas` always have this size. VMs for pending pods can also have [others](#several-sizes).
 
 ### `placement`
 
@@ -318,21 +319,83 @@ placed by them:
 | `pvekit.dev/config-hash` | a hash of the configuration it was created with | `3f9a1c07be52` |
 | `pvekit.dev/created-by` | the version of the operator that created it | `v1.2.3` |
 
-Nodes of one pool with different hashes were built from different configurations: `vm` of the
-VMNodePool, or the template, storage, network, user, SSH keys, `userData` or
-`installGuestAgent` of the CloudInitConfig changed in between. `replicas`, `placement`, Proxmox
-tags and the ISO storage don't count. A template that was changed in place, with the same name
-and VMID, doesn't show. To list them:
-
-```bash
-kubectl get nodes -l pvekit.dev/vmnodepool=workers -o custom-columns='NAME:.metadata.name,CONFIG:.metadata.annotations.pvekit\.dev/config-hash,TEMPLATE:.metadata.annotations.pvekit\.dev/template'
-```
-
 The annotations appear right after a node has joined. The operator records
 the values in the VM's description in Proxmox when it creates the VM, so VMs of earlier versions
 don't have them. The hash is keyed with the
 [Secret `proxmox-operator-hash-key`](hostconfig.md#how-a-run-works): with a new key, new VMs get
 another hash for the same configuration.
+
+#### Outdated VMs
+
+A change of the configuration only reaches VMs that are created afterwards. The status says which
+VMs are older than it:
+
+```console
+$ kubectl get vmnodepools -o wide
+NAME      CONFIG   REPLICAS   VMS   READY   OUTDATED   AGE
+workers   ubuntu   3          3     3       2          12d
+```
+
+`status.vms[].outdated` has the reason:
+
+| Reason | What has changed |
+|---|---|
+| `Configuration` | `vm` or the sizes of the VMNodePool; or the template's name or VMID, the storage, network, user, SSH keys, `userData` or `installGuestAgent` of the CloudInitConfig |
+| `Template` | the template it was cloned from is gone, has another name now, or was built again by a [VMTemplate](vmtemplate.md) |
+| `Versions` | its Kubernetes node has another version of Kubernetes or containerd than [`kubeadmJoin.versions`](hostconfig.md#versions) of the HostConfig sets |
+
+- **Not counted:** `replicas`, `placement`, names, labels, taints, Proxmox tags and the ISO
+  storage. They don't make another VM.
+- **Not noticed:** a template that you changed in place, with the same name and VMID.
+- **Versions:** without `kubeadmJoin.versions`, no node is outdated by its versions. With
+  `kubernetes: Cluster`, nodes only become outdated when the API server's version has stayed the
+  same for 10 minutes, because it changes back and forth while a control plane is upgraded.
+  `status.nodeVersions` has the versions that new nodes get, and since when. Newer VMs aren't
+  outdated by them, so a node that comes up with another version isn't replaced over and over.
+- **Not known:** VMs of operator versions that didn't record it yet.
+
+##### Replacing them
+
+By default, outdated VMs stay. With `disruption.outdated: Replace`, the operator replaces them, one
+at a time:
+
+1. It creates one VM more than the pool should have, and waits until its Kubernetes node has been
+   Ready for a minute.
+2. It cordons the node of the oldest outdated VM and evicts its pods.
+3. When the pods are gone, it deletes the VM and goes on with the next one.
+
+To do that only at night, close the day with a budget:
+
+```yaml
+disruption:
+  outdated: Replace
+  budgets:
+    - nodes: "0"
+      reasons: [Outdated]
+      schedule: "0 6 * * *"        # from 6:00 to 22:00, none is replaced
+      duration: 16h
+      timeZone: Europe/Madrid
+```
+
+- **A configuration that doesn't work costs one VM, not the pool.** While a new VM isn't Ready, no
+  old one goes.
+- **`limits` must allow one VM more.** Otherwise nothing is replaced.
+- **These nodes stay:** those that are cordoned by somebody else or have a pod that can't leave,
+  for the same reasons as [underused nodes](#underused-nodes): the annotation
+  `pvekit.dev/do-not-disrupt`, a PodDisruptionBudget, data on the node, or no room elsewhere. Pods
+  with rules about other pods are moved here, though.
+- **Pods that are moved go to up-to-date nodes, if these have room.** The outdated nodes get the
+  taint `pvekit.dev/outdated` with the effect `PreferNoSchedule` until then. It doesn't move pods
+  and doesn't keep any from starting there.
+- **Pods aren't forced.** If they haven't left within `drainTimeout`, the node takes pods again,
+  and the operator tries again later, after a longer pause each time.
+- **With `vmNames`,** the old VM goes first, because the new one gets its name. The pool has one VM
+  less meanwhile.
+- **With `scaling.pendingPods`,** pods that wait for a VM come first, and an outdated node that is
+  empty goes without a new VM.
+- **When `replicas` is lowered,** outdated VMs go first.
+
+The condition `ReplacingOutdated` says how far it is, and what it waits for.
 
 #### Everything known about a VM
 
@@ -351,6 +414,7 @@ Where to find each value, and whether you can use it in a name:
 | role | | label `node-role.kubernetes.io/<role>` | | with `kubernetes.role` |
 | template | | annotation `pvekit.dev/template` | | no |
 | configuration hash | | annotation `pvekit.dev/config-hash` | | no |
+| outdated, and why | | | `outdated` | when the configuration changes |
 | operator version that created it | | annotation `pvekit.dev/created-by` | | no |
 | phase, and why | | | `phase`, `message` | yes |
 | created, last started | | | `createdAt`, `startedAt` | `startedAt` |
@@ -398,8 +462,11 @@ that off. Durations combine `h`, `m` and `s`: `1h30m`, `90s`.
 | `WhenEmpty` (default) | nodes that run nothing |
 | `WhenEmptyOrUnderutilized` | also nodes whose pods all have room on other nodes; see [Underused nodes](#underused-nodes) |
 
+`outdated` is what happens to VMs that were built from an older configuration or template: `Keep`
+(default) or `Replace`; see [Outdated VMs](#outdated-vms).
+
 `deleteEmptyDirData` (default `false`) also lets pods with `emptyDir` volumes be moved off underused
-nodes. What is in these volumes is lost then. Many programs keep only temporary files there, but
+and outdated nodes. What is in these volumes is lost then. Many programs keep only temporary files there, but
 check yours first.
 
 `budgets` limit how many VMs the operator may take away at the same time, and when:
@@ -421,10 +488,10 @@ disruption:
 | `schedule` | always | when the budget begins to hold, as in a CronJob: minute, hour, day, month, weekday |
 | `duration` | | how long it holds from then on, in hours and minutes; required with `schedule` |
 | `timeZone` | `UTC` | the time zone of the schedule, with its daylight saving time |
-| `reasons` | all | what the budget is about: `Empty` or `Underutilized` nodes |
+| `reasons` | all | what the budget is about: `Empty`, `Underutilized` or `Outdated` nodes |
 
 - Of the budgets that hold at the moment, the strictest counts. Without any, all empty nodes may
-  go at once.
+  go at once. Underused and outdated ones always go one at a time.
 - To allow removals only at night, let a budget with `nodes: "0"` hold during the day.
 - A node that waits to be removed when a budget begins to hold is used again. A VM that is
   being deleted already goes.
@@ -446,13 +513,31 @@ whether a new VM of a pool would take it:
 - its node selector and required node affinity match the labels of the pool's nodes, their role
   included. This also works while the pool has no node yet. Labels that somebody else puts on
   the nodes don't count, because a new one doesn't have them: set them in `kubernetes.labels`;
-- its volumes aren't tied to another node;
+- its volumes aren't tied to another node. A claim that isn't bound yet counts when its
+  StorageClass has `volumeBindingMode: WaitForFirstConsumer`, a provisioner, and either no
+  `allowedTopologies` or ones that match the labels of the pool's nodes;
 - its requests fit on one VM, next to the DaemonSets that run there. What a VM offers is known
-  from the pool's nodes, and kept in `status.nodeOffer` when they are gone. Before the first
+  from the pool's nodes, and kept in `status.nodeOffer` and `status.sizeOffers` when they are gone. Before the first
   one, it's estimated on the low side: about 10% and 100 MiB of the memory are left out.
 
 Pods with a required anti-affinity over `kubernetes.io/hostname`, such as replicas that must never share a
 node, each count on a VM of their own.
+
+Pods with a topology spread constraint over `kubernetes.io/hostname` and `DoNotSchedule` get as many
+VMs as the scheduler needs to keep to `maxSkew`. Two things about these constraints often surprise:
+
+- With no other node, one VM can take all the pods, because no node is ahead of another one. Set
+  `minDomains` when you want several.
+- The scheduler counts every node that the pod's node selector and affinity allow, also those whose
+  taints keep the pod off, such as control plane nodes. They never get one of the pods, so with
+  `maxSkew: 1` each pod then needs a VM of its own. Select the pool's nodes, or set
+  `nodeTaintsPolicy: Honor`.
+
+Pods with a required pod affinity over `kubernetes.io/hostname` get a VM together with the pods they
+must run next to, on a pool whose VMs have room for all of them. A new VM only helps when one of those
+waits too, or belongs to a DaemonSet that runs on the pool's nodes. When none runs anywhere, pods
+that match their own rule, such as replicas that must share a node, begin on a new VM together.
+Those that no longer fit on it wait, because the rule keeps them off every other node.
 
 Then it packs the pods onto as few VMs as possible, counts the VMs that are still on their way,
 and adds the rest within `limits`. A VM whose node has been `NotReady` for 5 minutes no longer
@@ -462,9 +547,14 @@ takes over.
 
 **No VM is added** for a pod when the operator can't tell that it would help:
 
-- with required pod affinity, required anti-affinity over anything but `kubernetes.io/hostname` or with a
-  `namespaceSelector`, topology spread with `DoNotSchedule`, host ports, resource claims, generic ephemeral volumes, or a claim that isn't bound yet;
+- with required pod affinity or anti-affinity over anything but `kubernetes.io/hostname` or with a
+  `namespaceSelector`, topology spread with `DoNotSchedule` over anything but `kubernetes.io/hostname`, host ports or
+  resource claims;
+- with a claim that isn't bound for another reason. A new node doesn't help when its StorageClass
+  has `volumeBindingMode: Immediate`, or `kubernetes.io/no-provisioner` as its provisioner;
 - when it selects nodes by host name, `pvekit.dev/proxmox-node` or `pvekit.dev/vmid`;
+- with required pod affinity, when the pods it must run next to are on other nodes, or when it also has a
+  topology spread constraint with `DoNotSchedule`;
 - when there is room for it on a node of the pool already: the scheduler then has another
   reason, and one more VM of the same kind wouldn't change it.
 
@@ -475,9 +565,52 @@ know, such as a taint that something else puts on the nodes, doesn't fill your P
 An event on the pod says why (`kubectl describe pod`), and so does the condition
 `ScalingForPendingPods` of the VMNodePool.
 
+The operator can't tell whether a StorageClass has space left on a new node, or whether its
+driver runs there: when the driver is a DaemonSet, it must tolerate the pool's taints.
+
 How long it takes depends on your storage and on the HostConfig: a VM is cloned, boots, is
 configured and joins. A HostConfig has one run at a time, so VMs that boot during a run join
 with the next one.
+
+### Several sizes
+
+With one size, a pool either wastes memory on small pods or can't run large ones. With `scaling.sizes`, the
+operator chooses:
+
+```yaml
+spec:
+  replicas: 0
+  limits:
+    maxVMs: 6
+    cores: 24            # for all VMs together
+    memory: 48Gi
+  vm:
+    cores: 2
+    memory: 4Gi
+  scaling:
+    pendingPods: true
+    sizes:               # besides the one in vm
+      - cores: 4
+        memory: 8Gi
+      - cores: 8
+        memory: 16Gi
+```
+
+For all waiting pods together, it takes the VMs that need the least memory and cores in total. Many small pods
+may share a large VM, because each VM also needs something for its system, and a single small pod gets a small one.
+With equal plans, it takes the one with fewer VMs.
+
+- `limits` hold for all sizes together. When they leave some pods without a VM, the plan that serves the most
+  pods wins.
+- When no Proxmox node has room for a size at the moment, the others are used where they fit. A pod that needs
+  that size waits. It doesn't go to another pool, because this one still has room for smaller VMs.
+- `status.plannedVMs` shows the VMs that aren't created yet. Until then, the plan follows the pods.
+- Existing VMs keep their size. A large one that is hardly used isn't replaced by a smaller one, but it does go
+  when its pods have [room elsewhere](#underused-nodes).
+- All sizes share the pool's other settings, such as `diskSize`, labels and taints.
+
+The labels `pvekit.dev/cpu` and `pvekit.dev/memory` of each node have its own size, so a pod can ask for
+[a minimum](#everything-known-about-a-vm).
 
 ### When there is no room
 
@@ -556,7 +689,8 @@ one replica is away for that moment: give it a second one and a PodDisruptionBud
 - belongs to a Job, which would start over. The node goes once the Job is done;
 - has the annotation `pvekit.dev/do-not-disrupt`, or the node has it;
 - is held by a PodDisruptionBudget;
-- has a `hostPath` volume, or an `emptyDir` volume without `deleteEmptyDirData`;
+- has a `hostPath` volume, a generic ephemeral volume, or an `emptyDir` volume without
+  `deleteEmptyDirData`;
 - has a rule the operator doesn't judge: required pod affinity or anti-affinity, topology spread
   with `DoNotSchedule`, host ports, resource claims, or a node selector with the node's name;
 - is younger than `consolidateAfter`.
@@ -645,6 +779,25 @@ that have ended don't protect a node.
 
 A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replaced.
 
+## Addresses that are taken
+
+When the DHCP range contains an address that the cluster uses itself, a new VM can get it. Two machines then
+answer for it, and whatever had it first is disturbed. With the Helm value `checkAddresses: true`, the operator
+compares the first addresses of each new VM with those of `LoadBalancer` Services and of the cluster's nodes,
+before a HostConfig touches it. If one is taken:
+
+- the VM is powered off at once and becomes `Failed`. Its `message`, and the event `VMFailed`, say which address it
+  is and what has it. `takenAddress` in `status.vms` has it too;
+- ten minutes after its start, the VM is replaced. The DHCP server usually keeps the address reserved for the old
+  one, so the new VM gets another.
+
+This is a safety net, not a replacement for a correct DHCP range:
+
+- the address is disturbed for some seconds, from the VM's boot until its guest agent answers;
+- a VM that is up already isn't checked again, so choose the addresses of new Services outside the range;
+- addresses the operator can't know aren't compared: `externalIPs` of Services, a virtual address of the control
+  plane, and other machines on the network.
+
 ## Events
 
 `kubectl describe vmnodepool <name>` shows what happened:
@@ -659,6 +812,8 @@ A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replac
 | `ScalingDown` | Normal | a VM was picked for deletion |
 | `Consolidating` | Normal | the pods of an underused node are being moved to others |
 | `ConsolidationStopped` | Normal | such a node stays after all; the message says why |
+| `ReplacingOutdated` | Normal | a step of replacing an outdated VM: a new one is created, the pods are being moved, or the VM is deleted |
+| `ReplacingStopped` | Normal | an outdated node stays for now; the message says why |
 | `Draining` | Normal | the pods of a VM's Kubernetes node are being evicted |
 | `Deleted` | Normal | a VM is gone |
 | `NodeDeleted` | Normal | the Kubernetes node of a VM that is gone was deleted |
@@ -748,9 +903,15 @@ the pool's totals, which `limits` are checked against.
 | `ScalingForPendingPods` | False | `NotJoined` | no HostConfig joins the pool's VMs to Kubernetes, or it is paused |
 | `ScalingForPendingPods` | Unknown | `ReadError` | pods or nodes couldn't be read; tried again |
 | `OutOfRoom` | True | `NoRoom` | no Proxmox node can take another VM of the pool; the message says why for each |
+| `ReplacingOutdated` | True | `Replacing` | an outdated VM is being replaced; the message says how many are left |
+| `ReplacingOutdated` | False | `Waiting` | outdated VMs stay for now; the message says why |
+| `ReplacingOutdated` | False | `UpToDate` | no VM is outdated |
+| `ReplacingOutdated` | False | `NotAllowed` | draining nodes is turned off in the Helm values |
+| `ReplacingOutdated` | Unknown | `ReadError` | nodes or pods couldn't be read |
 | `OutOfRoom` | True | `PodsElsewhere` | there is room again, and the pods that wait get VMs of the pools in the message |
 
-`ScalingForPendingPods` only exists with `scaling.pendingPods`, and `OutOfRoom` only while it is true.
+`ScalingForPendingPods` only exists with `scaling.pendingPods`, `ReplacingOutdated` only with
+`disruption.outdated: Replace`, and `OutOfRoom` only while it is true.
 
 A message names the first ten VMs at most and says how many more there are. `status.vms` has
 the `message` of each VM.
@@ -766,7 +927,7 @@ The API server rejects a VMNodePool when:
   together with `vmNamePrefix`;
 - `replicas` is negative or above `limits.maxVMs`;
 - `scaling.pendingPods` is `true` without `limits.maxVMs`;
-- `vm.cores` is outside 1–512;
+- `vm.cores` or the `cores` of one of `scaling.sizes` is outside 1–512, or there are more than 10 sizes;
 - `disruption.consolidateAfter` isn't a duration like `5m` or `Never`;
 - a budget in `disruption.budgets` has only one of `schedule` and `duration`, or a `timeZone`
   without them.

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -97,6 +99,8 @@ type VMNodePoolReconciler struct {
 	DrainTimeout time.Duration
 	// LabelNodes keeps the labels and annotations of the VMs' Kubernetes nodes up to date.
 	LabelNodes bool
+	// CheckAddresses powers off new VMs that get an address the cluster already uses.
+	CheckAddresses bool
 	// ScaleForPods lets node pools with spec.scaling.pendingPods add VMs for pods that can't
 	// be scheduled. For that the operator reads the pods of all namespaces.
 	ScaleForPods bool
@@ -104,6 +108,8 @@ type VMNodePoolReconciler struct {
 	Namespace string
 	// Version is the operator's version, which new VMs record.
 	Version string
+	// ServerVersion returns the API server's version, for example v1.36.0.
+	ServerVersion func() (string, error)
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
 
@@ -212,7 +218,9 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, errors.Join(err, r.patchStatus(ctx, &nodePool, base))
 	}
 	p.sync(ctx)
+	p.markOutdated(ctx) // before anything is decided by it
 	p.demand(ctx)
+	p.replaceOutdated(ctx)
 	p.scale(ctx)
 	p.afterScaling(ctx)
 	if deletes(nodePool.Status.VMs, base.Status.VMs) {
@@ -331,6 +339,11 @@ func (r *VMNodePoolReconciler) check(ctx context.Context, nodePool *v1alpha1.VMN
 	setConfig(metav1.Condition{Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonReady, Message: fmt.Sprintf("CloudInitConfig %q is ready", name)})
 
 	msg := validateVMSpec(nodePool.Spec.VM)
+	if sc := nodePool.Spec.Scaling; sc != nil {
+		for i, size := range sc.Sizes {
+			msg = cmp.Or(msg, validateMemory(fmt.Sprintf("scaling.sizes[%d].memory", i), size.Memory))
+		}
+	}
 	if msg == "" {
 		msg = validateBudgets(nodePool.Spec.Disruption.Budgets)
 	}
@@ -363,13 +376,20 @@ func (r *VMNodePoolReconciler) check(ctx context.Context, nodePool *v1alpha1.VMN
 	return configCond, nil, &cic, nil
 }
 
+func validateMemory(field string, memory resource.Quantity) string {
+	if memory.Cmp(minMemory) < 0 {
+		return fmt.Sprintf("%s %s is less than the 16Mi Proxmox requires", field, memory.String())
+	}
+	if memory.Value()%(1<<20) != 0 {
+		return fmt.Sprintf("%s %s is not a whole number of MiB", field, memory.String())
+	}
+	return ""
+}
+
 // validateVMSpec returns what is wrong with vm, or "" when it's valid.
 func validateVMSpec(vm v1alpha1.VMSpec) string {
-	if vm.Memory.Cmp(minMemory) < 0 {
-		return fmt.Sprintf("vm.memory %s is less than the 16Mi Proxmox requires", vm.Memory.String())
-	}
-	if vm.Memory.Value()%(1<<20) != 0 {
-		return fmt.Sprintf("vm.memory %s is not a whole number of MiB", vm.Memory.String())
+	if msg := validateMemory("vm.memory", vm.Memory); msg != "" {
+		return msg
 	}
 	if vm.DiskSize != nil && vm.DiskSize.Value()%(1<<20) != 0 {
 		return fmt.Sprintf("vm.diskSize %s is not a whole number of MiB", vm.DiskSize.String())
@@ -415,15 +435,16 @@ func nodePoolOfHostConfig(_ context.Context, obj client.Object) []reconcile.Requ
 }
 
 // poolCares lets the events of a HostConfig through that matter to its node pool: whether it joins
-// the VMs to Kubernetes, without which no VM is added for pending pods, and a host's Kubernetes
-// node that is Ready for the first time, or again.
+// the VMs to Kubernetes, without which no VM is added for pending pods, the versions they get,
+// and a host's Kubernetes node that is Ready for the first time, or again.
 var poolCares = predicate.Funcs{
 	CreateFunc:  func(e event.CreateEvent) bool { return joins(e.Object.(*v1alpha1.HostConfig)) },
 	DeleteFunc:  func(e event.DeleteEvent) bool { return joins(e.Object.(*v1alpha1.HostConfig)) },
 	GenericFunc: func(event.GenericEvent) bool { return false },
 	UpdateFunc: func(e event.UpdateEvent) bool {
 		was, is := e.ObjectOld.(*v1alpha1.HostConfig), e.ObjectNew.(*v1alpha1.HostConfig)
-		if joins(was) != joins(is) || joins(is) && was.Spec.VMNodePoolRef.Name != is.Spec.VMNodePoolRef.Name {
+		if joins(was) != joins(is) || joins(is) && (was.Spec.VMNodePoolRef.Name != is.Spec.VMNodePoolRef.Name ||
+			!equality.Semantic.DeepEqual(was.Spec.KubeadmJoin.Versions, is.Spec.KubeadmJoin.Versions) || latestOf(was) != latestOf(is)) {
 			return true
 		}
 		before := map[string]bool{}

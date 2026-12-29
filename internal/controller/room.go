@@ -39,7 +39,7 @@ func (p *pass) lookAround(ctx context.Context) (surroundings, error) {
 
 // withRoom returns the Proxmox nodes that can take another VM of the node pool. When there is
 // none, it returns why. Nodes that can't be used anyway are left to pickNode.
-func (p *pass) withRoom(s surroundings) ([]proxmox.Resource, error) {
+func (p *pass) withRoom(s surroundings, size vmSize) ([]proxmox.Resource, error) {
 	where := p.nodePool.Spec.Placement
 	var fit []proxmox.Resource
 	var why []string
@@ -47,7 +47,7 @@ func (p *pass) withRoom(s surroundings) ([]proxmox.Resource, error) {
 		if !online(p.nodes, node.Node) || len(where.Nodes) > 0 && !slices.Contains(where.Nodes, node.Node) {
 			continue
 		}
-		if msg := p.noRoom(node, s); msg != "" {
+		if msg := p.noRoom(node, s, size); msg != "" {
 			why = append(why, node.Node+": "+msg)
 			continue
 		}
@@ -59,8 +59,8 @@ func (p *pass) withRoom(s surroundings) ([]proxmox.Resource, error) {
 	return fit, nil
 }
 
-// noRoom returns why a Proxmox node can't take another VM, "" when it can.
-func (p *pass) noRoom(node proxmox.Resource, s surroundings) string {
+// noRoom returns why a Proxmox node can't take another VM of a size, "" when it can.
+func (p *pass) noRoom(node proxmox.Resource, s surroundings, size vmSize) string {
 	for _, id := range []string{p.cic.Spec.Storage, p.cic.Spec.ISOStorage} {
 		if i := slices.IndexFunc(s.storages, func(st proxmox.Storage) bool { return st.Storage == id }); i >= 0 && !s.storages[i].AvailableOn(node.Node) {
 			return fmt.Sprintf("storage %s isn't available there", id)
@@ -82,8 +82,8 @@ func (p *pass) noRoom(node proxmox.Resource, s surroundings) string {
 		return "Proxmox doesn't say how much memory it has"
 	}
 	left := p.memoryLeft(node, s)
-	if need := p.nodePool.Spec.VM.Memory.Value() + keep.Value(); left < need {
-		return fmt.Sprintf("%s of memory left, %s needed (%s for the VM%s)", inMiB(max(0, left)), inMiB(need), p.nodePool.Spec.VM.Memory.String(), also)
+	if need := size.bytes() + keep.Value(); left < need {
+		return fmt.Sprintf("%s of memory left, %s needed (%s for the VM%s)", inMiB(max(0, left)), inMiB(need), size.memory(), also)
 	}
 	return ""
 }
@@ -128,7 +128,7 @@ func (p *pass) promisedCores(node string, s surroundings) float64 {
 	for _, np := range append([]v1alpha1.VMNodePool{*p.nodePool}, s.pools...) {
 		for _, e := range np.Status.VMs {
 			if e.Node == node && (e.Phase == v1alpha1.VMPhaseCreating || e.Phase == v1alpha1.VMPhaseStarting) {
-				sum += float64(np.Spec.VM.Cores)
+				sum += float64(sizeOf(&np, &e).cores)
 			}
 		}
 	}
@@ -141,7 +141,7 @@ func (p *pass) promised(node string, s surroundings) int64 {
 	var sum int64
 	for _, np := range append([]v1alpha1.VMNodePool{*p.nodePool}, s.pools...) {
 		for _, e := range np.Status.VMs {
-			given, used, on := np.Spec.VM.Memory.Value(), int64(0), e.Node
+			given, used, on := sizeOf(&np, &e).bytes(), int64(0), e.Node
 			if i := slices.IndexFunc(p.guests, func(g proxmox.Resource) bool { return g.VMID == proxmox.Int(e.VMID) }); i >= 0 {
 				g := p.guests[i]
 				on, used = g.Node, int64(g.Mem)

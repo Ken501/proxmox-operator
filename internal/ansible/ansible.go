@@ -74,6 +74,8 @@ type Join struct {
 	Token                 string
 	CACertHashes          []string
 	KubernetesMinor       string // for example v1.36
+	KubernetesVersion     string // for example 1.36.4; empty for the newest
+	ContainerdVersion     string // for example 2.2.1; empty for the distribution's
 	InstallPackages       bool
 	Labels                string // the kubelet's --node-labels
 	Taints                any    // nil keeps kubeadm's default for workers: none
@@ -200,6 +202,8 @@ func joinVariables(j Join) map[string]any {
 	return map[string]any{
 		"pvekit_install_packages": j.InstallPackages,
 		"pvekit_kubernetes_minor": j.KubernetesMinor,
+		"pvekit_containerd":       []string{pinned("containerd", j.ContainerdVersion), "ca-certificates", "gpg"},
+		"pvekit_kubernetes":       []string{pinned("kubeadm", j.KubernetesVersion), pinned("kubelet", j.KubernetesVersion)},
 		"pvekit_node_labels":      j.Labels,
 		"pvekit_join": map[string]any{
 			"apiVersion": "kubeadm.k8s.io/v1beta4",
@@ -212,6 +216,15 @@ func joinVariables(j Join) map[string]any {
 			"nodeRegistration": registration,
 		},
 	}
+}
+
+// pinned is what apt installs for a version of a package, which the distribution adds its own
+// revision to, or for the newest one.
+func pinned(name, version string) string {
+	if version == "" {
+		return name
+	}
+	return name + "=" + version + "-*"
 }
 
 func addEmbedded(out map[string][]byte, name string) error {

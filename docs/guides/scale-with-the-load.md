@@ -121,9 +121,10 @@ kubectl describe pod -l app=hello
 
 | You want to | Use |
 |---|---|
+| replace nodes whose configuration or [Kubernetes version](../concepts/hostconfig.md#versions) has changed | [`outdated: Replace`](../concepts/vmnodepool.md#replacing-them) |
 | also remove nodes that run only a little | [`consolidationPolicy: WhenEmptyOrUnderutilized`](../concepts/vmnodepool.md#underused-nodes) |
 | allow removals only at certain times, or a few at once | [`disruption.budgets`](../concepts/vmnodepool.md#disruption) |
 | protect a node or a pod from being moved | the annotation `pvekit.dev/do-not-disrupt: "true"` |
 | choose which Proxmox nodes get the VMs | [`placement`](../concepts/vmnodepool.md#placement) |
 | keep one node ready at all times | `replicas: 1` |
-| offer more than one size | one pool per size: a pod gets the smallest that fits |
+| let the operator choose between several sizes | [`scaling.sizes`](../concepts/vmnodepool.md#several-sizes) |

@@ -116,8 +116,18 @@ func (s Shape) estimate() corev1.ResourceList {
 
 func (s Shape) perVM() []string { return append([]string{corev1.LabelHostname}, s.PerVM...) }
 
-// Volumes returns the PersistentVolume that a claim of a pod is bound to.
-type Volumes func(pod *corev1.Pod, claim string) (*corev1.PersistentVolume, error)
+// Volume is where a volume of a pod can be used.
+type Volume struct {
+	// Name says what decides it, such as "PersistentVolume pv-1".
+	Name string
+	// Nodes selects the nodes, nil for all of them.
+	Nodes *corev1.NodeSelector
+}
+
+// Volumes finds where a pod's volume can be used. The volume has a PersistentVolumeClaim, or
+// is a generic ephemeral volume. The error says why it can't be used on any node, or can't be
+// told.
+type Volumes func(pod *corev1.Pod, v *corev1.Volume) (Volume, error)
 
 // Judge returns why a pending pod can't run on a new VM of this shape, whose node Node
 // returned, or why that can't be told. It returns nil when it can.
@@ -135,8 +145,7 @@ func (s Shape) Judge(node *corev1.Node, pod *corev1.Pod, volumes Volumes) error 
 		return err
 	}
 	for _, ds := range s.DaemonSets {
-		on := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ds.Namespace, Labels: ds.Spec.Template.Labels}, Spec: ds.Spec.Template.Spec}
-		if admits(node, &on) == nil && Apart(pod, []corev1.Pod{on}) != nil {
+		if on := podOf(&ds); admits(node, on) == nil && Apart(pod, []corev1.Pod{*on}) != nil {
 			return fmt.Errorf("it can't share a node with the pods of DaemonSet %s/%s", ds.Namespace, ds.Name)
 		}
 	}
@@ -150,21 +159,22 @@ func (s Shape) Judge(node *corev1.Node, pod *corev1.Pod, volumes Volumes) error 
 	return nil
 }
 
+// podOf returns a pod as a DaemonSet creates it.
+func podOf(ds *appsv1.DaemonSet) *corev1.Pod {
+	return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ds.Namespace, Labels: ds.Spec.Template.Labels}, Spec: ds.Spec.Template.Spec}
+}
+
 // judgeable returns an error for constraints that depend on more than one new node.
 func (s Shape) judgeable(pod *corev1.Pod) error {
 	spec := &pod.Spec
-	if a := spec.Affinity; a != nil {
-		if a.PodAffinity != nil && len(a.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution) > 0 {
-			return errors.New("required pod affinity isn't supported")
-		}
+	if err := joinable(pod); err != nil {
+		return err
 	}
 	if _, err := rules(pod); err != nil {
 		return err
 	}
-	for _, c := range spec.TopologySpreadConstraints {
-		if c.WhenUnsatisfiable == corev1.DoNotSchedule {
-			return errors.New("topology spread constraints with DoNotSchedule aren't supported")
-		}
+	if err := spreadable(pod); err != nil {
+		return err
 	}
 	if len(spec.ResourceClaims) > 0 {
 		return errors.New("resource claims aren't supported")
@@ -213,31 +223,25 @@ func admits(node *corev1.Node, pod *corev1.Pod) error {
 
 // fitsVolumes returns why a pod's volumes keep it off a node.
 func fitsVolumes(node *corev1.Node, pod *corev1.Pod, volumes Volumes) error {
-	for _, v := range pod.Spec.Volumes {
-		if v.Ephemeral != nil {
-			return fmt.Errorf("the generic ephemeral volume %s isn't supported", v.Name)
-		}
-		if v.PersistentVolumeClaim == nil {
+	for i := range pod.Spec.Volumes {
+		v := &pod.Spec.Volumes[i]
+		if v.PersistentVolumeClaim == nil && v.Ephemeral == nil {
 			continue
 		}
-		claim := v.PersistentVolumeClaim.ClaimName
-		pv, err := volumes(pod, claim)
+		where, err := volumes(pod, v)
 		if err != nil {
-			return fmt.Errorf("PersistentVolumeClaim %s: %w", claim, err)
+			return err
 		}
-		if pv == nil {
-			return fmt.Errorf("PersistentVolumeClaim %s isn't bound yet", claim)
-		}
-		if pv.Spec.NodeAffinity == nil || pv.Spec.NodeAffinity.Required == nil {
+		if where.Nodes == nil {
 			continue
 		}
-		selector, err := nodeaffinity.NewNodeSelector(pv.Spec.NodeAffinity.Required)
+		selector, err := nodeaffinity.NewNodeSelector(where.Nodes)
 		if err != nil {
-			return fmt.Errorf("PersistentVolume %s: %w", pv.Name, err)
+			return fmt.Errorf("%s: %w", where.Name, err)
 		}
 		// A volume that is tied to a node names that node, so a new one never matches.
 		if !selector.Match(node) {
-			return fmt.Errorf("PersistentVolume %s is tied to other nodes", pv.Name)
+			return fmt.Errorf("%s is tied to other nodes", where.Name)
 		}
 	}
 	return nil
@@ -250,20 +254,26 @@ func requests(pod *corev1.Pod) corev1.ResourceList {
 	return list
 }
 
+// Ties are what the places of pending pods depend on, besides their own node.
+type Ties struct {
+	Spreads Spreads
+	Groups  Groups
+}
+
 // Pack returns how many VMs, besides the coming ones that no pod runs on yet, the pods need.
 // Each pod must have passed Judge for node. It never returns more than most; left is how many
 // pods had no room then.
-func Pack(node *corev1.Node, pods []*corev1.Pod, coming, most int) (vms, left int) {
-	all, without := pack(node, pods, empty(node, coming), coming+most, excluding(pods))
+func Pack(node *corev1.Node, pods []*corev1.Pod, ties Ties, coming, most int) (vms, left int) {
+	all, without := pack(node, pods, ties, empty(node, coming), coming+most, related(pods, ties.Spreads))
 	return len(all) - coming, len(without)
 }
 
 // Split divides the pods into those that the coming VMs take, packed as Pack does, and the
 // others. The pods in first take their place on the VMs before them.
-func Split(node *corev1.Node, first, pods []*corev1.Pod, coming int) (in, out []*corev1.Pod) {
-	apart := excluding(first) || excluding(pods)
-	vms, _ := pack(node, first, empty(node, coming), coming, apart)
-	_, out = pack(node, pods, vms, coming, apart)
+func Split(node *corev1.Node, first, pods []*corev1.Pod, ties Ties, coming int) (in, out []*corev1.Pod) {
+	related := related(first, ties.Spreads) || related(pods, ties.Spreads)
+	vms, _ := pack(node, first, ties, empty(node, coming), coming, related)
+	_, out = pack(node, pods, ties, vms, coming, related)
 	for _, pod := range pods {
 		if !slices.Contains(out, pod) {
 			in = append(in, pod)
@@ -275,16 +285,30 @@ func Split(node *corev1.Node, first, pods []*corev1.Pod, coming int) (in, out []
 // vm is a VM that pods are packed on.
 type vm struct {
 	free map[corev1.ResourceName]int64
-	on   []packed // only kept when some of the pods exclude others
+	on   []packed // only kept when some of the pods depend on others
 }
 
 // packed is a pod with the rules it brings.
 type packed struct {
-	pod   *corev1.Pod
-	rules []rule
+	pod     *corev1.Pod
+	rules   []rule
+	spreads []Spread
 }
 
-func (v vm) takes(p packed) bool {
+// takes reports whether the pods on a VM let another one join them, when there are so many VMs.
+func (v vm) takes(p packed, vms int) bool {
+	for i := range p.spreads {
+		s := &p.spreads[i]
+		n := 0
+		for _, o := range v.on {
+			if s.counts(o.pod) {
+				n++
+			}
+		}
+		if !s.allows(n, vms) {
+			return false
+		}
+	}
 	return !slices.ContainsFunc(v.on, func(o packed) bool { return excludes(p.rules, o.pod) || excludes(o.rules, p.pod) })
 }
 
@@ -297,54 +321,84 @@ func empty(node *corev1.Node, n int) []vm {
 	return free
 }
 
-// excluding reports whether any of the pods keeps others off its node.
-func excluding(pods []*corev1.Pod) bool {
-	return slices.ContainsFunc(pods, func(pod *corev1.Pod) bool { return len(antiAffinity(pod)) > 0 })
+// related reports whether the place of any of the pods depends on where others are.
+func related(pods []*corev1.Pod, spreads Spreads) bool {
+	return slices.ContainsFunc(pods, func(pod *corev1.Pod) bool { return len(antiAffinity(pod)) > 0 || len(spreads[pod]) > 0 })
 }
 
-// pack places the pods on the VMs, and on new ones while there are fewer than most. It returns
-// all VMs, and the pods that had no room. With apart, it looks at which pods exclude others.
-func pack(node *corev1.Node, pods []*corev1.Pod, vms []vm, most int, apart bool) (all []vm, without []*corev1.Pod) {
-	size := amounts(node.Status.Allocatable)
-	type item struct {
-		packed
-		name  string
-		want  map[corev1.ResourceName]int64
-		share float64 // of a VM, by the resource it needs most of
-	}
+// item is what has a place on one VM: a pod, or several that must share it.
+type item struct {
+	pods  []packed
+	name  string
+	want  map[corev1.ResourceName]int64
+	share float64 // of a VM, by the resource it needs most of
+}
+
+// itemsOf returns the pods as they are placed on VMs of a size, the largest first: the small ones
+// then fill the gaps. With related, they have what depends on where the others are.
+func itemsOf(size map[corev1.ResourceName]int64, pods []*corev1.Pod, ties Ties, related bool) []item {
 	items := make([]item, 0, len(pods))
+	at := map[*group]int{}
 	for _, pod := range pods {
-		it := item{packed: packed{pod: pod}, name: pod.Namespace + "/" + pod.Name, want: amounts(requests(pod))}
-		for name, n := range it.want {
+		one := packed{pod: pod}
+		if related {
+			one.rules, _ = rules(pod)
+			one.spreads = ties.Spreads[pod]
+		}
+		if m := ties.Groups[pod]; m != nil {
+			if i, ok := at[m.group]; ok {
+				items[i].pods, items[i].want = append(items[i].pods, one), sum(items[i].want, m.want)
+				continue
+			}
+			at[m.group] = len(items)
+		}
+		items = append(items, item{pods: []packed{one}, name: pod.Namespace + "/" + pod.Name, want: amounts(requests(pod))})
+	}
+	for i := range items {
+		for name, n := range items[i].want {
 			if size[name] > 0 {
-				it.share = max(it.share, float64(n)/float64(size[name]))
+				items[i].share = max(items[i].share, float64(n)/float64(size[name]))
 			}
 		}
-		if apart {
-			it.rules, _ = rules(pod)
-		}
-		items = append(items, it)
 	}
-	// The largest first: the small ones then fill the gaps.
 	slices.SortFunc(items, func(a, b item) int {
 		return cmp.Or(cmp.Compare(b.share, a.share), cmp.Compare(a.name, b.name))
 	})
-	for _, it := range items {
-		i := slices.IndexFunc(vms, func(v vm) bool { return holds(v.free, it.want) && v.takes(it.packed) })
+	return items
+}
+
+// admits reports whether a VM has room for an item, when there are so many VMs.
+func (v vm) admits(it item, vms int) bool {
+	return holds(v.free, it.want) && !slices.ContainsFunc(it.pods, func(p packed) bool { return !v.takes(p, vms) })
+}
+
+// add puts an item on a VM. With related, the VM remembers its pods.
+func (v *vm) add(it item, related bool) {
+	for name, n := range it.want {
+		v.free[name] -= n
+	}
+	if related {
+		v.on = append(v.on, it.pods...)
+	}
+}
+
+// pack places the pods on the VMs, and on new ones while there are fewer than most. It returns
+// all VMs, and the pods that had no room. With related, it looks at where the other pods are.
+func pack(node *corev1.Node, pods []*corev1.Pod, ties Ties, vms []vm, most int, related bool) (all []vm, without []*corev1.Pod) {
+	size := amounts(node.Status.Allocatable)
+	for _, it := range itemsOf(size, pods, ties, related) {
+		i := slices.IndexFunc(vms, func(v vm) bool { return v.admits(it, len(vms)) })
 		if i < 0 {
 			if len(vms) >= most || !holds(size, it.want) {
-				without = append(without, it.pod)
+				for _, p := range it.pods {
+					without = append(without, p.pod)
+				}
 				continue
 			}
 			vms = append(vms, vm{free: maps.Clone(size)})
 			i = len(vms) - 1
 		}
-		for name, n := range it.want {
-			vms[i].free[name] -= n
-		}
-		if apart {
-			vms[i].on = append(vms[i].on, it.packed)
-		}
+		vms[i].add(it, related)
 	}
 	return vms, without
 }

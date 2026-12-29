@@ -85,6 +85,8 @@ var (
 		"VMs of a VMNodePool, by phase.", []string{"vmnodepool", "phase"}, nil)
 	desiredDesc = prometheus.NewDesc("proxmox_operator_vms_desired",
 		"VMs a VMNodePool should have (spec.replicas).", []string{"vmnodepool"}, nil)
+	outdatedDesc = prometheus.NewDesc("proxmox_operator_vms_outdated",
+		"VMs of a VMNodePool that were built from an older configuration or template.", []string{"vmnodepool"}, nil)
 	coresDesc = prometheus.NewDesc("proxmox_operator_vms_cpu_cores",
 		"CPU cores of a VMNodePool's VMs in total.", []string{"vmnodepool"}, nil)
 	memoryDesc = prometheus.NewDesc("proxmox_operator_vms_memory_bytes",
@@ -96,7 +98,7 @@ var (
 )
 
 func (c *resourceCollector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{readyDesc, vmsDesc, desiredDesc, coresDesc, memoryDesc, vmCreatedDesc, hostsDesc} {
+	for _, d := range []*prometheus.Desc{readyDesc, vmsDesc, desiredDesc, outdatedDesc, coresDesc, memoryDesc, vmCreatedDesc, hostsDesc} {
 		ch <- d
 	}
 }
@@ -138,7 +140,8 @@ func (c *resourceCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	for _, o := range pools.Items {
 		ready("VMNodePool", o.Name, o.Status.Conditions)
-		gauge(desiredDesc, float64(target(&o)), o.Name)
+		gauge(desiredDesc, float64(wanted(&o)), o.Name)
+		gauge(outdatedDesc, float64(o.Status.OutdatedVMs), o.Name)
 		phases := map[v1alpha1.VMPhase]int{
 			v1alpha1.VMPhaseCreating: 0, v1alpha1.VMPhaseStarting: 0, v1alpha1.VMPhaseReady: 0,
 			v1alpha1.VMPhaseFailed: 0, v1alpha1.VMPhaseDeleting: 0,
