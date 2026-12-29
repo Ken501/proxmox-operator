@@ -74,6 +74,7 @@ The operator serves Prometheus metrics on the port `metrics` of its Service. Its
 | `proxmox_operator_vm_created_timestamp_seconds{vmnodepool,vm,vmid,proxmox_node,phase}` | one series per VM: when it was created |
 | `proxmox_operator_vm_ready_seconds{vmnodepool}` | histogram: time from a VM's creation until it's Ready |
 | `proxmox_operator_vm_create_failures_total{vmnodepool}` | VMs that couldn't be cloned |
+| `proxmox_operator_vm_repairs_total{vmnodepool,action}` | [unhealthy VMs](concepts/vmnodepool.md#unhealthy-vms) that were repaired; `action` is `restart`, `replace`, or `failover` for VMs of an [offline Proxmox node](concepts/vmnodepool.md#proxmox-nodes-that-fail) |
 | `proxmox_operator_hosts{hostconfig,state}` | a HostConfig's hosts by state |
 | `proxmox_operator_host_runs_total{hostconfig,result}` | hosts configured, by result: `ok`, `failed`, `unreachable`, or `none` when the run left no result |
 | `proxmox_operator_proxmox_request_duration_seconds{method,code}` | histogram: Proxmox requests; `code` is `none` without an answer |
@@ -313,8 +314,8 @@ and apply the CRDs before the chart. An upgrade doesn't restart or change VMs.
 To update the *VMs*, for example to a newer template, change the CloudInitConfig.
 `kubectl get vmnodepools -o wide` shows how many VMs are then
 [outdated](concepts/vmnodepool.md#outdated-vms). With `disruption.outdated: Replace`, the operator
-[replaces them](concepts/vmnodepool.md#replacing-them) one at a time. To do it by hand, create a
-second VMNodePool and delete the first.
+[replaces them](concepts/vmnodepool.md#replacing-them) one at a time. To choose which ones
+and when, [name them](concepts/vmnodepool.md#replacing-one-vm).
 
 Before you upgrade Kubernetes, check that the operator is
 [tested with the new version](getting-started/installation.md#kubernetes-versions).

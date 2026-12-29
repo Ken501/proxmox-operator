@@ -343,6 +343,7 @@ workers   ubuntu   3          3     3       2          12d
 | `Configuration` | `vm` or the sizes of the VMNodePool; or the template's name or VMID, the storage, network, user, SSH keys, `userData` or `installGuestAgent` of the CloudInitConfig |
 | `Template` | the template it was cloned from is gone, has another name now, or was built again by a [VMTemplate](vmtemplate.md) |
 | `Versions` | its Kubernetes node has another version of Kubernetes or containerd than [`kubeadmJoin.versions`](hostconfig.md#versions) of the HostConfig sets |
+| `Requested` | nothing: the annotation [`pvekit.dev/replace`](#replacing-one-vm) names the VM. It isn't counted in `OUTDATED` |
 
 - **Not counted:** `replicas`, `placement`, names, labels, taints, Proxmox tags and the ISO
   storage. They don't make another VM.
@@ -396,6 +397,40 @@ disruption:
 - **When `replicas` is lowered,** outdated VMs go first.
 
 The condition `ReplacingOutdated` says how far it is, and what it waits for.
+
+##### Replacing one VM
+
+To replace a particular VM, for example a slow one or one on the wrong Proxmox node, name it in an annotation of the
+VMNodePool, with commas between several:
+
+```bash
+kubectl annotate vmnodepool workers pvekit.dev/replace=workers-7xk2p
+```
+
+It is replaced in the steps above, also when `disruption.outdated` is `Keep`. The operator takes the name off the
+annotation once the VM is being deleted. Until then, you can take it back:
+
+```bash
+kubectl annotate vmnodepool workers pvekit.dev/replace-
+```
+
+- **What is different:** `disruption.budgets` don't apply, since you decide when. A node that you have cordoned is
+  replaced as well.
+- **What isn't:** the node stays while it, or a pod on it, is protected by `pvekit.dev/do-not-disrupt`, and while its
+  pods can't leave. `limits` must allow one VM more.
+- **A VM that doesn't work can be replaced too.** While its Kubernetes node isn't `Ready`, its pods can't leave, so the operator
+  deletes the VM as soon as the new one is up. PodDisruptionBudgets and data in `emptyDir` volumes don't hold it, but
+  `pvekit.dev/do-not-disrupt` does.
+- **The new VM can land on the same Proxmox node.** `placement` decides that as usual.
+- **To remove the VM without a new one,** lower `replicas` in the same step. Named VMs go first:
+
+    ```bash
+    kubectl patch vmnodepool workers --type merge \
+      -p '{"metadata":{"annotations":{"pvekit.dev/replace":"workers-7xk2p"}},"spec":{"replicas":2}}'
+    ```
+
+- **Don't put the annotation in Git.** A tool such as Argo CD would set it again and again, and a VM with a name from
+  `vmNames` would be replaced each time.
 
 #### Everything known about a VM
 
@@ -500,6 +535,19 @@ disruption:
 - The condition `ScalingForPendingPods` says how many empty nodes the budgets keep.
 - With a schedule or time zone that doesn't exist, `Ready` is `False` with the reason
   `InvalidSpec`: the pool then neither removes empty nodes nor creates VMs until you correct it.
+
+### `failover`
+
+Replaces the VMs of a Proxmox node that is offline. Off unless you set it; see [Proxmox nodes that fail](#proxmox-nodes-that-fail).
+
+### `repair`
+
+Restarts and replaces VMs that stay unhealthy. Off unless you set it; see [Unhealthy VMs](#unhealthy-vms).
+
+| Field | Default | Meaning |
+|---|---|---|
+| `after` | `10m` | how long a VM must be unhealthy before it is restarted, and how long the restart has to help. At least `1m` |
+| `maxUnhealthy` | `40%` | how many VMs may be unhealthy at the same time for one to be repaired: a number, or a percentage of the pool's VMs, rounded up |
 
 ## Scaling for pending pods
 
@@ -779,6 +827,85 @@ that have ended don't protect a node.
 
 A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replaced.
 
+## Unhealthy VMs
+
+The operator always starts a VM again that is off. What it doesn't do by itself is touch a VM that runs but doesn't
+work, as it could still hold data or be about to recover. With `repair`, it does:
+
+```yaml
+spec:
+  repair:
+    after: 10m
+    maxUnhealthy: 40%
+```
+
+A VM is unhealthy while its Kubernetes node isn't `Ready`. A VM without a node is unhealthy when it is `Failed`. Then:
+
+1. After 10 minutes, the VM is restarted. The guest gets a minute to shut down, then it is powered off.
+2. When it is still unhealthy 10 minutes after that, it is deleted and the pool creates a new one. The same goes
+   for a VM that breaks again within an hour, this time without another restart.
+
+A VM that never came up isn't restarted but replaced: it would do the same again. When its successors fail as well,
+up to 10 more minutes pass before each new one.
+
+To avoid making things worse, the operator repairs one VM of a pool at a time, and none while
+
+- more VMs are unhealthy than `maxUnhealthy` allows. The cause is then probably something they share, such as the network;
+- another VM of the pool is starting or being deleted.
+
+It never repairs a VM
+
+- whose node is cordoned, by you or by the operator, or has the annotation `pvekit.dev/do-not-disrupt: "true"`. The
+  annotation on a pod doesn't count here: on such a node, the pod doesn't work either;
+- on a Proxmox node that is offline or doesn't answer. See [Proxmox nodes that fail](#proxmox-nodes-that-fail);
+- that runs but never joined Kubernetes. Its [HostConfig](hostconfig.md) says what is wrong.
+
+`disruption.budgets` don't apply, as the VM is already gone for its pods. What is only on the VM's own disk, such as `emptyDir`
+volumes, is lost when it is replaced.
+
+The condition `RepairingVMs` says what the operator does or waits for. `unhealthySince` and `restartedAt` in
+`status.vms` have the times, and each restart and replacement has an event and counts in the metric
+`proxmox_operator_vm_repairs_total`. To look into a broken VM yourself first, cordon its node or
+[pause](../operations.md#pausing) the pool.
+
+## Proxmox nodes that fail
+
+When a Proxmox node goes offline, the pool waits for it: its VMs count as before, so nothing takes their place. With `failover`,
+other Proxmox nodes take over:
+
+```yaml
+spec:
+  failover:
+    after: 10m
+    maxNodes: 1
+```
+
+A VM is lost when Proxmox says that its node is offline and its Kubernetes node isn't `Ready`. After 10 minutes, the pool creates
+a new VM on another Proxmox node, within [`placement`](#placement) and `limits`. The old VM stays in
+`status.vms` as `Deleting`, doesn't count any more, and is deleted when its Proxmox node is back.
+
+The operator replaces no VM
+
+- whose Kubernetes node is `Ready`: the VM still runs, and only the network between the Proxmox nodes is broken;
+- while more Proxmox nodes with VMs of the pool are offline than `maxNodes`. The cause is then probably the network;
+- that Proxmox HA manages, as it starts the VM elsewhere by itself;
+- on a Proxmox node that is online but doesn't answer the API;
+- while the pool can't create one in its place, for example because of `limits`, too little room, or no template on a node that is
+  online. VMs are replaced one after the other, so the pool never gives up more than it gets.
+
+Before you turn it on:
+
+- What is on the VMs' own disks is lost for the pods, such as `emptyDir` volumes.
+- The template must be on another node too, or on shared storage.
+- With `vmNames`, a name is only free again once the old VM is deleted. When no name is left, the new VM gets a generated one.
+- Kubernetes doesn't move the pods of a StatefulSet, or their volumes, while it can't know that the old VM is off. That
+  protects your data. They move when the old VM is deleted, or when you
+  [say that it is off](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#non-graceful-node-shutdown).
+- A VM with `startOnBoot` starts with its Proxmox node and may join for a moment until it is deleted.
+
+The condition `FailingOver` says what the operator did or waits for, and `lostSince` in `status.vms` since when. Each replaced VM
+has an event and counts in the metric `proxmox_operator_vm_repairs_total`, with the action `failover`.
+
 ## Addresses that are taken
 
 When the DHCP range contains an address that the cluster uses itself, a new VM can get it. Two machines then
@@ -812,8 +939,10 @@ This is a safety net, not a replacement for a correct DHCP range:
 | `ScalingDown` | Normal | a VM was picked for deletion |
 | `Consolidating` | Normal | the pods of an underused node are being moved to others |
 | `ConsolidationStopped` | Normal | such a node stays after all; the message says why |
-| `ReplacingOutdated` | Normal | a step of replacing an outdated VM: a new one is created, the pods are being moved, or the VM is deleted |
-| `ReplacingStopped` | Normal | an outdated node stays for now; the message says why |
+| `ReplacingOutdated` | Normal | a step of replacing an outdated or [named](#replacing-one-vm) VM: a new one is created, the pods are being moved, or the VM is deleted |
+| `ReplacingStopped` | Normal, Warning | a node whose VM was to be replaced stays for now, or `pvekit.dev/replace` names a VM that doesn't exist; the message says why |
+| `FailingOver` | Warning | a VM of an [offline Proxmox node](#proxmox-nodes-that-fail) is replaced |
+| `Repairing` | Warning | an [unhealthy VM](#unhealthy-vms) is restarted or replaced; the message says why |
 | `Draining` | Normal | the pods of a VM's Kubernetes node are being evicted |
 | `Deleted` | Normal | a VM is gone |
 | `NodeDeleted` | Normal | the Kubernetes node of a VM that is gone was deleted |
@@ -888,7 +1017,7 @@ the pool's totals, which `limits` are checked against.
 | `Ready` | True | `Ready` | every VM is Ready and the pool has all the VMs it should have |
 | `Ready` | False | `CloudInitConfigNotFound`, `CloudInitConfigNotReady` | as above |
 | `Ready` | False | `InvalidSpec` | `vm.memory` or `vm.diskSize` isn't a whole number of MiB, or memory is below 16Mi |
-| `Ready` | False | `ProxmoxNodeOffline` | VMs are on a Proxmox node that is offline or doesn't answer. They wait for it, keep their phase and aren't replaced; the other VMs go on |
+| `Ready` | False | `ProxmoxNodeOffline` | VMs are on a Proxmox node that is offline or doesn't answer. They wait for it, keep their phase and aren't replaced, unless [`failover`](#proxmox-nodes-that-fail) is set; the other VMs go on |
 | `Ready` | False | `NodeNotFound` | a node in `placement.nodes` or `placement.weights` doesn't exist or the token can't see it |
 | `Ready` | False | `Provisioning` | VMs are being created or deleted; the message counts the ready ones |
 | `Ready` | False | `LimitReached` | a limit, no online node, or the backoff after a failure keeps the pool below `replicas` |
@@ -903,15 +1032,24 @@ the pool's totals, which `limits` are checked against.
 | `ScalingForPendingPods` | False | `NotJoined` | no HostConfig joins the pool's VMs to Kubernetes, or it is paused |
 | `ScalingForPendingPods` | Unknown | `ReadError` | pods or nodes couldn't be read; tried again |
 | `OutOfRoom` | True | `NoRoom` | no Proxmox node can take another VM of the pool; the message says why for each |
-| `ReplacingOutdated` | True | `Replacing` | an outdated VM is being replaced; the message says how many are left |
-| `ReplacingOutdated` | False | `Waiting` | outdated VMs stay for now; the message says why |
+| `ReplacingOutdated` | True | `Replacing` | a VM is being replaced; the message says how many are left |
+| `ReplacingOutdated` | False | `Waiting` | the VMs to replace stay for now; the message says why |
 | `ReplacingOutdated` | False | `UpToDate` | no VM is outdated |
 | `ReplacingOutdated` | False | `NotAllowed` | draining nodes is turned off in the Helm values |
 | `ReplacingOutdated` | Unknown | `ReadError` | nodes or pods couldn't be read |
+| `FailingOver` | True | `FailedOver` | VMs of an offline Proxmox node were replaced; the old ones are deleted when it is back |
+| `FailingOver` | False | `Waiting` | VMs of an offline Proxmox node stay for now; the message says why |
+| `FailingOver` | False | `Healthy` | no Proxmox node with VMs of the pool is offline |
+| `FailingOver` | Unknown | `ReadError` | nodes couldn't be read |
+| `RepairingVMs` | True | `Repairing` | an unhealthy VM is being restarted or replaced |
+| `RepairingVMs` | False | `Waiting` | unhealthy VMs stay for now; the message says why |
+| `RepairingVMs` | False | `Healthy` | all VMs are healthy |
+| `RepairingVMs` | Unknown | `ReadError` | nodes couldn't be read |
 | `OutOfRoom` | True | `PodsElsewhere` | there is room again, and the pods that wait get VMs of the pools in the message |
 
 `ScalingForPendingPods` only exists with `scaling.pendingPods`, `ReplacingOutdated` only with
-`disruption.outdated: Replace`, and `OutOfRoom` only while it is true.
+`disruption.outdated: Replace` or while [a VM is to be replaced](#replacing-one-vm), `RepairingVMs` only with `repair`,
+`FailingOver` only with `failover`, and `OutOfRoom` only while it is true.
 
 A message names the first ten VMs at most and says how many more there are. `status.vms` has
 the `message` of each VM.
@@ -929,6 +1067,8 @@ The API server rejects a VMNodePool when:
 - `scaling.pendingPods` is `true` without `limits.maxVMs`;
 - `vm.cores` or the `cores` of one of `scaling.sizes` is outside 1–512, or there are more than 10 sizes;
 - `disruption.consolidateAfter` isn't a duration like `5m` or `Never`;
+- `failover.after` isn't a duration of at least `1m`, or `failover.maxNodes` is less than 1;
+- `repair.after` isn't a duration of at least `1m`, or `repair.maxUnhealthy` is neither a number nor a percentage;
 - a budget in `disruption.budgets` has only one of `schedule` and `duration`, or a `timeZone`
   without them.
 

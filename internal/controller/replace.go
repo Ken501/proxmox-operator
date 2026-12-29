@@ -57,9 +57,9 @@ func (p *pass) replaceOutdated(ctx context.Context) {
 	if p.deleting {
 		return
 	}
-	if !replacesOutdated(np) {
+	if !replacesOutdated(np) && !slices.ContainsFunc(np.Status.VMs, func(e v1alpha1.VMStatus) bool { return requested(&e) }) {
 		np.Status.ExtraVMs = 0
-		if !p.stopReplacing(ctx, "disruption.outdated isn't Replace any more") {
+		if !p.stopReplacing(ctx, "it isn't to be replaced any more") {
 			p.recheckIn(removingPause)
 			return
 		}
@@ -94,7 +94,7 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 	active := activeVMs(vms)
 	outdated := 0
 	for _, i := range active {
-		if len(vms[i].Outdated) > 0 {
+		if mustGo(np, &vms[i]) {
 			outdated++
 		}
 	}
@@ -108,10 +108,10 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 	}
 	p.recheckIn(demandRequeue)
 	if len(active) > wanted(np) {
-		return waiting("%d outdated VM(s) stay for now: the pool has more VMs than it should", outdated)
+		return waiting("%d VM(s) to replace stay for now: the pool has more VMs than it should", outdated)
 	}
-	if len(active) < len(vms) {
-		return working("%d outdated VM(s) left; waiting until %d VM(s) are deleted", outdated, len(vms)-len(active))
+	if n := p.leavingVMs(); n > 0 {
+		return working("%d VM(s) to replace left; waiting until %d VM(s) are deleted", outdated, n)
 	}
 
 	var nodes corev1.NodeList
@@ -140,9 +140,9 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 		ours := false
 		if o.node != nil {
 			_, ours = replacingSince(o.node)
-			p.preferOthers(ctx, o.node, len(e.Outdated) > 0)
+			p.preferOthers(ctx, o.node, mustGo(np, e))
 		}
-		if len(e.Outdated) == 0 {
+		if !mustGo(np, e) {
 			if ours {
 				p.giveUp(ctx, o, notOutdated)
 			}
@@ -159,7 +159,7 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 			stay = append(stay, e.Name+": "+e.Message)
 		case ours:
 			moving = &o
-		case o.node != nil && o.node.Spec.Unschedulable:
+		case o.node != nil && o.node.Spec.Unschedulable && !requested(e):
 			stay = append(stay, e.Name+": its node is cordoned")
 		case e.EmptySince != nil && goesByItself:
 			stay = append(stay, e.Name+" is empty and goes without being replaced")
@@ -174,40 +174,51 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 		if !later {
 			np.Status.ExtraVMs = 0
 		}
-		return waiting("%d outdated VM(s) stay for now: %s", outdated, list(stay, "; "))
+		return waiting("%d VM(s) to replace stay for now: %s", outdated, list(stay, "; "))
 	}
+	// Budgets are about what the operator does by itself, not about what somebody asks for.
 	if p.mayRemove(v1alpha1.DisruptionOutdated, len(active)) < 1 {
-		if moving != nil {
+		if moving != nil && !requested(moving.vm) {
 			p.giveUp(ctx, *moving, "disruption.budgets keep it")
+			moving = nil
 		}
-		return waiting("%d outdated VM(s) stay for now: disruption.budgets keep them", outdated)
+		may = slices.DeleteFunc(may, func(o old) bool { return !requested(o.vm) })
 	}
-	slices.SortStableFunc(may, func(a, b old) int { // the ones that don't work first, then the oldest
+	if moving == nil && len(may) == 0 {
+		return waiting("%d VM(s) to replace stay for now: disruption.budgets keep them", outdated)
+	}
+	slices.SortStableFunc(may, func(a, b old) int { // the requested ones first, then those that don't work, then the oldest
+		if x, y := requested(a.vm), requested(b.vm); x != y {
+			if x {
+				return -1
+			}
+			return 1
+		}
 		return cmp.Or(min(deletionRank(*a.vm), 2)-min(deletionRank(*b.vm), 2), createdAt(*a.vm, p.now()).Compare(createdAt(*b.vm, p.now())))
 	})
 
 	// VMs with fixed names can't be there twice, so with these the old one goes first.
 	if moving == nil && np.Status.ExtraVMs == 0 && len(np.Spec.VMNames) == 0 && len(active) <= target(np) {
 		if p.waiting {
-			return waiting("%d outdated VM(s) stay for now: pods are waiting for VMs, and these come first", outdated)
+			return waiting("%d VM(s) to replace stay for now: pods are waiting for VMs, and these come first", outdated)
 		}
 		if len(active) < target(np) {
-			return waiting("%d outdated VM(s) stay for now: the pool doesn't have all of its VMs yet", outdated)
+			return waiting("%d VM(s) to replace stay for now: the pool doesn't have all of its VMs yet", outdated)
 		}
 		if msg := p.notUp(vms, active, nodeOf, len(nodes.Items) > 0); msg != "" {
-			return waiting("%d outdated VM(s) stay for now: %s", outdated, msg)
+			return waiting("%d VM(s) to replace stay for now: %s", outdated, msg)
 		}
 		np.Status.ExtraVMs = 1 // withoutExtra takes it back when limits or room don't allow it
-		return working("%d outdated VM(s) left; creating a new one", outdated)
+		return working("%d VM(s) to replace left; creating a new one", outdated)
 	}
 	if len(active) < wanted(np) {
-		return working("%d outdated VM(s) left; creating a new one", outdated)
+		return working("%d VM(s) to replace left; creating a new one", outdated)
 	}
 	if msg := p.notUp(vms, active, nodeOf, len(nodes.Items) > 0); msg != "" {
 		if moving != nil {
 			p.giveUp(ctx, *moving, msg)
 		}
-		return working("%d outdated VM(s) left; no other goes yet: %s", outdated, msg)
+		return working("%d VM(s) to replace left; no other goes yet: %s", outdated, msg)
 	}
 
 	if moving != nil {
@@ -215,9 +226,9 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 	}
 	var why []string
 	for _, o := range may {
-		if o.node == nil {
+		if o.node == nil || askedAndBroken(o) {
 			p.replaced(ctx, o.vm)
-			return working("%d outdated VM(s) left", outdated-1)
+			return working("%d VM(s) to replace left", outdated-1)
 		}
 		if err := p.mayEmpty(ctx, o); err != nil {
 			why = append(why, fmt.Sprintf("%s: %v", o.vm.Name, err))
@@ -225,57 +236,69 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 		}
 		if err := p.cordonToReplace(ctx, o.node); err != nil {
 			ctrl.LoggerFrom(ctx).Info("couldn't cordon the outdated node "+o.node.Name+"; trying again", "error", err.Error())
-			return working("%d outdated VM(s) left; cordoning node %s", outdated, o.node.Name)
+			return working("%d VM(s) to replace left; cordoning node %s", outdated, o.node.Name)
 		}
 		p.movedNow(o.vm.Name)
 		o.vm.EmptySince, o.vm.UnderusedSince = nil, nil
 		p.recheckIn(removingPause)
-		p.event(ctx, o.vm, normal, "ReplacingOutdated", "moving the pods off node %s: its VM is outdated", o.node.Name)
-		return working("%d outdated VM(s) left; moving the pods off node %s", outdated, o.node.Name)
+		p.event(ctx, o.vm, normal, "ReplacingOutdated", "moving the pods off node %s: %s", o.node.Name, whyReplaced(o.vm))
+		return working("%d VM(s) to replace left; moving the pods off node %s", outdated, o.node.Name)
 	}
-	return waiting("%d outdated VM(s) stay for now: %s", outdated, list(append(why, stay...), "; "))
+	return waiting("%d VM(s) to replace stay for now: %s", outdated, list(append(why, stay...), "; "))
 }
 
 // replaceMoving goes on with a node that is being emptied.
 func (p *pass) replaceMoving(ctx context.Context, o old, outdated int, working func(string, ...any) metav1.Condition) metav1.Condition {
+	if askedAndBroken(o) {
+		p.replaced(ctx, o.vm)
+		return working("%d VM(s) to replace left", outdated-1)
+	}
 	since, _ := replacingSince(o.node)
 	took := p.now().Sub(since)
 	if took > p.DrainTimeout {
 		p.movedNow(o.vm.Name) // the pause begins now
 		p.giveUp(ctx, o, "its pods couldn't leave within "+p.DrainTimeout.String())
-		return working("%d outdated VM(s) left; node %s stays for now, because its pods couldn't leave within %s", outdated, o.node.Name, p.DrainTimeout)
+		return working("%d VM(s) to replace left; node %s stays for now, because its pods couldn't leave within %s", outdated, o.node.Name, p.DrainTimeout)
 	}
 	if took < removingPause {
 		p.recheckIn(removingPause - took)
-		return working("%d outdated VM(s) left; moving the pods off node %s", outdated, o.node.Name)
+		return working("%d VM(s) to replace left; moving the pods off node %s", outdated, o.node.Name)
 	}
 	left, blocked, err := p.evictPods(ctx, o.node)
 	p.recheckIn(removingPause)
 	switch {
 	case err != nil:
 		ctrl.LoggerFrom(ctx).Info("couldn't move all pods off node "+o.node.Name+"; trying again", "error", err.Error())
-		return working("%d outdated VM(s) left; moving the pods off node %s: %v", outdated, o.node.Name, err)
+		return working("%d VM(s) to replace left; moving the pods off node %s: %v", outdated, o.node.Name, err)
 	case len(blocked) > 0:
-		return working("%d outdated VM(s) left; %d pod(s) are still on node %s; a PodDisruptionBudget holds %s", outdated, left, o.node.Name, list(blocked, ", "))
+		return working("%d VM(s) to replace left; %d pod(s) are still on node %s; a PodDisruptionBudget holds %s", outdated, left, o.node.Name, list(blocked, ", "))
 	case left > 0:
-		return working("%d outdated VM(s) left; %d pod(s) are still on node %s", outdated, left, o.node.Name)
+		return working("%d VM(s) to replace left; %d pod(s) are still on node %s", outdated, left, o.node.Name)
 	}
 	p.replaced(ctx, o.vm)
-	return working("%d outdated VM(s) left", outdated-1)
+	return working("%d VM(s) to replace left", outdated-1)
 }
 
 // replaced marks an outdated VM for deletion.
 func (p *pass) replaced(ctx context.Context, e *v1alpha1.VMStatus) {
-	p.event(ctx, e, normal, "ReplacingOutdated", "deleting VM %s (VMID %d): it was outdated (%v)", e.Name, e.VMID, e.Outdated)
-	e.Phase, e.Message, e.EmptySince, e.UnderusedSince = v1alpha1.VMPhaseDeleting, "it was outdated", nil, nil
+	p.event(ctx, e, normal, "ReplacingOutdated", "deleting VM %s (VMID %d): %s", e.Name, e.VMID, whyReplaced(e))
+	e.Phase, e.Message, e.EmptySince, e.UnderusedSince = v1alpha1.VMPhaseDeleting, "it is being replaced", nil, nil
 	p.nodePool.Status.ExtraVMs = 0
+}
+
+// whyReplaced says why a VM is replaced, for events.
+func whyReplaced(e *v1alpha1.VMStatus) string {
+	if requested(e) {
+		return "the annotation " + v1alpha1.ReplaceAnnotation + " asks for it"
+	}
+	return fmt.Sprintf("the VM is outdated %v", e.Outdated)
 }
 
 // notUp says which up-to-date VM can't take pods yet, "" when all can.
 func (p *pass) notUp(vms []v1alpha1.VMStatus, active []int, nodeOf func(*v1alpha1.VMStatus) *corev1.Node, joined bool) string {
 	for _, i := range active {
 		e := &vms[i]
-		if len(e.Outdated) > 0 {
+		if mustGo(p.nodePool, e) {
 			continue
 		}
 		if e.Phase != v1alpha1.VMPhaseReady {
@@ -346,8 +369,9 @@ func (p *pass) haveRoom(ctx context.Context, from *corev1.Node, pods []*corev1.P
 // freesName reports whether an outdated VM is being deleted whose name from spec.vmNames the next
 // VM gets.
 func (p *pass) freesName() bool {
-	return replacesOutdated(p.nodePool) && slices.ContainsFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool {
-		return e.Phase == v1alpha1.VMPhaseDeleting && len(e.Outdated) > 0 && slices.Contains(p.nodePool.Spec.VMNames, e.Name)
+	return slices.ContainsFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool {
+		_, offline := p.offline[int(e.VMID)] // that may take days
+		return e.Phase == v1alpha1.VMPhaseDeleting && mustGo(p.nodePool, &e) && !offline && slices.Contains(p.nodePool.Spec.VMNames, e.Name)
 	})
 }
 
@@ -357,7 +381,7 @@ func (p *pass) extraSize() vmSize {
 	var oldest *v1alpha1.VMStatus
 	for _, i := range activeVMs(p.nodePool.Status.VMs) {
 		e := &p.nodePool.Status.VMs[i]
-		if len(e.Outdated) > 0 && (oldest == nil || createdAt(*e, p.now()).Before(createdAt(*oldest, p.now()))) {
+		if mustGo(p.nodePool, e) && (oldest == nil || createdAt(*e, p.now()).Before(createdAt(*oldest, p.now()))) {
 			oldest = e
 		}
 	}
@@ -376,7 +400,13 @@ func (p *pass) withoutExtra() {
 	if p.limit == "" || np.Status.ExtraVMs == 0 || len(activeVMs(np.Status.VMs)) != target(np) {
 		return
 	}
-	c := notReady(v1alpha1.ReasonWaiting, "%d outdated VM(s) stay for now: a new one can't be created: %s", np.Status.OutdatedVMs, p.limit)
+	n := 0
+	for i := range np.Status.VMs {
+		if mustGo(np, &np.Status.VMs[i]) {
+			n++
+		}
+	}
+	c := notReady(v1alpha1.ReasonWaiting, "%d VM(s) to replace stay for now: a new one can't be created: %s", n, p.limit)
 	c.Type, c.ObservedGeneration = v1alpha1.ConditionReplacing, np.Generation
 	meta.SetStatusCondition(&np.Status.Conditions, c)
 	np.Status.ExtraVMs, p.limit, p.roomless = 0, "", ""
@@ -387,6 +417,9 @@ func (p *pass) cordonToReplace(ctx context.Context, node *corev1.Node) error {
 	node.Spec.Unschedulable = true
 	if node.Annotations == nil {
 		node.Annotations = map[string]string{}
+	}
+	if _, ours := node.Annotations[removingAnnotation]; base.Spec.Unschedulable && !ours {
+		node.Annotations[cordonedAnnotation] = "true"
 	}
 	delete(node.Annotations, removingAnnotation)
 	node.Annotations[replacingAnnotation] = p.now().UTC().Format(time.RFC3339)
@@ -419,7 +452,8 @@ func (p *pass) preferOthers(ctx context.Context, node *corev1.Node, others bool)
 // giveUp lets pods on a node again whose VM was being replaced.
 func (p *pass) giveUp(ctx context.Context, o old, why string) (done bool) {
 	base := o.node.DeepCopy()
-	o.node.Spec.Unschedulable = false
+	_, o.node.Spec.Unschedulable = o.node.Annotations[cordonedAnnotation]
+	delete(o.node.Annotations, cordonedAnnotation)
 	delete(o.node.Annotations, replacingAnnotation)
 	if err := p.Patch(ctx, o.node, client.MergeFrom(base)); client.IgnoreNotFound(err) != nil {
 		ctrl.LoggerFrom(ctx).Info("couldn't uncordon node "+o.node.Name+"; trying again", "error", err.Error())
