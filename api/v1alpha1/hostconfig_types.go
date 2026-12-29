@@ -186,6 +186,7 @@ type HostFile struct {
 
 // KubeadmJoin configures how hosts join the cluster the operator runs in.
 // +kubebuilder:validation:XValidation:rule="!has(self.versions) || !has(self.installPackages) || self.installPackages",message="versions needs installPackages"
+// +kubebuilder:validation:XValidation:rule="!has(self.kubernetesPackages) || !has(self.installPackages) || self.installPackages",message="kubernetesPackages needs installPackages"
 type KubeadmJoin struct {
 	// APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.
 	// When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`
@@ -196,7 +197,7 @@ type KubeadmJoin struct {
 
 	// InstallPackages prepares the host first: swap off, kernel modules and sysctls,
 	// containerd, and kubeadm and kubelet of the cluster's minor version from
-	// pkgs.k8s.io. It supports Debian and Ubuntu. Set it to false when the image or a
+	// pkgs.k8s.io or KubernetesPackages. It supports Debian and Ubuntu. Set it to false when the image or a
 	// playbook already provides them.
 	// +kubebuilder:default=true
 	// +optional
@@ -208,6 +209,11 @@ type KubeadmJoin struct {
 	// +optional
 	Versions *NodeVersions `json:"versions,omitempty"`
 
+	// KubernetesPackages is where InstallPackages gets kubeadm and kubelet from. The default
+	// is the operator's, which is pkgs.k8s.io if nothing else was configured.
+	// +optional
+	KubernetesPackages *KubernetesPackages `json:"kubernetesPackages,omitempty"`
+
 	// Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added
 	// too.
 	// +optional
@@ -216,6 +222,24 @@ type KubeadmJoin struct {
 	// IgnorePreflightErrors are kubeadm preflight checks whose errors become warnings.
 	// +optional
 	IgnorePreflightErrors []string `json:"ignorePreflightErrors,omitempty"`
+}
+
+// KubernetesPackages is an apt repository with the packages of Kubernetes.
+// +kubebuilder:validation:XValidation:rule="self.url.startsWith('https://') || has(self.key)",message="a url without https needs the key"
+type KubernetesPackages struct {
+	// URL of the repository, for example `https://mirror.example.com/kubernetes/{minor}/deb`.
+	// `{minor}` stands for the cluster's minor version, such as `v1.36`. The hosts must
+	// trust the server's certificate.
+	// +kubebuilder:validation:Pattern=`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/([a-zA-Z0-9._~:%+=-]|\{minor\})*)*$`
+	// +kubebuilder:validation:MaxLength=500
+	URL string `json:"url"`
+
+	// Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts
+	// get it from `Release.key` in the repository and trust it.
+	// +kubebuilder:validation:Pattern=`^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----`
+	// +kubebuilder:validation:MaxLength=50000
+	// +optional
+	Key string `json:"key,omitempty"`
 }
 
 // SameAsCluster as a version is the API server's own.

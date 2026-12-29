@@ -82,6 +82,16 @@ hostConfigs:
   # keeps its bootstrap tokens. Set it to false when you don't join nodes, to take away that
   # permission.
   kubeadmJoin: true
+  # Where hosts that join get the Kubernetes packages from, unless their HostConfig says
+  # otherwise. The default is the Kubernetes project's server, pkgs.k8s.io.
+  kubernetesPackages:
+    # -- URL of another apt repository with these packages, for example
+    # https://mirror.example.com/kubernetes/{minor}/deb, where {minor} stands for the cluster's
+    # minor version, such as v1.36. A change only affects hosts that join afterwards.
+    url: ""
+    # -- The public key it is signed with (ASCII-armored). When empty, hosts get it from
+    # Release.key in the repository, and trust whoever runs the server.
+    key: ""
 
 # New patch versions of Kubernetes, for HostConfigs with versions.kubernetes: Latest.
 kubernetesVersions:

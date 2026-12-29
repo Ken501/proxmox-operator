@@ -6,13 +6,16 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"maps"
 	"math/big"
 	"net/url"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -91,17 +94,64 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 		APIServerEndpoint:     endpoint,
 		Token:                 id + "." + secret,
 		CACertHashes:          hashes,
-		KubernetesMinor:       fmt.Sprintf("v%d.%d", v.Major(), v.Minor()),
 		KubernetesVersion:     kubernetes,
 		ContainerdVersion:     containerd,
 		InstallPackages:       spec.InstallPackages == nil || *spec.InstallPackages,
 		IgnorePreflightErrors: spec.IgnorePreflightErrors,
 	}
+	j.PackagesURL, j.PackagesKey = packages(spec.KubernetesPackages, r.KubernetesPackages, v)
 	if len(taints) > 0 {
 		j.Taints = taints
 	}
 	j.Labels = formatLabels(labels)
 	return j, nil
+}
+
+// defaultPackages is the Kubernetes project's own repository.
+const defaultPackages = "https://pkgs.k8s.io/core:/stable:/{minor}/deb"
+
+// packages returns the repository that hosts install Kubernetes from, and its key: that of the
+// HostConfig, else that of the operator. They aren't mixed, as a key belongs to its repository.
+func packages(own, fallback *v1alpha1.KubernetesPackages, server *version.Version) (repo, key string) {
+	repo = defaultPackages
+	if own == nil {
+		own = fallback
+	}
+	if own != nil {
+		repo, key = strings.TrimRight(own.URL, "/"), own.Key
+	}
+	if key != "" {
+		key = strings.TrimSpace(key) + "\n"
+	}
+	return strings.ReplaceAll(repo, "{minor}", fmt.Sprintf("v%d.%d", server.Major(), server.Minor())), key
+}
+
+var (
+	packagesURL = regexp.MustCompile(`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/([a-zA-Z0-9._~:%+=-]|\{minor\})*)*$`)
+	packagesKey = regexp.MustCompile(`^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----`)
+)
+
+// ParsePackages reads the operator's own setting, which has the same rules as a HostConfig's.
+func ParsePackages(s string) (*v1alpha1.KubernetesPackages, error) {
+	var p v1alpha1.KubernetesPackages
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return nil, err
+	}
+	switch {
+	case p == v1alpha1.KubernetesPackages{}:
+		return nil, nil
+	case p.URL == "":
+		return nil, errors.New("the key needs a url")
+	case !packagesURL.MatchString(p.URL):
+		return nil, fmt.Errorf("%q isn't the http(s) URL of a repository", p.URL)
+	case p.Key != "" && !packagesKey.MatchString(p.Key):
+		return nil, errors.New("the key isn't an ASCII-armored PGP public key")
+	case p.Key == "" && !strings.HasPrefix(p.URL, "https://"):
+		return nil, errors.New("a url without https needs the key")
+	}
+	return &p, nil
 }
 
 // nodeVersions returns the versions to install, empty for the default. kubeadm only joins a

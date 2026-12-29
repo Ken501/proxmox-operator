@@ -433,8 +433,9 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `apiServerEndpoint` _string_ | APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.<br />When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`<br />namespace, which kubeadm creates. |  | Pattern: `^[^:/\s]+:[0-9]\{1,5\}$` <br />Optional: \{\} <br /> |
-| `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io. It supports Debian and Ubuntu. Set it to false when the image or a<br />playbook already provides them. | true | Optional: \{\} <br /> |
+| `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io or KubernetesPackages. It supports Debian and Ubuntu. Set it to false when the image or a<br />playbook already provides them. | true | Optional: \{\} <br /> |
 | `versions` _[NodeVersions](#nodeversions)_ | Versions are what InstallPackages installs. When unset, hosts get the newest patch of<br />the cluster's minor version, and the distribution's containerd. Hosts that joined<br />already keep theirs. |  | Optional: \{\} <br /> |
+| `kubernetesPackages` _[KubernetesPackages](#kubernetespackages)_ | KubernetesPackages is where InstallPackages gets kubeadm and kubelet from. The default<br />is the operator's, which is pkgs.k8s.io if nothing else was configured. |  | Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added<br />too. |  | Optional: \{\} <br /> |
 | `ignorePreflightErrors` _string array_ | IgnorePreflightErrors are kubeadm preflight checks whose errors become warnings. |  | Optional: \{\} <br /> |
 
@@ -472,6 +473,23 @@ _Appears in:_
 | `role` _string_ | Role is the nodes' role, which `kubectl get nodes` shows: `gpu` gives them the<br />label `node-role.kubernetes.io/gpu`. Defaults to `worker`; `""` gives them none.<br />Changing it changes the role of the nodes the pool has. `control-plane` and<br />`master` aren't allowed: they attract pods meant for control plane nodes. |  | MaxLength: 63 <br />Pattern: `^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$` <br />Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | Labels are added to every node. |  | Optional: \{\} <br /> |
 | `taints` _[Taint](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#taint-v1-core) array_ | Taints are added to every node. |  | Optional: \{\} <br /> |
+
+
+#### KubernetesPackages
+
+
+
+KubernetesPackages is an apt repository with the packages of Kubernetes.
+
+
+
+_Appears in:_
+- [KubeadmJoin](#kubeadmjoin)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `url` _string_ | URL of the repository, for example `https://mirror.example.com/kubernetes/\{minor\}/deb`.<br />`\{minor\}` stands for the cluster's minor version, such as `v1.36`. The hosts must<br />trust the server's certificate. |  | MaxLength: 500 <br />Pattern: `^https?://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?(/([a-zA-Z0-9._~:%+=-]\|\\{minor\\})*)*$` <br /> |
+| `key` _string_ | Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts<br />get it from `Release.key` in the repository and trust it. |  | MaxLength: 50000 <br />Pattern: `^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----` <br />Optional: \{\} <br /> |
 
 
 #### KubernetesVersions

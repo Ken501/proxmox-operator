@@ -87,16 +87,24 @@
             state: directory
             mode: "0755"
 
-        - name: Add the Kubernetes package key
+        - name: Add the given Kubernetes package key
+          when: pvekit_packages_key | length > 0
+          ansible.builtin.copy:
+            dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
+            content: "{{ pvekit_packages_key }}"
+            mode: "0644"
+
+        - name: Get the Kubernetes package key
+          when: pvekit_packages_key | length == 0
           ansible.builtin.get_url:
-            url: "https://pkgs.k8s.io/core:/stable:/{{ pvekit_kubernetes_minor }}/deb/Release.key"
+            url: "{{ pvekit_packages_url }}/Release.key"
             dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
             mode: "0644"
 
         - name: Add the Kubernetes packages
           ansible.builtin.copy:
             dest: /etc/apt/sources.list.d/kubernetes.list
-            content: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.asc] https://pkgs.k8s.io/core:/stable:/{{ pvekit_kubernetes_minor }}/deb/ /\n"
+            content: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.asc] {{ pvekit_packages_url }}/ /\n"
             mode: "0644"
 
         - name: Install kubeadm and kubelet

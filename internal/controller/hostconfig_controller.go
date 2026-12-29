@@ -76,6 +76,9 @@ type HostConfigReconciler struct {
 	Scheduling JobScheduling
 	// JobPod is how the Jobs get their image, and what they may use.
 	JobPod JobPod
+	// KubernetesPackages is where hosts install Kubernetes from when their HostConfig doesn't say;
+	// nil for the Kubernetes project's server.
+	KubernetesPackages *v1alpha1.KubernetesPackages
 	// ServerVersion returns the API server's version, for example v1.36.0.
 	ServerVersion func() (string, error)
 	// KubernetesVersions finds the versions for `versions.kubernetes: Latest`. Without it, the
