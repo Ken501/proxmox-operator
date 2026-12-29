@@ -229,6 +229,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		if err := r.patchStatus(ctx, &nodePool, base); err != nil {
 			return ctrl.Result{}, err
 		}
+		p.rememberTry()
 		base = nodePool.DeepCopy()
 	}
 	p.progress(ctx)
@@ -239,6 +240,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		// Nothing was cloned: the VMIDs weren't recorded.
 		return ctrl.Result{}, err
 	}
+	p.rememberTry()
 	if len(p.newVMs) > 0 {
 		base = nodePool.DeepCopy()
 		if p.cloneNew(ctx) {
