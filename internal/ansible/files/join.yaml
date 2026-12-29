@@ -49,6 +49,12 @@
           ansible.builtin.command: sysctl -p /etc/sysctl.d/99-pvekit-kubernetes.conf
           changed_when: false
 
+        # One that doesn't work, from the template or an earlier run, would stop apt here
+        - name: Remove an old source of the Kubernetes packages
+          ansible.builtin.file:
+            path: /etc/apt/sources.list.d/kubernetes.list
+            state: absent
+
         - name: Install containerd
           ansible.builtin.apt:
             name: "{{ pvekit_containerd }}"

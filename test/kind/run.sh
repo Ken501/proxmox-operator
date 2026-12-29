@@ -136,7 +136,7 @@ sed "s/HOST_ADDRESS/$address/" test/kind/hostconfig.yaml | k apply -f -
 step "Wait for containerd on the host, then copy the cluster's network images"
 for _ in $(seq 180); do
   # Written after the join playbook's last restart of containerd
-  docker exec $HOST test -e /etc/apt/sources.list.d/kubernetes.list && break
+  docker exec $HOST test -e /etc/apt/keyrings/kubernetes-apt-keyring.asc && break
   sleep 2
 done
 images=$(docker exec $CP crictl images -o json | grep -oE '"[^"]*(kindnetd|kube-proxy|/pause):[^"]+"' | tr -d '"')
