@@ -437,7 +437,8 @@ func (p *pass) scale(ctx context.Context) {
 	if missing <= 0 || p.cic == nil || p.problem != nil {
 		return
 	}
-	if p.freesName() {
+	// The status of a config that was just changed still has the templates from before.
+	if p.freesName() || p.cic.Status.ObservedGeneration != p.cic.Generation {
 		p.busy = true
 		return
 	}
