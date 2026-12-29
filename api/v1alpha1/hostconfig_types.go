@@ -56,10 +56,25 @@ type HostConfigSpec struct {
 	// +optional
 	KubeadmJoin *KubeadmJoin `json:"kubeadmJoin,omitempty"`
 
+	// Job has settings of the Jobs that configure the hosts.
+	// +optional
+	Job *JobSpec `json:"job,omitempty"`
+
 	// Timeout bounds one run, including its retries.
 	// +kubebuilder:default="30m"
 	// +optional
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
+}
+
+// JobSpec are settings of a HostConfig's Jobs.
+type JobSpec struct {
+	// Image replaces the Ansible image of the operator's Helm values (`hostConfigs.image`),
+	// for example for more collections. The Helm value `hostConfigs.allowedImages` must allow
+	// it. Another image doesn't configure hosts again.
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$`
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	Image string `json:"image,omitempty"`
 }
 
 // Host is a machine to configure.

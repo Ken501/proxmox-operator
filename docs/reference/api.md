@@ -295,6 +295,7 @@ _Appears in:_
 | `variables` _object (keys:string, values:string)_ | Variables are passed to the playbooks as extra variables. They are stored in<br />plain text: use VariablesSecretRef for secrets. |  | Optional: \{\} <br /> |
 | `variablesSecretRef` _[KeyReference](#keyreference)_ | VariablesSecretRef selects a Secret key that holds a YAML or JSON document of<br />extra variables. They take precedence over Variables. |  | Optional: \{\} <br /> |
 | `kubeadmJoin` _[KubeadmJoin](#kubeadmjoin)_ | KubeadmJoin, when set, joins every host to the cluster the operator runs in with<br />`kubeadm join`, after the playbooks. Each host becomes a worker node named after<br />the host. |  | Optional: \{\} <br /> |
+| `job` _[JobSpec](#jobspec)_ | Job has settings of the Jobs that configure the hosts. |  | Optional: \{\} <br /> |
 | `timeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#duration-v1-meta)_ | Timeout bounds one run, including its retries. | 30m | Optional: \{\} <br /> |
 
 
@@ -381,6 +382,22 @@ _Appears in:_
 | `lastRunTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | LastRunTime is when the last run on the host finished. |  | Optional: \{\} <br /> |
 | `nodeReady` _boolean_ | NodeReady is whether the host's Kubernetes node is Ready. It is only set with<br />KubeadmJoin. |  | Optional: \{\} <br /> |
 | `message` _string_ | Message explains the state. |  | Optional: \{\} <br /> |
+
+
+#### JobSpec
+
+
+
+JobSpec are settings of a HostConfig's Jobs.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `image` _string_ | Image replaces the Ansible image of the operator's Helm values (`hostConfigs.image`),<br />for example for more collections. The Helm value `hostConfigs.allowedImages` must allow<br />it. Another image doesn't configure hosts again. |  | MaxLength: 512 <br />Pattern: `^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$` <br />Optional: \{\} <br /> |
 
 
 #### KeyReference

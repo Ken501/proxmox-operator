@@ -81,7 +81,7 @@ func main() {
 	flag.StringVar(&namespace, "namespace", os.Getenv("POD_NAMESPACE"), "The operator's namespace, where HostConfigs run and find their Secrets and ConfigMaps. Defaults to $POD_NAMESPACE.")
 	flag.StringVar(&ownSecrets, "own-secrets", "", "Secrets that the operator itself runs with, separated by commas. HostConfigs can't use them.")
 	flag.StringVar(&ansibleImage, "ansible-image", "docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15", "Ansible image that configures the hosts of HostConfigs.")
-	flag.StringVar(&jobPodJSON, "job-pod", "{}", "Settings of the pods of HostConfig Jobs: a JSON object with imagePullPolicy, imagePullSecrets and resources.")
+	flag.StringVar(&jobPodJSON, "job-pod", "{}", "Settings of the pods of HostConfig Jobs: a JSON object with imagePullPolicy, imagePullSecrets, resources and allowedImages.")
 	flag.StringVar(&scheduling, "job-scheduling", "{}", "Where HostConfig Jobs may run: a JSON object with the nodeSelector and tolerations of their pods.")
 	flag.DurationVar(&checkVersions, "kubernetes-version-check-interval", 0, "How often to look for new patch versions of Kubernetes on pkgs.k8s.io, for HostConfigs with versions.kubernetes: Latest. 0 never does.")
 	flag.StringVar(&notifyType, "notifications-type", "discord", "Service of the webhook in $NOTIFICATIONS_WEBHOOK_URL: notifier.")

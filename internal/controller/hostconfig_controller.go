@@ -70,7 +70,7 @@ type HostConfigReconciler struct {
 	Recorder events.EventRecorder
 	// Namespace is the operator's: the runs and the objects a HostConfig names are in it.
 	Namespace string
-	// Image is the Ansible image of the Jobs.
+	// Image is the Ansible image of the Jobs, unless a HostConfig has its own.
 	Image string
 	// Scheduling is where the Jobs may run.
 	Scheduling JobScheduling
@@ -101,6 +101,19 @@ type JobPod struct {
 	ImagePullPolicy  corev1.PullPolicy             `json:"imagePullPolicy,omitempty"`
 	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
 	Resources        corev1.ResourceRequirements   `json:"resources,omitempty"`
+	// AllowedImages are the images that HostConfigs may choose. One that ends in * allows all
+	// that begin with the rest.
+	AllowedImages []string `json:"allowedImages,omitempty"`
+}
+
+// allows tells whether HostConfigs may choose an image.
+func (j JobPod) allows(image string) bool {
+	return slices.ContainsFunc(j.AllowedImages, func(a string) bool {
+		if begin, ok := strings.CutSuffix(a, "*"); ok {
+			return strings.HasPrefix(image, begin)
+		}
+		return image == a
+	})
 }
 
 // Validate finds mistakes that would otherwise only show when a Job is created.
@@ -109,6 +122,11 @@ func (j JobPod) Validate() error {
 	case "", corev1.PullAlways, corev1.PullIfNotPresent, corev1.PullNever:
 	default:
 		return fmt.Errorf("imagePullPolicy %q: use Always, IfNotPresent or Never", j.ImagePullPolicy)
+	}
+	for _, a := range j.AllowedImages {
+		if a == "" || strings.Contains(strings.TrimSuffix(a, "*"), "*") {
+			return fmt.Errorf("allowedImages: %q: write an image, or its beginning and one * at the end", a)
+		}
 	}
 	for name, limit := range j.Resources.Limits {
 		if request, ok := j.Resources.Requests[name]; ok && request.Cmp(limit) > 0 {
@@ -286,6 +304,9 @@ func (r *HostConfigReconciler) poolHosts(ctx context.Context, hc *v1alpha1.HostC
 
 // resolve reads what hc refers to: its hosts, playbooks and Secrets.
 func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostConfig) (*inputs, error) {
+	if image := r.imageOf(hc); image != r.Image && !r.JobPod.allows(image) {
+		return nil, problemf(v1alpha1.ReasonImageNotAllowed, "the image %s isn't allowed: add it to the Helm value hostConfigs.allowedImages, or remove job.image", image)
+	}
 	in := &inputs{down: map[string]bool{}, keyless: map[string]bool{}}
 	for _, h := range hc.Spec.Hosts {
 		in.hosts = append(in.hosts, ansible.Host{Name: h.Name, Address: h.Address, Port: h.Port})
@@ -370,6 +391,14 @@ func hashKey(ctx context.Context, reader client.Reader, writer client.Writer, na
 		return nil, problemf(v1alpha1.ReasonSecretNotFound, "Secret %s has no usable %q; restore it, or delete it to configure all hosts again with a new one", name, hashKeyField)
 	}
 	return s.Data[hashKeyField], nil
+}
+
+// imageOf is the Ansible image of hc's Jobs.
+func (r *HostConfigReconciler) imageOf(hc *v1alpha1.HostConfig) string {
+	if j := hc.Spec.Job; j != nil && j.Image != "" {
+		return j.Image
+	}
+	return r.Image
 }
 
 func sshKeyOf(hc *v1alpha1.HostConfig) string {
@@ -599,7 +628,7 @@ func (r *HostConfigReconciler) job(hc *v1alpha1.HostConfig, timeout time.Duratio
 					},
 					Containers: []corev1.Container{{
 						Name:            "ansible",
-						Image:           r.Image,
+						Image:           r.imageOf(hc),
 						ImagePullPolicy: r.JobPod.ImagePullPolicy,
 						Resources:       r.JobPod.Resources,
 						Command:         []string{"/bin/sh", ansible.RunDir + "/run.sh"},

@@ -11,7 +11,7 @@ them, and what is left to you.
 
 | Someone who | can | can't | You |
 |---|---|---|---|
-| may write **HostConfigs** | become root on every host whose SSH key is in the operator's namespace, and read the other Secrets there | read the Proxmox token or the webhook that way | grant it to cluster administrators only |
+| may write **HostConfigs** | become root on every host whose SSH key is in the operator's namespace, and read the other Secrets there | read the Proxmox token or the webhook that way, or run an image that `hostConfigs.allowedImages` doesn't have | grant it to cluster administrators only |
 | may write **CloudInitConfigs** | run commands as root on every new VM built from one, and use every storage and network the token may use | change VMs that already run | grant it to people who may be root on those VMs |
 | may write **VMNodePools** | create VMs until Proxmox is full, and delete the VMs of any pool | choose a VM or node that isn't the operator's: a node with the same name is left alone | set the token's rights to what you can spare; `limits` in a pool only guard against mistakes, since the same person can change them |
 | may write **VMTemplates** (with `buildTemplates`) | make a Proxmox node open an `https` URL, also one inside your network, and decide what new VMs start from | use an image that doesn't match the checksum | grant it to as few people as HostConfigs |
