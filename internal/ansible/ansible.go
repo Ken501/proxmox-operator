@@ -73,7 +73,12 @@ type Join struct {
 	APIServerEndpoint     string
 	Token                 string
 	CACertHashes          []string
-	KubernetesMinor       string // for example v1.36
+	PackagesURL           string // the apt repository of Kubernetes
+	PackagesKey           string // its public key; empty for the one it has
+	ProxyURL              string // with its login; empty for none
+	NoProxy               []string
+	PauseImage            string // empty for containerd's own
+	Mirrors               []Mirror
 	KubernetesVersion     string // for example 1.36.4; empty for the newest
 	ContainerdVersion     string // for example 2.2.1; empty for the distribution's
 	InstallPackages       bool
@@ -191,6 +196,50 @@ func knownHostsName(h Host) string {
 	return fmt.Sprintf("[%s]:%d", h.Address, h.Port)
 }
 
+// Mirror is a server that has the images of a registry.
+type Mirror struct {
+	Registry string // "*" for every other one
+	URL      string
+	CA       string // PEM; empty for the ones the host trusts
+}
+
+// mirrorsDir is where containerd looks for the mirrors of each registry.
+const mirrorsDir = "/etc/containerd/certs.d/"
+
+// mirrorFiles are the files that tell containerd about mirrors.
+func mirrorFiles(mirrors []Mirror) []map[string]string {
+	out := []map[string]string{}
+	for _, m := range mirrors {
+		dir := m.Registry
+		if dir == "*" {
+			dir = "_default"
+		}
+		dir = mirrorsDir + dir
+		address := strings.TrimRight(m.URL, "/")
+		toml := fmt.Sprintf("[host.%q]\n  capabilities = [\"pull\", \"resolve\"]\n", address)
+		// containerd adds /v2 to an address, unless it is the complete one
+		if strings.Contains(strings.SplitN(address, "://", 2)[1], "/") {
+			toml += "  override_path = true\n"
+		}
+		if m.CA != "" {
+			toml += fmt.Sprintf("  ca = %q\n", dir+"/ca.crt")
+		}
+		out = append(out, map[string]string{"dir": dir, "hosts": toml, "ca": m.CA})
+	}
+	return out
+}
+
+// aptDirect are the entries of noProxy that apt can use: hosts, not domains or networks.
+func aptDirect(noProxy []string) []string {
+	out := []string{}
+	for _, n := range noProxy {
+		if !strings.HasPrefix(n, ".") && !strings.ContainsAny(n, "/:") {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 func joinVariables(j Join) map[string]any {
 	registration := map[string]any{}
 	if j.Taints != nil {
@@ -201,7 +250,13 @@ func joinVariables(j Join) map[string]any {
 	}
 	return map[string]any{
 		"pvekit_install_packages": j.InstallPackages,
-		"pvekit_kubernetes_minor": j.KubernetesMinor,
+		"pvekit_packages_url":     j.PackagesURL,
+		"pvekit_packages_key":     j.PackagesKey,
+		"pvekit_proxy":            j.ProxyURL,
+		"pvekit_no_proxy":         strings.Join(j.NoProxy, ","),
+		"pvekit_apt_direct":       aptDirect(j.NoProxy),
+		"pvekit_pause":            j.PauseImage,
+		"pvekit_mirrors":          mirrorFiles(j.Mirrors),
 		"pvekit_containerd":       []string{pinned("containerd", j.ContainerdVersion), "ca-certificates", "gpg"},
 		"pvekit_kubernetes":       []string{pinned("kubeadm", j.KubernetesVersion), pinned("kubelet", j.KubernetesVersion)},
 		"pvekit_node_labels":      j.Labels,

@@ -16,10 +16,18 @@ would change it. To see those of a published version:
 | `proxmox.pool` | `proxmox-operator` | resource pool the operator creates its VMs in, and the only place it looks for them |
 | `proxmox.vmidRange` | `""` | VMIDs for new VMs, `MIN-MAX` (for example `8000-8999`); empty uses Proxmox's next free VMID |
 | `hostConfigs.image` | `docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15` | Ansible image of the Jobs that run [HostConfigs](../concepts/hostconfig.md); it needs `ansible-playbook`, an OpenSSH client and a POSIX shell |
+| `hostConfigs.allowedImages` | `[]` | other images that a HostConfig may choose with [`job.image`](../concepts/hostconfig.md#job). An entry that ends in `*` allows all images that begin so |
 | `hostConfigs.imagePullPolicy` | `IfNotPresent` | when nodes download that image: `IfNotPresent`, `Always` or `Never` |
 | `hostConfigs.imagePullSecrets` | `[]` | Secrets in the operator's namespace with the login of a private registry, for that image |
 | `hostConfigs.resources` | `{}` | CPU and memory of those Jobs. See [How many VMs](../operations.md#how-many-vms) for what they need |
 | `hostConfigs.kubeadmJoin` | `true` | allow `kubeadmJoin`: grants creating and deleting Secrets in `kube-system` and reading `kube-public/cluster-info` |
+| `hostConfigs.kubernetesPackages.url` | `""` | apt repository that joining hosts get Kubernetes from, instead of `pkgs.k8s.io`; see [`kubernetesPackages`](../concepts/hostconfig.md#kubernetespackages) |
+| `hostConfigs.kubernetesPackages.key` | `""` | the public key it is signed with; when empty, hosts get it from the repository |
+| `hostConfigs.images.pause` | `""` | image of the container that keeps a pod's network on joining hosts; empty is containerd's own |
+| `hostConfigs.images.mirrors` | `[]` | servers that joining hosts ask first for images, each with `registry`, `url` and optionally `ca`; see [`images`](../concepts/hostconfig.md#images) |
+| `hostConfigs.proxy.url` | `""` | HTTP proxy through which joining hosts download packages and pull images; see [`proxy`](../concepts/hostconfig.md#proxy) |
+| `hostConfigs.proxy.noProxy` | `[]` | names, domains, IP addresses and networks that hosts reach without it |
+| `hostConfigs.proxy.loginSecretName` | `""` | Secret in the operator's namespace with the keys `username` and `password`, for a proxy that needs a login |
 | `kubernetesVersions.check` | `false` | look for new patch versions of Kubernetes on `pkgs.k8s.io`, for HostConfigs with [`versions.kubernetes: Latest`](../concepts/hostconfig.md#the-newest-patch-version) |
 | `kubernetesVersions.interval` | `24h` | how often to look |
 | `resyncPeriod` | `5m` | how often objects are checked against Proxmox again when nothing changed in Kubernetes |
@@ -114,7 +122,10 @@ nodeSelector:
 | `--vmid-range` | `""` | see `proxmox.vmidRange` |
 | `--own-secrets` | `""` | Secrets that HostConfigs can't use, separated by commas; the chart passes the ones of the Proxmox token and the notifications |
 | `--ansible-image` | `docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15` | see `hostConfigs.image` |
-| `--job-pod` | `{}` | JSON object with the `imagePullPolicy`, `imagePullSecrets` and `resources` of HostConfig Jobs |
+| `--kubernetes-packages` | `{}` | see `hostConfigs.kubernetesPackages`, as JSON |
+| `--proxy` | `{}` | see `hostConfigs.proxy`, as JSON |
+| `--images` | `{}` | see `hostConfigs.images`, as JSON |
+| `--job-pod` | `{}` | JSON object with the `imagePullPolicy`, `imagePullSecrets`, `resources` and `allowedImages` of HostConfig Jobs |
 | `--job-scheduling` | `{}` | JSON object with the `nodeSelector` and `tolerations` of HostConfig Jobs; the chart passes its own |
 | `--notifications-type` | `discord` | see `notifications.type` |
 | `--notifications-events` | `failures` | see `notifications.events` |

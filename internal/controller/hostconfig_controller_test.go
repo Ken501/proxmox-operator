@@ -256,6 +256,57 @@ func TestHostConfigLifecycle(t *testing.T) {
 	}
 }
 
+func TestHostConfigImage(t *testing.T) {
+	const own = "example.com/ansible/network:1"
+	r := hostConfigReconciler()
+	hc := newHostConfig("own-image", func(s *v1alpha1.HostConfigSpec) { s.Job = &v1alpha1.JobSpec{Image: own} })
+	createSSHSecret(t, hc)
+	create(t, hc)
+	refused := func(when string) {
+		t.Helper()
+		got := runHostConfig(t, r, hc.Name)
+		if c := condition(t, got.Status.Conditions, "Ready"); c.Reason != v1alpha1.ReasonImageNotAllowed || !strings.Contains(c.Message, own) || got.Status.CurrentRun != nil {
+			t.Fatalf("%s: Ready = %s: %s, run %v; want %s and no run", when, c.Reason, c.Message, got.Status.CurrentRun, v1alpha1.ReasonImageNotAllowed)
+		}
+	}
+	image := func(job string) string {
+		t.Helper()
+		var j batchv1.Job
+		if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: testNamespace, Name: job}, &j); err != nil {
+			t.Fatal(err)
+		}
+		return j.Spec.Template.Spec.Containers[0].Image
+	}
+	refused("nothing allowed")
+	r.JobPod.AllowedImages = []string{"example.com/ansible/*"}
+	got := runHostConfig(t, r, hc.Name)
+	if got.Status.CurrentRun == nil {
+		t.Fatalf("no run with an allowed image: %+v", got.Status.Conditions)
+	}
+	if i := image(got.Status.CurrentRun.JobName); i != own {
+		t.Errorf("the Job has the image %s, want %s", i, own)
+	}
+	finishJob(t, got.Status.CurrentRun.JobName, "a ok\nb ok\n", true)
+	if got = runHostConfig(t, r, hc.Name); hostStates(got) != "a=Configured b=Configured" {
+		t.Fatalf("hosts: %s", hostStates(got))
+	}
+
+	// No longer allowed
+	r.JobPod.AllowedImages = nil
+	refused("taken from the list")
+
+	// The operator's image is always allowed, and another image configures nobody again
+	got = getHostConfig(t, hc.Name)
+	got.Spec.Job.Image = r.Image
+	if err := k8sClient.Update(context.Background(), got); err != nil {
+		t.Fatal(err)
+	}
+	got = runHostConfig(t, r, hc.Name)
+	if c := condition(t, got.Status.Conditions, "Ready"); c.Status != metav1.ConditionTrue || got.Status.Runs != 1 {
+		t.Errorf("Ready = %s: %s after %d runs, want True after 1", c.Reason, c.Message, got.Status.Runs)
+	}
+}
+
 func TestHostConfigRecreatesMissingJob(t *testing.T) {
 	r := hostConfigReconciler()
 	hc := newHostConfig("missing", nil)
@@ -511,7 +562,7 @@ func TestHostConfigJoinsNodePool(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`"apiServerEndpoint":"k8s.example.com:6443"`, hashes[0], `"pvekit_kubernetes_minor":"v1.36"`,
+		`"apiServerEndpoint":"k8s.example.com:6443"`, hashes[0], `"pvekit_packages_url":"https://pkgs.k8s.io/core:/stable:/v1.36/deb"`, `"pvekit_packages_key":""`,
 		`"pvekit_node_labels":"tier=batch"`, `"effect":"NoSchedule"`,
 		string(token.Data["token-id"]) + "." + string(token.Data["token-secret"]),
 	} {
@@ -685,6 +736,36 @@ func TestHostConfigValidation(t *testing.T) {
 		{"file without content", func(s *v1alpha1.HostConfigSpec) { s.Files = []v1alpha1.HostFile{{Path: "/etc/a"}} }, "exactly one of secretRef or configMapRef"},
 		{"empty playbook", func(s *v1alpha1.HostConfigSpec) { s.Playbooks[0] = v1alpha1.Playbook{} }, "exactly one of inline or configMapRef"},
 		{"address with options", func(s *v1alpha1.HostConfigSpec) { s.Hosts[0].Address = "-oProxyCommand=x" }, "address"},
+		{"packages without a key", packagesFrom("https://mirror.example.com:8443/k8s/{minor}/deb/", ""), ""},
+		{"packages with a key", packagesFrom("http://192.0.2.1/v1.36", testPackagesKey), ""},
+		{"packages without https and key", packagesFrom("http://mirror.example.com/deb", ""), "a url without https needs the key"},
+		{"packages with a login", packagesFrom("https://me:secret@mirror.example.com/deb", ""), "kubernetesPackages.url"},
+		{"packages with apt options", packagesFrom("https://mirror.example.com/deb /\ndeb [trusted=yes] http://x", ""), "kubernetesPackages.url"},
+		{"template in the packages", packagesFrom("https://mirror.example.com/{{ x }}/deb", ""), "kubernetesPackages.url"},
+		{"packages with a private key", packagesFrom("https://mirror.example.com/deb", "-----BEGIN PGP PRIVATE KEY BLOCK-----"), "kubernetesPackages.key"},
+		{"packages that aren't installed", func(s *v1alpha1.HostConfigSpec) {
+			packagesFrom("https://mirror.example.com/deb", "")(s)
+			s.KubeadmJoin.InstallPackages = ptr(false)
+		}, "kubernetesPackages needs installPackages"},
+		{"proxy", proxied("http://proxy.example.com:3128", "192.0.2.0/24", ".example.com", "::1"), ""},
+		{"proxy with a login", proxied("http://me:secret@proxy.example.com"), "proxy.url"},
+		{"template in the proxy", proxied("http://{{ x }}"), "proxy.url"},
+		{"no proxy for a second line", proxied("http://proxy.example.com", "a\nb"), "proxy.noProxy"},
+		{"proxy without packages", func(s *v1alpha1.HostConfigSpec) {
+			proxied("http://proxy.example.com")(s)
+			s.KubeadmJoin.InstallPackages = ptr(false)
+		}, "proxy needs installPackages"},
+		{"images", imagesFrom("registry.example.com:5000/pause:3.10", v1alpha1.RegistryMirror{Registry: "*", URL: "https://mirror.example.com/v2/all"}, v1alpha1.RegistryMirror{Registry: "docker.io", URL: "http://192.0.2.1:5000/"}), ""},
+		{"pause image with a second line", imagesFrom("a\nb"), "images.pause"},
+		{"registry with a path", imagesFrom("", v1alpha1.RegistryMirror{Registry: "../x", URL: "https://a"}), "registry"},
+		{"mirror with a login", imagesFrom("", v1alpha1.RegistryMirror{Registry: "a", URL: "https://me:secret@a"}), "url"},
+		{"two mirrors of a registry", imagesFrom("", v1alpha1.RegistryMirror{Registry: "a", URL: "https://a"}, v1alpha1.RegistryMirror{Registry: "a", URL: "https://b"}), "Duplicate value"},
+		{"a mirror's CA as a path", imagesFrom("", v1alpha1.RegistryMirror{Registry: "a", URL: "https://a", CA: "/etc/ca.crt"}), "ca"},
+		{"images without packages", func(s *v1alpha1.HostConfigSpec) {
+			imagesFrom("a")(s)
+			s.KubeadmJoin.InstallPackages = ptr(false)
+		}, "images needs installPackages"},
+		{"image with a space", func(s *v1alpha1.HostConfigSpec) { s.Job = &v1alpha1.JobSpec{Image: "example.com/a b"} }, "image"},
 		{"template in address", func(s *v1alpha1.HostConfigSpec) { s.Hosts[0].Address = "{{ x }}" }, "address"},
 	}
 	for i, tt := range tests {
@@ -819,5 +900,11 @@ func TestHostConfigDamagedHashKey(t *testing.T) {
 	create(t, key)
 	if _, err := hashKey(context.Background(), r.Reader, r.Client, r.Namespace); err == nil || !strings.Contains(err.Error(), "restore it") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func proxied(url string, noProxy ...string) func(*v1alpha1.HostConfigSpec) {
+	return func(s *v1alpha1.HostConfigSpec) {
+		s.KubeadmJoin = &v1alpha1.KubeadmJoin{Proxy: &v1alpha1.Proxy{URL: url, NoProxy: noProxy}}
 	}
 }

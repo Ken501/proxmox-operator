@@ -94,6 +94,18 @@ kubectl get vmnodepool <name> -o jsonpath='{.status.conditions[?(@.type=="Scalin
 | `no VM has room for it together with the pods it must run next to` | they don't fit on one VM of any pool: use larger VMs, or fewer replicas |
 | `isn't supported`, `aren't supported` | the pod has a [rule the operator doesn't judge](concepts/vmnodepool.md#scaling-for-pending-pods) |
 
+## The first pod on a new node has warnings
+
+`FailedCreatePodSandBox` on a pod that was waiting for the node is harmless when it goes away within a minute. Kubernetes tries
+again by itself.
+
+| The message has | Cause |
+|---|---|
+| `failed to setup network`, such as `open /run/flannel/subnet.env: no such file or directory` | the node was `Ready` a moment before its network add-on ran. With flannel this is normal, and costs the first pod about 15 seconds |
+| `failed to pull image` and `429 Too Many Requests` | the registry limits how much your network downloads, for example after many new VMs in a short time |
+
+If the first one stays, look at the network add-on's pod on that node: `kubectl get pods -A -o wide --field-selector spec.nodeName=<node>`.
+
 ## VMs stay in Starting
 
 The VM runs, but its QEMU guest agent doesn't answer. After 30 minutes it's `Failed`, but

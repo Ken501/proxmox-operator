@@ -200,7 +200,7 @@ func TestReplaceOutdatedStops(t *testing.T) {
 	}{
 		"never-joins": {breaks: func(s *replacing) { s.joins = false }, most: 3, says: "isn't Ready", fixed: func(s *replacing) { s.joins = true }},
 		"never-boots": {breaks: func(s *replacing) { s.pve.agentErr = errors.New("no agent") }, most: 3, says: "isn't Ready", fixed: func(s *replacing) { s.pve.agentErr = nil }},
-		"clone-fails": {breaks: func(s *replacing) { s.pve.cloneErr = errors.New("no space") }, most: 3, says: "outdated VM(s)", fixed: func(s *replacing) { s.pve.cloneErr = nil }},
+		"clone-fails": {breaks: func(s *replacing) { s.pve.cloneErr = errors.New("no space") }, most: 3, says: "VM(s) to replace", fixed: func(s *replacing) { s.pve.cloneErr = nil }},
 		"limit":       {spec: func(s *v1alpha1.VMNodePoolSpec) { s.Limits = &v1alpha1.Limits{MaxVMs: ptr(int32(2))} }, most: 2, says: "limits.maxVMs 2 reached"},
 		"budget":      {spec: func(s *v1alpha1.VMNodePoolSpec) { s.Disruption.Budgets = []v1alpha1.DisruptionBudget{{Nodes: "0"}} }, most: 2, says: "disruption.budgets"},
 		"other-budget": {spec: func(s *v1alpha1.VMNodePoolSpec) {
