@@ -590,6 +590,12 @@ spec:
                       items:
                         type: string
                       type: array
+                    cores:
+                      description: |-
+                        Cores is how many CPU cores the VM has in Proxmox, once it is configured. VMs keep their
+                        size when the pool gets another one.
+                      format: int32
+                      type: integer
                     createdAt:
                       description: CreatedAt is when the operator created the VM.
                       format: date-time
@@ -623,6 +629,14 @@ spec:
                         InitialName is the name the VM was created with, when it got another one at its first
                         boot, see VMNameTemplate. Its cloud-init ISO is named after it.
                       type: string
+                    memory:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: Memory is how much memory the VM has in Proxmox,
+                        once it is configured.
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
                     message:
                       description: Message explains the phase, for example why the
                         VM failed.

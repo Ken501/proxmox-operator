@@ -621,6 +621,10 @@ func (p *pass) progress(ctx context.Context) {
 		if !ok {
 			continue // clone in flight, followed by sync
 		}
+		if managed(obs.cfg) {
+			cores, memory := p.size(obs)
+			e.Cores, e.Memory = cores, resource.NewQuantity(memory<<20, resource.BinarySI)
+		}
 		if e.Phase == v1alpha1.VMPhaseDeleting {
 			p.deleteVM(ctx, e, obs)
 			continue

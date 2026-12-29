@@ -344,6 +344,15 @@ type VMStatus struct {
 	// Node is the Proxmox node the VM runs on.
 	Node string `json:"node"`
 
+	// Cores is how many CPU cores the VM has in Proxmox, once it is configured. VMs keep their
+	// size when the pool gets another one.
+	// +optional
+	Cores int32 `json:"cores,omitempty"`
+
+	// Memory is how much memory the VM has in Proxmox, once it is configured.
+	// +optional
+	Memory *resource.Quantity `json:"memory,omitempty"`
+
 	// Phase is where the VM is in its life.
 	Phase VMPhase `json:"phase"`
 
