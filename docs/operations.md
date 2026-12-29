@@ -266,8 +266,27 @@ your Proxmox answers.
 A HostConfig's run needs memory too, on the node where its pod is: about 100 MiB for a few hosts,
 and up to about 550 MiB for 20 or more, plus what your playbooks need.
 
-These are simulated VMs that already ran. On real clusters, the operator has only been tested with
-a few VMs at a time.
+**One pool can have about 1,000 VMs.** Its status lists them all, and etcd takes objects of up to
+1.5 MB by default. That is calculated, not tried. For more VMs, use several pools.
+
+Creating, configuring and deleting many VMs at once takes this long, when Proxmox answers in
+0.14 s, a clone and a boot take 20 s each, and Proxmox destroys a VM in 2 s:
+
+| What | Time |
+|---|---|
+| create 50 VMs in one pool, with `maxNewVMs: 3` (the default) | 21 min |
+| create 50 VMs in one pool, with `maxNewVMs: 20` | 5 min |
+| create 100 VMs in one pool, with `maxNewVMs: 50` | 8 min |
+| configure 40 hosts, with a playbook that takes 1 min 12 s | 2 min 13 s |
+| delete a pool of 100 VMs | 6 min |
+
+- `maxNewVMs` counts for each pool: five pools create five times as many at once. Raise it only as
+  far as your storage can clone at the same time.
+- VMs on the same storage are deleted one after another, so slow storage decides how long that
+  takes.
+
+All of these figures are from simulated VMs. On real clusters, the operator has only been tested
+with a few VMs at a time.
 
 ## Backup and restore
 
