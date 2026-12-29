@@ -74,6 +74,8 @@ type HostConfigReconciler struct {
 	Image string
 	// Scheduling is where the Jobs may run.
 	Scheduling JobScheduling
+	// JobPod is how the Jobs get their image, and what they may use.
+	JobPod JobPod
 	// ServerVersion returns the API server's version, for example v1.36.0.
 	ServerVersion func() (string, error)
 	// KubernetesVersions finds the versions for `versions.kubernetes: Latest`. Without it, the
@@ -92,6 +94,28 @@ type HostConfigReconciler struct {
 	// otherMinor is since when the API server has another minor version than the chosen one, by
 	// the UID of the HostConfig.
 	otherMinor sync.Map
+}
+
+// JobPod are settings of the Jobs' pods, from the Helm values under hostConfigs.
+type JobPod struct {
+	ImagePullPolicy  corev1.PullPolicy             `json:"imagePullPolicy,omitempty"`
+	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
+	Resources        corev1.ResourceRequirements   `json:"resources,omitempty"`
+}
+
+// Validate finds mistakes that would otherwise only show when a Job is created.
+func (j JobPod) Validate() error {
+	switch j.ImagePullPolicy {
+	case "", corev1.PullAlways, corev1.PullIfNotPresent, corev1.PullNever:
+	default:
+		return fmt.Errorf("imagePullPolicy %q: use Always, IfNotPresent or Never", j.ImagePullPolicy)
+	}
+	for name, limit := range j.Resources.Limits {
+		if request, ok := j.Resources.Requests[name]; ok && request.Cmp(limit) > 0 {
+			return fmt.Errorf("resources: the %s request %s is above the limit %s", name, request.String(), limit.String())
+		}
+	}
+	return nil
 }
 
 // JobScheduling is where Jobs may run: the operator's own node selector and
@@ -568,14 +592,17 @@ func (r *HostConfigReconciler) job(hc *v1alpha1.HostConfig, timeout time.Duratio
 					Affinity:                     avoidNodes(hc.Status.CurrentRun.Hosts),
 					NodeSelector:                 r.Scheduling.NodeSelector,
 					Tolerations:                  r.Scheduling.Tolerations,
+					ImagePullSecrets:             r.JobPod.ImagePullSecrets,
 					SecurityContext: &corev1.PodSecurityContext{
 						RunAsNonRoot: ptrTo(true), RunAsUser: id, RunAsGroup: id, FSGroup: id,
 						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 					},
 					Containers: []corev1.Container{{
-						Name:    "ansible",
-						Image:   r.Image,
-						Command: []string{"/bin/sh", ansible.RunDir + "/run.sh"},
+						Name:            "ansible",
+						Image:           r.Image,
+						ImagePullPolicy: r.JobPod.ImagePullPolicy,
+						Resources:       r.JobPod.Resources,
+						Command:         []string{"/bin/sh", ansible.RunDir + "/run.sh"},
 						Env: []corev1.EnvVar{
 							{Name: "HOME", Value: "/tmp"},
 							{Name: "ANSIBLE_CONFIG", Value: ansible.RunDir + "/ansible.cfg"},
