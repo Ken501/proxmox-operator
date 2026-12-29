@@ -196,9 +196,35 @@ spec:
                     description: |-
                       InstallPackages prepares the host first: swap off, kernel modules and sysctls,
                       containerd, and kubeadm and kubelet of the cluster's minor version from
-                      pkgs.k8s.io. It supports Debian and Ubuntu. Set it to false when the image or a
+                      pkgs.k8s.io or KubernetesPackages. It supports Debian and Ubuntu. Set it to false when the image or a
                       playbook already provides them.
                     type: boolean
+                  kubernetesPackages:
+                    description: |-
+                      KubernetesPackages is where InstallPackages gets kubeadm and kubelet from. The default
+                      is the operator's, which is pkgs.k8s.io if nothing else was configured.
+                    properties:
+                      key:
+                        description: |-
+                          Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts
+                          get it from `Release.key` in the repository and trust it.
+                        maxLength: 50000
+                        pattern: ^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----
+                        type: string
+                      url:
+                        description: |-
+                          URL of the repository, for example `https://mirror.example.com/kubernetes/{minor}/deb`.
+                          `{minor}` stands for the cluster's minor version, such as `v1.36`. The hosts must
+                          trust the server's certificate.
+                        maxLength: 500
+                        pattern: ^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/([a-zA-Z0-9._~:%+=-]|\{minor\})*)*$
+                        type: string
+                    required:
+                    - url
+                    type: object
+                    x-kubernetes-validations:
+                    - message: a url without https needs the key
+                      rule: self.url.startsWith('https://') || has(self.key)
                   labels:
                     additionalProperties:
                       type: string
@@ -242,6 +268,9 @@ spec:
                 x-kubernetes-validations:
                 - message: versions needs installPackages
                   rule: '!has(self.versions) || !has(self.installPackages) || self.installPackages'
+                - message: kubernetesPackages needs installPackages
+                  rule: '!has(self.kubernetesPackages) || !has(self.installPackages)
+                    || self.installPackages'
               playbooks:
                 description: Playbooks run in order on every host. The play's `hosts`
                   should be `all`.

@@ -73,7 +73,8 @@ type Join struct {
 	APIServerEndpoint     string
 	Token                 string
 	CACertHashes          []string
-	KubernetesMinor       string // for example v1.36
+	PackagesURL           string // the apt repository of Kubernetes
+	PackagesKey           string // its public key; empty for the one it has
 	KubernetesVersion     string // for example 1.36.4; empty for the newest
 	ContainerdVersion     string // for example 2.2.1; empty for the distribution's
 	InstallPackages       bool
@@ -201,7 +202,8 @@ func joinVariables(j Join) map[string]any {
 	}
 	return map[string]any{
 		"pvekit_install_packages": j.InstallPackages,
-		"pvekit_kubernetes_minor": j.KubernetesMinor,
+		"pvekit_packages_url":     j.PackagesURL,
+		"pvekit_packages_key":     j.PackagesKey,
 		"pvekit_containerd":       []string{pinned("containerd", j.ContainerdVersion), "ca-certificates", "gpg"},
 		"pvekit_kubernetes":       []string{pinned("kubeadm", j.KubernetesVersion), pinned("kubelet", j.KubernetesVersion)},
 		"pvekit_node_labels":      j.Labels,

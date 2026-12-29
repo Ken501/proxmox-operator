@@ -167,6 +167,7 @@ after the playbooks. See [Joining the cluster](#joining-the-cluster).
 | `apiServerEndpoint` | from `kube-public/cluster-info` | `host:port` of the API server the hosts join |
 | `installPackages` | `true` | prepare the host and install containerd, kubeadm and kubelet (Debian and Ubuntu) |
 | `versions` | none | [which versions](#versions) `installPackages` installs |
+| `kubernetesPackages` | `pkgs.k8s.io` | [where](#kubernetespackages) `installPackages` gets kubeadm and kubelet from |
 | `labels` | none | labels of the nodes |
 | `ignorePreflightErrors` | none | kubeadm preflight checks that only warn |
 
@@ -229,6 +230,39 @@ when the operator last looked, and why that failed:
 kubectl get hostconfig workers -o jsonpath='{.status.kubernetesVersions}'
 ```
 
+#### `kubernetesPackages`
+
+Hosts get kubeadm and kubelet from the Kubernetes project's server, `pkgs.k8s.io`. If they can't reach it, or may only
+use your own package server, name another apt repository with these packages:
+
+```yaml
+kubeadmJoin:
+  kubernetesPackages:
+    url: https://mirror.example.com/kubernetes/{minor}/deb
+    key: |
+      -----BEGIN PGP PUBLIC KEY BLOCK-----
+      ...
+      -----END PGP PUBLIC KEY BLOCK-----
+```
+
+- `url` is the directory with the files `Packages` and `InRelease`. `{minor}` stands for the cluster's minor version, such as
+  `v1.36`, so that it stays right after an upgrade. Without `{minor}`, change the URL when you upgrade the
+  cluster to another minor version.
+- `key` is the public key that the repository is signed with. A mirror that copies `pkgs.k8s.io` unchanged keeps its
+  signature, whose key is `https://pkgs.k8s.io/core:/stable:/v1.36/deb/Release.key`. Without `key`, hosts get it from
+  `Release.key` in the repository. They then trust whoever runs that server, so give the key if you can. With `http://` you must.
+- The hosts must trust the server's certificate. For a CA of your own, add it to the image, or with
+  [`files`](#files) and a playbook, which both run before the host joins.
+- Logins in the URL aren't supported.
+- `versions.kubernetes: Latest` still looks for versions on `pkgs.k8s.io`. Raise `minAge` if your mirror gets them later.
+
+To use it for all HostConfigs, set the Helm value
+[`hostConfigs.kubernetesPackages`](../reference/configuration.md#helm-values). A HostConfig's own setting replaces it as
+a whole. Only hosts that join afterwards use it.
+
+Only the Kubernetes packages come from there. containerd comes from the distribution's servers, as the host's apt is
+configured.
+
 ### `timeout`
 
 Default `30m`. The limit for one run, including its retries.
@@ -290,7 +324,7 @@ With `kubeadmJoin`, for each run the operator:
    deletes it when the run ends;
 3. with `installPackages`, turns swap off, loads the kernel modules, sets the sysctls,
    and installs containerd and the cluster's minor version of kubeadm and kubelet from
-   `pkgs.k8s.io`;
+   `pkgs.k8s.io` or [your mirror](#kubernetespackages);
 4. runs `kubeadm join`, pinning the cluster's CA. A host that has
    `/etc/kubernetes/kubelet.conf` already joined and is left alone;
 5. waits for the Kubernetes node with the host's name to be Ready.

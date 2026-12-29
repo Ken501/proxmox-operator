@@ -65,6 +65,11 @@ spec:
             {{- if .Values.kubernetesVersions.check }}
             - --kubernetes-version-check-interval={{ .Values.kubernetesVersions.interval }}
             {{- end }}
+            {{- with .Values.hostConfigs.kubernetesPackages }}
+            {{- if or .url .key }}
+            - {{ printf "--kubernetes-packages=%s" (dict "url" .url "key" .key | toJson) | quote }}
+            {{- end }}
+            {{- end }}
             - --ansible-image={{ .Values.hostConfigs.image }}
             - {{ printf "--job-pod=%s" (pick .Values.hostConfigs "imagePullPolicy" "imagePullSecrets" "resources" | toJson) | quote }}
             - {{ printf "--job-scheduling=%s" (dict "nodeSelector" .Values.nodeSelector "tolerations" .Values.tolerations | toJson) | quote }}

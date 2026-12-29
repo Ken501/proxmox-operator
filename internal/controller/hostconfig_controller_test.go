@@ -511,7 +511,7 @@ func TestHostConfigJoinsNodePool(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`"apiServerEndpoint":"k8s.example.com:6443"`, hashes[0], `"pvekit_kubernetes_minor":"v1.36"`,
+		`"apiServerEndpoint":"k8s.example.com:6443"`, hashes[0], `"pvekit_packages_url":"https://pkgs.k8s.io/core:/stable:/v1.36/deb"`, `"pvekit_packages_key":""`,
 		`"pvekit_node_labels":"tier=batch"`, `"effect":"NoSchedule"`,
 		string(token.Data["token-id"]) + "." + string(token.Data["token-secret"]),
 	} {
@@ -685,6 +685,17 @@ func TestHostConfigValidation(t *testing.T) {
 		{"file without content", func(s *v1alpha1.HostConfigSpec) { s.Files = []v1alpha1.HostFile{{Path: "/etc/a"}} }, "exactly one of secretRef or configMapRef"},
 		{"empty playbook", func(s *v1alpha1.HostConfigSpec) { s.Playbooks[0] = v1alpha1.Playbook{} }, "exactly one of inline or configMapRef"},
 		{"address with options", func(s *v1alpha1.HostConfigSpec) { s.Hosts[0].Address = "-oProxyCommand=x" }, "address"},
+		{"packages without a key", packagesFrom("https://mirror.example.com:8443/k8s/{minor}/deb/", ""), ""},
+		{"packages with a key", packagesFrom("http://192.0.2.1/v1.36", testPackagesKey), ""},
+		{"packages without https and key", packagesFrom("http://mirror.example.com/deb", ""), "a url without https needs the key"},
+		{"packages with a login", packagesFrom("https://me:secret@mirror.example.com/deb", ""), "kubernetesPackages.url"},
+		{"packages with apt options", packagesFrom("https://mirror.example.com/deb /\ndeb [trusted=yes] http://x", ""), "kubernetesPackages.url"},
+		{"template in the packages", packagesFrom("https://mirror.example.com/{{ x }}/deb", ""), "kubernetesPackages.url"},
+		{"packages with a private key", packagesFrom("https://mirror.example.com/deb", "-----BEGIN PGP PRIVATE KEY BLOCK-----"), "kubernetesPackages.key"},
+		{"packages that aren't installed", func(s *v1alpha1.HostConfigSpec) {
+			packagesFrom("https://mirror.example.com/deb", "")(s)
+			s.KubeadmJoin.InstallPackages = ptr(false)
+		}, "kubernetesPackages needs installPackages"},
 		{"template in address", func(s *v1alpha1.HostConfigSpec) { s.Hosts[0].Address = "{{ x }}" }, "address"},
 	}
 	for i, tt := range tests {
