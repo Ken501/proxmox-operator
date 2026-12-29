@@ -14,6 +14,8 @@ them, and what is left to you.
 | may write **HostConfigs** | become root on every host whose SSH key is in the operator's namespace, and read the other Secrets there | read the Proxmox token or the webhook that way | grant it to cluster administrators only |
 | may write **CloudInitConfigs** | run commands as root on every new VM built from one, and use every storage and network the token may use | change VMs that already run | grant it to people who may be root on those VMs |
 | may write **VMNodePools** | create VMs until Proxmox is full, and delete the VMs of any pool | choose a VM or node that isn't the operator's: a node with the same name is left alone | set the token's rights to what you can spare; `limits` in a pool only guard against mistakes, since the same person can change them |
+| may write **VMTemplates** (with `buildTemplates`) | make a Proxmox node open an `https` URL, also one inside your network, and decide what new VMs start from | use an image that doesn't match the checksum | grant it to as few people as HostConfigs |
+| may create **pods**, in any namespace (with `scaleForPendingPods`) | make pools with `pendingPods` grow up to their `limits.maxVMs`, and keep those VMs, for example with the annotation `pvekit.dev/do-not-disrupt` or a PodDisruptionBudget | get more VMs than `maxVMs`, or VMs of a pool without `pendingPods` | set `maxVMs` to what you can spare, and limit what a namespace may request with a [ResourceQuota](https://kubernetes.io/docs/concepts/policy/resource-quotas/) |
 | is **root in a VM** | report wrong addresses for it, and see everything a HostConfig sends to it, such as files, variables and, while it joins, a bootstrap token | have another machine configured in its place, or fill the operator's memory with its answers | don't give one VM secrets that another one's users mustn't have |
 | is **on the network** between the operator and Proxmox, or the hosts | nothing against Proxmox while its certificate is checked; pose as a host whose key is neither in `ssh.knownHosts` nor learned from Proxmox | read or change the connection to a host with a known key | keep `insecureSkipVerify` off, and set `knownHosts` |
 | can write to the **ISO storage** | become root on every VM that boots with one of its ISOs, also one that has run before: cloud-init runs again when the instance ID changes | | use a storage only for this, as in [the installation](getting-started/installation.md#1-create-the-proxmox-token) |
@@ -93,15 +95,15 @@ nothing in the operator needs more.
 ## Kubernetes permissions
 
 The ClusterRole is listed in [Configuration → Kubernetes permissions](reference/configuration.md#kubernetes-permissions).
-It grants the operator's own resources, Events, `get` on Nodes, and `get` on the
+It grants the operator's own resources, Events, reading Nodes, and `get` on the
 `kube-system` namespace only (by name). To label the nodes of its VMs, and to drain and
 delete them with their VMs, it may also change and delete Nodes, list pods and evict them, in
 the whole cluster: RBAC can't limit that to its own nodes, but the operator only touches nodes
 labelled `pvekit.dev/vmnodepool`. Set `drainNodes=false` and `labelNodes=false` to drop these
 permissions. With `scaleForPendingPods`, which is off by default, it may also read all pods,
-nodes, DaemonSets and volumes of the cluster. Pods can have passwords in their environment
-variables; the operator doesn't log or store those. With `checkAddresses`, also off by default, it may
-list all Services and nodes. Everything else is
+DaemonSets, volumes and StorageClasses of the cluster. Pods can have passwords in their environment
+variables; the operator doesn't log or store those. With `checkAddresses`, also off by default, it
+may list all Services. Everything else is
 a Role in one namespace:
 
 - in the operator's namespace: leader election, and what HostConfigs need (Jobs, their
@@ -145,7 +147,7 @@ A [HostConfig](concepts/hostconfig.md) runs commands as root on other machines.
 ## Network
 
 The operator only needs the Kubernetes API, Proxmox and DNS, plus the webhook when notifications
-are on. The Jobs of HostConfigs only need DNS and the hosts over SSH. The chart can enforce that
+are on, and `pkgs.k8s.io` when `kubernetesVersions.check` is. The Jobs of HostConfigs only need DNS and the hosts over SSH. The chart can enforce that
 with NetworkPolicies:
 
 ```yaml
@@ -163,7 +165,8 @@ networkPolicy:
 - **Use the control plane nodes' own addresses**, not the one of the `kubernetes` Service.
   `kubectl get endpointslices kubernetes` shows them.
 - **DNS is allowed to any address**, since clusters answer it in different places. With
-  notifications on, so is HTTPS, because the service has no fixed addresses.
+  notifications or `kubernetesVersions.check` on, so is HTTPS, because these services have no
+  fixed addresses.
 - **Incoming:** only health checks and metrics, from anywhere in the cluster. Nothing can connect
   to the Jobs.
 
@@ -228,6 +231,12 @@ readable by their administrators: don't put secrets in it.
 With `notifications.enabled`, the operator sends the names and addresses of
 VMs and Proxmox's error messages to the chat service of your webhook, over HTTPS. That is off by default. The webhook's
 URL comes from a Secret and is never logged.
+
+With `kubernetesVersions.check`, the operator downloads the list of Kubernetes packages from
+`pkgs.k8s.io` over HTTPS. That is off by default too. The request says nothing about your cluster
+but its minor version. The address is fixed, so nobody who may only write HostConfigs can make the
+operator ask another server. It only takes version numbers from the list; the packages themselves
+are checked by the package manager of the node that installs them.
 
 ## Checking that a release is genuine
 

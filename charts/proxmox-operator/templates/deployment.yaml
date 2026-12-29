@@ -62,6 +62,9 @@ spec:
             - --vmid-range={{ . }}
             {{- end }}
             - --own-secrets={{ $secret }}{{ if .Values.notifications.enabled }},{{ .Values.notifications.existingSecret }}{{ end }}
+            {{- if .Values.kubernetesVersions.check }}
+            - --kubernetes-version-check-interval={{ .Values.kubernetesVersions.interval }}
+            {{- end }}
             - --ansible-image={{ .Values.hostConfigs.image }}
             - {{ printf "--job-scheduling=%s" (dict "nodeSelector" .Values.nodeSelector "tolerations" .Values.tolerations | toJson) | quote }}
             {{- if .Values.notifications.enabled }}

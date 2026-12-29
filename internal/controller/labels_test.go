@@ -17,7 +17,7 @@ import (
 
 func TestVMLabels(t *testing.T) {
 	nodePool := validVMNodePool("workers", strings.Repeat("a", 64))
-	got := formatLabels(vmLabels(nodePool, v1alpha1.VMStatus{Name: "workers-a", VMID: 112, Node: "pve1"}, 4, 8192))
+	got := formatLabels(vmLabels(nodePool, v1alpha1.VMStatus{Name: "workers-a", VMID: 112, Node: "pve1"}, vmSize{4, 8192}))
 	// The CloudInitConfig's name is too long for a label.
 	want := "pvekit.dev/cpu=4,pvekit.dev/memory=8192,pvekit.dev/proxmox-node=pve1,pvekit.dev/vmid=112,pvekit.dev/vmnodepool=workers"
 	if got != want {
@@ -153,7 +153,7 @@ func TestNodeRoleAfterJoin(t *testing.T) {
 
 // The kubelet doesn't start when it's told to give itself a role.
 func TestKubeletGetsNoRole(t *testing.T) {
-	got := formatLabels(vmLabels(validVMNodePool("workers", "c"), v1alpha1.VMStatus{Name: "a", Node: "pve1"}, 4, 8192))
+	got := formatLabels(vmLabels(validVMNodePool("workers", "c"), v1alpha1.VMStatus{Name: "a", Node: "pve1"}, vmSize{4, 8192}))
 	if strings.Contains(got, rolePrefix) {
 		t.Errorf("labels for the kubelet = %s", got)
 	}

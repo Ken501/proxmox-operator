@@ -65,6 +65,9 @@ func TestPodMeetsRestrictedPodSecurity(t *testing.T) {
 					len(c.Capabilities.Drop) != 1 || c.Capabilities.Drop[0] != "ALL" {
 					t.Errorf("container security context = %+v", c)
 				}
+				if slices.ContainsFunc(spec.Containers[0].Args, func(a string) bool { return strings.HasPrefix(a, "--kubernetes-version") }) {
+					t.Errorf("args = %v, want no request to the internet by default", spec.Containers[0].Args)
+				}
 				if spec.HostNetwork || spec.HostPID || spec.HostIPC || *spec.EnableServiceLinks || !*spec.AutomountServiceAccountToken {
 					t.Errorf("host access or token: %+v", spec)
 				}
@@ -121,6 +124,15 @@ func TestPodMeetsRestrictedPodSecurity(t *testing.T) {
 					return e.Name == "NOTIFICATIONS_WEBHOOK_URL" && e.ValueFrom.SecretKeyRef.Name == "webhook" && e.ValueFrom.SecretKeyRef.Key == "webhookURL"
 				}) {
 					t.Errorf("env = %+v", c.Env)
+				}
+			},
+		},
+		{
+			name: "looking for Kubernetes versions",
+			set:  []string{"kubernetesVersions.check=true", "kubernetesVersions.interval=12h"},
+			check: func(t *testing.T, spec corev1.PodSpec) {
+				if args := spec.Containers[0].Args; !slices.Contains(args, "--kubernetes-version-check-interval=12h") {
+					t.Errorf("args = %v", args)
 				}
 			},
 		},

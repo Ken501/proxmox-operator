@@ -75,7 +75,8 @@ func (p *pass) emptyUnderused(ctx context.Context, busy []busyNode, after time.D
 	var marked []string // nodes of all pools that are being emptied or removed
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
-		if _, ours := removingSince(node); ours {
+		_, removing := removingSince(node)
+		if _, replacing := replacingSince(node); removing || replacing {
 			marked = append(marked, node.Name)
 		}
 		_, ofPool := node.Labels[nodePoolLabel]

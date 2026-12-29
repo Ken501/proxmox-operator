@@ -90,6 +90,8 @@ kubectl get vmnodepool <name> -o jsonpath='{.status.conditions[?(@.type=="Scalin
 | `it doesn't tolerate the pool's taint` | add the toleration to the pod |
 | `it requests ..., and a VM of this pool has ...` | the pod is larger than a VM of the pool |
 | `there is room for it on node ...` | something else keeps the pod off that node, and another VM wouldn't help. The scheduler's own event says what |
+| `the pods it must run next to are on other nodes` | its pod affinity ties it to those nodes. Make room there, or use the preferred form of the rule |
+| `no VM has room for it together with the pods it must run next to` | they don't fit on one VM of any pool: use larger VMs, or fewer replicas |
 | `isn't supported`, `aren't supported` | the pod has a [rule the operator doesn't judge](concepts/vmnodepool.md#scaling-for-pending-pods) |
 
 ## VMs stay in Starting

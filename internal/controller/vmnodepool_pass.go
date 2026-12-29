@@ -380,7 +380,7 @@ func (p *pass) scale(ctx context.Context) {
 		}
 		return
 	}
-	desired := target(p.nodePool)
+	desired := wanted(p.nodePool)
 	active := activeVMs(vms)
 
 	if extra := len(active) - desired; extra > 0 {
@@ -408,6 +408,12 @@ func (p *pass) scale(ctx context.Context) {
 			if d := rank(vms[a]) - rank(vms[b]); d != 0 {
 				return d
 			}
+			if x, y := len(vms[a].Outdated) > 0, len(vms[b].Outdated) > 0; x != y {
+				if x {
+					return -1
+				}
+				return 1
+			}
 			if p.nodePool.Spec.Placement.Strategy == v1alpha1.PlacementPack { // empty the Proxmox node with the fewest
 				if d := cmp.Or(perNode[vms[a].Node]-perNode[vms[b].Node], strings.Compare(vms[a].Node, vms[b].Node)); d != 0 {
 					return d
@@ -431,6 +437,11 @@ func (p *pass) scale(ctx context.Context) {
 	if missing <= 0 || p.cic == nil || p.problem != nil {
 		return
 	}
+	if p.freesName() {
+		p.busy = true
+		return
+	}
+	defer p.withoutExtra()
 	if b, ok := p.backoff(); ok {
 		p.limit = fmt.Sprintf("waiting until %s to create VMs after a failure", b.until.Format(time.RFC3339))
 		p.retryAt = b.until
@@ -463,13 +474,28 @@ func (p *pass) scale(ctx context.Context) {
 		return
 	}
 	for ; missing > 0 && starting < maxNew; missing-- {
-		if msg := p.exceedsLimits(); msg != "" {
+		isExtra := len(activeVMs(p.nodePool.Status.VMs)) >= target(p.nodePool)
+		size, ok := p.nextSize()
+		if isExtra {
+			size, ok = p.extraSize(), true
+		}
+		if !ok {
+			break // the next pass says which
+		}
+		if msg := p.exceedsLimits(size); msg != "" {
 			p.limit = msg
 			return
 		}
-		node, tpl, err := p.place(around)
+		node, tpl, err := p.place(around, size)
 		if err != nil {
-			p.limit, p.roomless = err.Error(), err.Error()
+			p.limit = err.Error()
+			if smallest := sizesOf(p.nodePool)[0]; size != smallest {
+				if _, _, err := p.place(around, smallest); err == nil {
+					p.recheckIn(demandRequeue) // the next pass takes another size
+					return
+				}
+			}
+			p.roomless = err.Error()
 			return
 		}
 		vmid, err := allocateVMID(ctx, p.Proxmox, p.VMIDs, taken, p.recentlyFailedVMIDs())
@@ -477,7 +503,7 @@ func (p *pass) scale(ctx context.Context) {
 			p.errs = append(p.errs, err)
 			return
 		}
-		name, pattern, err := p.uniqueName(node, vmid)
+		name, pattern, err := p.uniqueName(node, vmid, size)
 		if err != nil {
 			p.limit = err.Error()
 			return
@@ -487,11 +513,18 @@ func (p *pass) scale(ctx context.Context) {
 			Name:      name,
 			VMID:      int32(vmid), //nolint:gosec // VMIDs fit
 			Node:      node,
+			Cores:     size.cores,
+			Memory:    size.memory(),
 			Phase:     v1alpha1.VMPhaseCreating,
 			CreatedAt: &metav1.Time{Time: p.now()},
 			Message:   fmt.Sprintf("cloning template %d from %s", tpl.VMID, tpl.Node),
 		})
 		p.newVMs[name] = tpl
+		if isExtra {
+			p.event(ctx, &p.nodePool.Status.VMs[len(p.nodePool.Status.VMs)-1], normal, "ReplacingOutdated", "creating VM %s (VMID %d) to replace an outdated one", name, vmid)
+		} else {
+			p.takePlanned(size)
+		}
 		if pattern != "" {
 			p.patterns[name] = pattern
 		}
@@ -505,8 +538,8 @@ func (p *pass) scale(ctx context.Context) {
 
 // place chooses the Proxmox node for another VM, and the template it is cloned from. The error
 // says why there is none now.
-func (p *pass) place(around surroundings) (node string, tpl v1alpha1.TemplateRef, err error) {
-	nodes, err := p.withRoom(around)
+func (p *pass) place(around surroundings, size vmSize) (node string, tpl v1alpha1.TemplateRef, err error) {
+	nodes, err := p.withRoom(around, size)
 	if err != nil {
 		return "", tpl, err
 	}
@@ -532,7 +565,7 @@ func deletionRank(e v1alpha1.VMStatus) int {
 
 // uniqueName returns a name for a new VM that no other VM has: the first free one of
 // spec.vmNames, otherwise a generated one, which may come with a pattern.
-func (p *pass) uniqueName(node string, vmid int) (name, pattern string, err error) {
+func (p *pass) uniqueName(node string, vmid int, size vmSize) (name, pattern string, err error) {
 	taken := func(name string) bool {
 		return p.seenNames[name] || slices.ContainsFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name || e.InitialName == name })
 	}
@@ -542,7 +575,7 @@ func (p *pass) uniqueName(node string, vmid int) (name, pattern string, err erro
 		}
 	}
 	for {
-		name, pattern, err := generateName(p.nodePool, node, vmid)
+		name, pattern, err := generateName(p.nodePool, node, vmid, size)
 		if err != nil {
 			return "", "", err
 		}
@@ -555,58 +588,56 @@ func (p *pass) uniqueName(node string, vmid int) (name, pattern string, err erro
 	}
 }
 
-// exceedsLimits says which limit one more VM would break, or "".
-func (p *pass) exceedsLimits() string {
+// exceedsLimits says which limit one more VM of a size would break, or "".
+func (p *pass) exceedsLimits(size vmSize) string {
 	l := p.nodePool.Spec.Limits
 	if l == nil {
 		return ""
 	}
 	res := p.resources()
-	vm := p.nodePool.Spec.VM
 	count := int32(len(activeVMs(p.nodePool.Status.VMs)) + 1) //nolint:gosec // small
 	if l.MaxVMs != nil && count > *l.MaxVMs {
 		return fmt.Sprintf("limits.maxVMs %d reached", *l.MaxVMs)
 	}
-	if l.Cores != nil && res.Cores+vm.Cores > *l.Cores {
-		return fmt.Sprintf("limits.cores %d reached (%d in use, a VM has %d)", *l.Cores, res.Cores, vm.Cores)
+	if l.Cores != nil && res.Cores+size.cores > *l.Cores {
+		return fmt.Sprintf("limits.cores %d reached (%d in use, a VM has %d)", *l.Cores, res.Cores, size.cores)
 	}
 	if l.Memory != nil {
 		total := res.Memory.DeepCopy()
-		total.Add(vm.Memory)
+		total.Add(*size.memory())
 		if total.Cmp(*l.Memory) > 0 {
-			return fmt.Sprintf("limits.memory %s reached (%s in use, a VM has %s)", l.Memory.String(), res.Memory.String(), vm.Memory.String())
+			return fmt.Sprintf("limits.memory %s reached (%s in use, a VM has %s)", l.Memory.String(), res.Memory.String(), size.memory())
 		}
 	}
 	return ""
 }
 
 // resources totals the cores and memory of the pool's VMs that aren't being deleted:
-// from Proxmox when the VM is configured, otherwise from the spec.
+// from Proxmox when the VM is configured, otherwise what they will get.
 func (p *pass) resources() v1alpha1.PoolResources {
 	var cores int32
 	var memMiB int64
 	for _, i := range activeVMs(p.nodePool.Status.VMs) {
-		e := p.nodePool.Status.VMs[i]
-		c, m := p.size(p.vms[int(e.VMID)])
-		cores += c
-		memMiB += m
+		e := &p.nodePool.Status.VMs[i]
+		size := p.size(e, p.vms[int(e.VMID)])
+		cores += size.cores
+		memMiB += size.mib
 	}
 	return v1alpha1.PoolResources{Cores: cores, Memory: *resource.NewQuantity(memMiB<<20, resource.BinarySI)}
 }
 
-// size returns the cores and the memory in MiB of a VM: from Proxmox when it's configured,
-// otherwise from the spec.
-func (p *pass) size(obs *observedVM) (int32, int64) {
-	cores, memory := p.nodePool.Spec.VM.Cores, mib(p.nodePool.Spec.VM.Memory)
+// size returns the size of a VM: from Proxmox when it's configured, otherwise what it will get.
+func (p *pass) size(e *v1alpha1.VMStatus, obs *observedVM) vmSize {
+	size := sizeOf(p.nodePool, e)
 	if obs != nil && managed(obs.cfg) {
 		if v, err := strconv.ParseInt(obs.cfg["cores"], 10, 32); err == nil {
-			cores = int32(v)
+			size.cores = int32(v)
 		}
 		if v, err := strconv.ParseInt(obs.cfg["memory"], 10, 64); err == nil {
-			memory = v
+			size.mib = v
 		}
 	}
-	return cores, memory
+	return size
 }
 
 // progress moves each recorded VM forward: configure and start new ones, delete the
@@ -620,6 +651,10 @@ func (p *pass) progress(ctx context.Context) {
 		obs, ok := p.vms[int(e.VMID)]
 		if !ok {
 			continue // clone in flight, followed by sync
+		}
+		if managed(obs.cfg) {
+			size := p.size(e, obs)
+			e.Cores, e.Memory = size.cores, size.memory()
 		}
 		if e.Phase == v1alpha1.VMPhaseDeleting {
 			p.deleteVM(ctx, e, obs)
@@ -719,7 +754,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 			p.busy = true
 			return
 		}
-		upid, err := p.Proxmox.UpdateVMConfig(ctx, node, vmid, p.hardware(cfg))
+		upid, err := p.Proxmox.UpdateVMConfig(ctx, node, vmid, p.hardware(e, cfg))
 		if !run("configuring the VM", upid, err) {
 			return
 		}
@@ -954,11 +989,11 @@ func (p *pass) guestAddresses(ctx context.Context, node string, vmid int, cfg pr
 
 // hardware returns the configuration that turns a fresh clone into one of the pool's
 // VMs. The managed tag in it marks the step as done.
-func (p *pass) hardware(cfg proxmox.VMConfig) url.Values {
-	vm, net := p.nodePool.Spec.VM, p.cic.Spec.Network
+func (p *pass) hardware(e *v1alpha1.VMStatus, cfg proxmox.VMConfig) url.Values {
+	vm, size, net := p.nodePool.Spec.VM, sizeOf(p.nodePool, e), p.cic.Spec.Network
 	params := url.Values{
-		"cores":  {strconv.Itoa(int(vm.Cores))},
-		"memory": {strconv.FormatInt(mib(vm.Memory), 10)},
+		"cores":  {strconv.Itoa(int(size.cores))},
+		"memory": {strconv.FormatInt(size.mib, 10)},
 		"onboot": {boolParam(ptrValue(vm.StartOnBoot))},
 		"tags":   {strings.Join(append([]string{managedTag, p.nodePool.Name}, p.cic.Spec.Tags...), ";")},
 		"agent":  {"enabled=1"},
@@ -1241,7 +1276,7 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 		upid, err := p.Proxmox.CloneVM(ctx, tpl.Node, int(tpl.VMID), proxmox.CloneOptions{
 			NewID:       int(e.VMID),
 			Name:        e.Name,
-			Description: description(p.ClusterID, p.nodePool.Name, p.origin(ctx, tpl)) + patternLine(p.patterns[name]),
+			Description: description(p.ClusterID, p.nodePool.Name, p.origin(ctx, tpl, sizeOf(p.nodePool, &e))) + patternLine(p.patterns[name]),
 			Pool:        p.Pool,
 			Storage:     p.cic.Spec.Storage,
 			Target:      e.Node,
@@ -1272,7 +1307,7 @@ func (p *pass) readyCondition() metav1.Condition {
 	if p.deleting {
 		return notReady(v1alpha1.ReasonDeleting, "deleting %d VM(s)", len(vms))
 	}
-	desired := target(p.nodePool)
+	desired := wanted(p.nodePool)
 	active := activeVMs(vms)
 	ready, deletingCount := 0, len(vms)-len(active)
 	var failed, waiting, offline []string

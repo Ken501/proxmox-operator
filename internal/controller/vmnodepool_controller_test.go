@@ -783,14 +783,15 @@ func TestBootDiskAndSizes(t *testing.T) {
 // newNodePoolReconciler returns a VMNodePool reconciler on pve with a fake event recorder.
 func newNodePoolReconciler(pve *fakeProxmox) *VMNodePoolReconciler {
 	return &VMNodePoolReconciler{
-		Client:    k8sClient,
-		Reader:    k8sClient,
-		Namespace: testNamespace,
-		Version:   "v0.0.0-test",
-		Proxmox:   pve,
-		Recorder:  events.NewFakeRecorder(100),
-		Pool:      testPool,
-		ClusterID: testCluster,
+		Client:        k8sClient,
+		Reader:        k8sClient,
+		Namespace:     testNamespace,
+		Version:       "v0.0.0-test",
+		Proxmox:       pve,
+		Recorder:      events.NewFakeRecorder(100),
+		Pool:          testPool,
+		ClusterID:     testCluster,
+		ServerVersion: func() (string, error) { return "v1.36.1+test", nil },
 	}
 }
 
