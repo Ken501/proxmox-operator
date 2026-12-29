@@ -137,10 +137,6 @@ func (p *pass) afterScaling(ctx context.Context) {
 		meta.RemoveStatusCondition(&np.Status.Conditions, v1alpha1.ConditionOutOfRoom)
 		return
 	}
-	if p.roomless == "" && len(p.tryPods) > 0 {
-		// Without room there was no try: another pool may add a VM for these pods at once.
-		p.triedFor(p.tryPods, p.tryAgain)
-	}
 	if c := meta.FindStatusCondition(np.Status.Conditions, v1alpha1.ConditionScaling); c != nil && p.waiting && p.limit != "" && len(activeVMs(np.Status.VMs)) < target(np) {
 		s := *c
 		s.Status, s.Reason = metav1.ConditionFalse, v1alpha1.ReasonLimitReached
