@@ -24,7 +24,7 @@ setup-envtest) into `./bin` at pinned versions. `make help` lists the targets.
 | `hack/` | generator configuration |
 | `test/chart/` | the chart's Pod Security test |
 | `test/e2e/` | the end-to-end test against Proxmox |
-| `test/kind/` | the end-to-end test of HostConfig in kind |
+| `test/kind/` | the end-to-end test of HostConfig in kind; `HOST_BASE=mirror.gcr.io/library/debian:trixie` runs it with a Debian host instead of Ubuntu |
 | `website/` | builds the [documentation website](#the-documentation-website) from `docs/` |
 
 ## Changing the API
