@@ -40,6 +40,11 @@ proxmox:
   # of a Proxmox cluster will do, as each one can manage the others. Only https:// works, so that
   # the API token is never sent unencrypted.
   url: ""
+  # -- Other addresses of the same Proxmox cluster, for example
+  # [https://pve2.example.com:8006]. When the one in use stops answering, or its node loses
+  # contact with the rest of the cluster, the operator goes on with the next. Each needs a
+  # certificate the operator trusts, like the one of url.
+  fallbackURLs: []
   # -- Required. Name of a Secret in the release namespace with the API token, in the keys
   # `tokenID` (user@realm!token) and `tokenSecret`. The chart never creates it, so that the
   # token stays out of your values. docs/getting-started/installation.md has the permissions
@@ -276,8 +281,8 @@ networkPolicy:
   kubernetesCIDRs: []
   # -- Port of the API server on those addresses.
   kubernetesPort: 6443
-  # -- Addresses that proxmox.url leads to, such as [192.0.2.20/32]. Required. The port comes
-  # from the URL.
+  # -- Addresses that proxmox.url and proxmox.fallbackURLs lead to, such as [192.0.2.20/32].
+  # Required. The ports come from the URLs.
   proxmoxCIDRs: []
   # -- Networks of the hosts that HostConfigs configure, including the VMs, such as
   # [198.51.100.0/24]. When empty, the Jobs can't reach any host.
