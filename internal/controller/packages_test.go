@@ -1,10 +1,14 @@
 package controller
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/version"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
@@ -70,5 +74,40 @@ func TestParsePackages(t *testing.T) {
 	}
 	if _, err := ParsePackages(`{"uri":"https://mirror.example.com"}`); err == nil {
 		t.Error("an unknown field was accepted")
+	}
+}
+
+// The setting of the operator, and the HostConfig's own, reach the files of the Job.
+func TestHostConfigPackages(t *testing.T) {
+	createClusterInfo(t)
+	r := hostConfigReconciler()
+	r.KubernetesPackages = &v1alpha1.KubernetesPackages{URL: "https://a.example.com/{minor}/deb", Key: testPackagesKey}
+	for name, tt := range map[string]struct {
+		mutate   func(*v1alpha1.HostConfigSpec)
+		url, key string
+	}{
+		"packages-operator": {func(s *v1alpha1.HostConfigSpec) { s.KubeadmJoin = &v1alpha1.KubeadmJoin{} }, "https://a.example.com/v1.36/deb", testPackagesKey + "\n"},
+		"packages-own":      {packagesFrom("https://b.example.com/{minor}/deb", ""), "https://b.example.com/v1.36/deb", ""},
+	} {
+		hc := newHostConfig(name, tt.mutate)
+		create(t, hc)
+		createSSHSecret(t, hc)
+		run := runHostConfig(t, r, name).Status.CurrentRun
+		if run == nil {
+			t.Fatalf("%s: no run", name)
+		}
+		var files corev1.Secret
+		if err := k8sClient.Get(context.Background(), types.NamespacedName{Namespace: testNamespace, Name: run.JobName}, &files); err != nil {
+			t.Fatal(err)
+		}
+		key, err := json.Marshal(tt.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{`"pvekit_packages_url":"` + tt.url + `"`, `"pvekit_packages_key":` + string(key)} {
+			if !bytes.Contains(files.Data["join.json"], []byte(want)) {
+				t.Errorf("%s: join.json lacks %s: %s", name, want, files.Data["join.json"])
+			}
+		}
 	}
 }
