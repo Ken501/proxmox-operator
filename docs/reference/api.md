@@ -173,6 +173,7 @@ _Appears in:_
 | `consolidationPolicy` _[ConsolidationPolicy](#consolidationpolicy)_ | ConsolidationPolicy is which nodes the operator removes: only those that run nothing, or<br />also those whose pods all have room on other nodes. It then evicts these pods, one node<br />of the pool at a time. | WhenEmpty | Enum: [WhenEmpty WhenEmptyOrUnderutilized] <br />Optional: \{\} <br /> |
 | `deleteEmptyDirData` _boolean_ | DeleteEmptyDirData also lets pods with emptyDir volumes be moved off underused nodes. What<br />is in these volumes is lost then. Without it, such a pod keeps its node. |  | Optional: \{\} <br /> |
 | `consolidateAfter` _string_ | ConsolidateAfter is how long a node must run nothing but DaemonSet pods before<br />the operator deletes its VM. It applies to pools with Scaling.PendingPods, which never<br />shrink below Replicas this way. `Never` turns it off. | 5m | Pattern: `^(([0-9]+(s\|m\|h))+\|Never)$` <br />Optional: \{\} <br /> |
+| `outdated` _[OutdatedPolicy](#outdatedpolicy)_ | Outdated is what happens to VMs that were built from an older configuration or template:<br />`Keep` leaves them, `Replace` replaces them one at a time. For that, the pool gets one VM<br />more for a while, which Limits must allow. | Keep | Enum: [Keep Replace] <br />Optional: \{\} <br /> |
 | `budgets` _[DisruptionBudget](#disruptionbudget) array_ | Budgets limit how many VMs the operator may remove at the same time, and when. Of those<br />that hold at the moment, the strictest counts. Without any, there is no limit. They don't<br />apply to what you ask for yourself, such as fewer Replicas. |  | MaxItems: 20 <br />Optional: \{\} <br /> |
 
 
@@ -193,7 +194,7 @@ _Appears in:_
 | `schedule` _string_ | Schedule is when the budget begins to hold, as in a CronJob: `0 8 * * mon-fri`, or<br />`@daily`. Without it, the budget always holds. |  | MaxLength: 100 <br />MinLength: 1 <br />Optional: \{\} <br /> |
 | `duration` _string_ | Duration is how long the budget holds from then on, in hours and minutes: `10h`, `1h30m`. |  | MinLength: 2 <br />Pattern: `^([0-9]\{1,4\}h)?([0-9]\{1,5\}m)?$` <br />Optional: \{\} <br /> |
 | `timeZone` _string_ | TimeZone of the schedule, for example `Europe/Madrid`. Default: UTC. |  | MaxLength: 64 <br />MinLength: 1 <br />Optional: \{\} <br /> |
-| `reasons` _[DisruptionReason](#disruptionreason) array_ | Reasons the budget is about. Default: all. |  | Enum: [Empty Underutilized] <br />MaxItems: 5 <br />Optional: \{\} <br /> |
+| `reasons` _[DisruptionReason](#disruptionreason) array_ | Reasons the budget is about. Default: all. |  | Enum: [Empty Underutilized Outdated] <br />MaxItems: 5 <br />Optional: \{\} <br /> |
 
 
 #### DisruptionReason
@@ -203,7 +204,7 @@ _Underlying type:_ _string_
 DisruptionReason is why the operator removes a VM by itself.
 
 _Validation:_
-- Enum: [Empty Underutilized]
+- Enum: [Empty Underutilized Outdated]
 
 _Appears in:_
 - [DisruptionBudget](#disruptionbudget)
@@ -212,6 +213,7 @@ _Appears in:_
 | --- | --- |
 | `Empty` | DisruptionEmpty is the removal of nodes that run nothing.<br /> |
 | `Underutilized` | DisruptionUnderutilized is the removal of nodes whose pods have room on other nodes.<br /> |
+| `Outdated` | DisruptionOutdated is the replacement of outdated VMs.<br /> |
 
 
 #### Host
@@ -313,6 +315,7 @@ _Appears in:_
 | `summary` _string_ | Summary is the number of configured hosts out of all hosts, for example `2/3`. |  | Optional: \{\} <br /> |
 | `runs` _integer_ | Runs counts the runs started so far; it numbers the Jobs. |  | Optional: \{\} <br /> |
 | `currentRun` _[HostConfigRun](#hostconfigrun)_ | CurrentRun is the run in progress. |  | Optional: \{\} <br /> |
+| `kubernetesVersions` _[KubernetesVersions](#kubernetesversions)_ | KubernetesVersions has the version that `versions.kubernetes: Latest` stands for. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the state. `Ready` is true when every host is configured<br />and, with KubeadmJoin, its node is Ready. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
 
@@ -414,6 +417,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `apiServerEndpoint` _string_ | APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.<br />When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`<br />namespace, which kubeadm creates. |  | Pattern: `^[^:/\s]+:[0-9]\{1,5\}$` <br />Optional: \{\} <br /> |
 | `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io. It supports Debian and Ubuntu. Set it to false when the image or a<br />playbook already provides them. | true | Optional: \{\} <br /> |
+| `versions` _[NodeVersions](#nodeversions)_ | Versions are what InstallPackages installs. When unset, hosts get the newest patch of<br />the cluster's minor version, and the distribution's containerd. Hosts that joined<br />already keep theirs. |  | Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added<br />too. |  | Optional: \{\} <br /> |
 | `ignorePreflightErrors` _string array_ | IgnorePreflightErrors are kubeadm preflight checks whose errors become warnings. |  | Optional: \{\} <br /> |
 
@@ -451,6 +455,25 @@ _Appears in:_
 | `role` _string_ | Role is the nodes' role, which `kubectl get nodes` shows: `gpu` gives them the<br />label `node-role.kubernetes.io/gpu`. Defaults to `worker`; `""` gives them none.<br />Changing it changes the role of the nodes the pool has. `control-plane` and<br />`master` aren't allowed: they attract pods meant for control plane nodes. |  | MaxLength: 63 <br />Pattern: `^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$` <br />Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | Labels are added to every node. |  | Optional: \{\} <br /> |
 | `taints` _[Taint](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#taint-v1-core) array_ | Taints are added to every node. |  | Optional: \{\} <br /> |
+
+
+#### KubernetesVersions
+
+
+
+KubernetesVersions are what the operator knows about the newest patch versions.
+
+
+
+_Appears in:_
+- [HostConfigStatus](#hostconfigstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `version` _string_ | Version is what new nodes get. |  | Optional: \{\} <br /> |
+| `waiting` _[WaitingVersion](#waitingversion) array_ | Waiting are newer versions that the operator hasn't known for `minAge` yet. |  | Optional: \{\} <br /> |
+| `checkedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | CheckedAt is when the operator last looked for new versions. |  | Optional: \{\} <br /> |
+| `message` _string_ | Message says why the last check failed. |  | Optional: \{\} <br /> |
 
 
 #### Limits
@@ -507,6 +530,24 @@ _Appears in:_
 | `diskSize` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | DiskSize of the VM. |  | Optional: \{\} <br /> |
 
 
+#### NodeVersions
+
+
+
+NodeVersions are the versions of the packages a node gets.
+
+
+
+_Appears in:_
+- [KubeadmJoin](#kubeadmjoin)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `kubernetes` _string_ | Kubernetes is the version of kubeadm and kubelet, for example `1.36.4`. Its minor<br />version must be the cluster's. `Cluster` is the API server's own version. `Latest` is the<br />newest patch version of the cluster's minor version; the operator must be allowed to<br />look for it. |  | Pattern: `^(Cluster\|Latest\|[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\})$` <br />Optional: \{\} <br /> |
+| `minAge` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#duration-v1-meta)_ | MinAge is how long the operator must have known a version before `Latest` takes it, in<br />case it has a problem. The default is 168h, a week. |  | Optional: \{\} <br /> |
+| `containerd` _string_ | Containerd is the version of containerd, for example `2.2.1`. The host's distribution<br />must have it. |  | Pattern: `^[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}$` <br />Optional: \{\} <br /> |
+
+
 #### NodeWeight
 
 _Underlying type:_ _integer_
@@ -520,6 +561,43 @@ _Validation:_
 _Appears in:_
 - [Placement](#placement)
 
+
+
+#### OutdatedPolicy
+
+_Underlying type:_ _string_
+
+OutdatedPolicy is what happens to outdated VMs.
+
+_Validation:_
+- Enum: [Keep Replace]
+
+_Appears in:_
+- [Disruption](#disruption)
+
+| Field | Description |
+| --- | --- |
+| `Keep` | OutdatedKeep leaves outdated VMs as they are.<br /> |
+| `Replace` | OutdatedReplace replaces them.<br /> |
+
+
+#### OutdatedReason
+
+_Underlying type:_ _string_
+
+OutdatedReason is what a VM was built from that has changed since.
+
+_Validation:_
+- Enum: [Configuration Template Versions]
+
+_Appears in:_
+- [VMStatus](#vmstatus)
+
+| Field | Description |
+| --- | --- |
+| `Configuration` | OutdatedConfiguration means the VMNodePool's `vm` or the CloudInitConfig changed.<br /> |
+| `Template` | OutdatedTemplate means new VMs are cloned from another template.<br /> |
+| `Versions` | OutdatedVersions means the Kubernetes node has other versions than the HostConfig's<br />`kubeadmJoin.versions`.<br /> |
 
 
 #### Placement
@@ -562,6 +640,24 @@ _Appears in:_
 | `MostFreeCPU` |  |
 
 
+#### PlannedVMs
+
+
+
+PlannedVMs are VMs of one size that pending pods need.
+
+
+
+_Appears in:_
+- [VMNodePoolStatus](#vmnodepoolstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `cores` _integer_ | Cores is the number of CPU cores. |  | Maximum: 512 <br />Minimum: 1 <br /> |
+| `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is the VM's memory, a whole number of MiB. |  |  |
+| `count` _integer_ | Count is how many of them there will be. |  |  |
+
+
 #### Playbook
 
 
@@ -577,6 +673,24 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `inline` _string_ | Inline is the playbook's YAML. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 | `configMapRef` _[KeyReference](#keyreference)_ | ConfigMapRef selects a ConfigMap key that holds the playbook's YAML. A change to<br />it configures the hosts again, within the operator's resync period. |  | Optional: \{\} <br /> |
+
+
+#### PoolNodeVersions
+
+
+
+PoolNodeVersions are the versions new Kubernetes nodes of a pool get.
+
+
+
+_Appears in:_
+- [VMNodePoolStatus](#vmnodepoolstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `kubernetes` _string_ | Kubernetes is the version of kubeadm and kubelet. |  | Optional: \{\} <br /> |
+| `containerd` _string_ | Containerd is the version of containerd. |  | Optional: \{\} <br /> |
+| `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | Since is when the operator first saw these. Only VMs that are older can be outdated<br />because of them. |  |  |
 
 
 #### PoolResources
@@ -645,6 +759,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `pendingPods` _boolean_ | PendingPods adds VMs for pods that the scheduler finds no node for, when they would<br />fit on a VM of this pool. It needs Limits.MaxVMs, a HostConfig that joins the VMs to<br />Kubernetes, and the Helm value `scaleForPendingPods`. Disruption says when the<br />VMs go again. |  | Optional: \{\} <br /> |
+| `sizes` _[VMSize](#vmsize) array_ | Sizes are other sizes that VMs for pending pods can have, besides the one in VM. For all<br />waiting pods together, the operator takes the VMs that need the least memory and cores.<br />Replicas always have the size in VM. |  | MaxItems: 10 <br />Optional: \{\} <br /> |
 
 
 #### TemplateImage
@@ -799,12 +914,17 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `replicas` _integer_ | Replicas is the number of VMs in the pool, in any phase. |  | Optional: \{\} <br /> |
 | `readyReplicas` _integer_ | ReadyReplicas is the number of VMs in the Ready phase. |  | Optional: \{\} <br /> |
+| `outdatedVMs` _integer_ | OutdatedVMs is the number of VMs that were built from an older configuration or template. |  | Optional: \{\} <br /> |
+| `nodeVersions` _[PoolNodeVersions](#poolnodeversions)_ | NodeVersions are the versions that new Kubernetes nodes of the pool get, when the<br />HostConfig sets them. |  | Optional: \{\} <br /> |
+| `extraVMs` _integer_ | ExtraVMs is 1 while the pool has, or gets, one VM more to replace an outdated one. |  | Optional: \{\} <br /> |
 | `desiredReplicas` _integer_ | DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or<br />more when pending pods needed them. |  | Optional: \{\} <br /> |
+| `plannedVMs` _[PlannedVMs](#plannedvms) array_ | PlannedVMs are the VMs to create for pending pods, when Scaling has Sizes. |  | Optional: \{\} <br /> |
 | `resources` _[PoolResources](#poolresources)_ | Resources are the resources the pool's VMs have in total; Limits are checked<br />against them. |  | Optional: \{\} <br /> |
 | `nodeOffer` _[NodeOffer](#nodeoffer)_ | NodeOffer is what the pool's Kubernetes nodes have offered to pods. With Scaling, it tells<br />what a new VM will offer, also while the pool has none. |  | Optional: \{\} <br /> |
+| `sizeOffers` _[NodeOffer](#nodeoffer) array_ | SizeOffers are the same for the VMs of Scaling's Sizes. |  | Optional: \{\} <br /> |
 | `createFailures` _[CreateFailures](#createfailures)_ | CreateFailures exists with Scaling, from a VM that couldn't be created until one is<br />Ready or the spec changes. |  | Optional: \{\} <br /> |
 | `vms` _[VMStatus](#vmstatus) array_ | VMs are the pool's VMs. |  | Optional: \{\} <br /> |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does, and `OutOfRoom` that no Proxmox node can take another VM. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does, `OutOfRoom` that no Proxmox node can take another VM, and<br />`ReplacingOutdated` how far the replacement of outdated VMs is. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
 
 
@@ -828,6 +948,24 @@ _Appears in:_
 | `Ready` | VMPhaseReady means the VM is running, its QEMU guest agent reports an address<br />and, when it joins Kubernetes, its node is Ready.<br /> |
 | `Deleting` | VMPhaseDeleting means the VM is being drained and deleted.<br /> |
 | `Failed` | VMPhaseFailed means the VM could not be created or started; see its message.<br /> |
+
+
+#### VMSize
+
+
+
+VMSize is a size that a VM can have.
+
+
+
+_Appears in:_
+- [PlannedVMs](#plannedvms)
+- [Scaling](#scaling)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `cores` _integer_ | Cores is the number of CPU cores. |  | Maximum: 512 <br />Minimum: 1 <br /> |
+| `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is the VM's memory, a whole number of MiB. |  |  |
 
 
 #### VMSpec
@@ -867,6 +1005,8 @@ _Appears in:_
 | `initialName` _string_ | InitialName is the name the VM was created with, when it got another one at its first<br />boot, see VMNameTemplate. Its cloud-init ISO is named after it. |  | Optional: \{\} <br /> |
 | `vmid` _integer_ | VMID of the VM in Proxmox. |  |  |
 | `node` _string_ | Node is the Proxmox node the VM runs on. |  |  |
+| `cores` _integer_ | Cores is how many CPU cores the VM has in Proxmox, once it is configured. VMs keep their<br />size when the pool gets another one. |  | Optional: \{\} <br /> |
+| `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is how much memory the VM has in Proxmox, once it is configured. |  | Optional: \{\} <br /> |
 | `phase` _[VMPhase](#vmphase)_ | Phase is where the VM is in its life. |  | Enum: [Creating Starting Joining Ready Deleting Failed] <br /> |
 | `addresses` _string array_ | Addresses are the IP addresses of the VM's first network interface, as its<br />QEMU guest agent reports them: IPv4 first, without loopback and link-local<br />addresses. |  | Optional: \{\} <br /> |
 | `hostKeys` _string array_ | HostKeys are the VM's public SSH host keys, as its QEMU guest agent reports them.<br />HostConfigs only accept these. |  | Optional: \{\} <br /> |
@@ -877,6 +1017,7 @@ _Appears in:_
 | `drainStartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | DrainStartedAt is when the operator began to drain the VM's Kubernetes node. |  | Optional: \{\} <br /> |
 | `emptySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | EmptySince is since when the VM's Kubernetes node has run nothing but DaemonSet pods,<br />in pools whose empty nodes are removed. |  | Optional: \{\} <br /> |
 | `underusedSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnderusedSince is since when all pods on the VM's Kubernetes node have had room on other<br />nodes, in pools whose underused nodes are removed. |  | Optional: \{\} <br /> |
+| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. Disruption.Outdated says what happens to it. |  | Enum: [Configuration Template Versions] <br />Optional: \{\} <br /> |
 | `message` _string_ | Message explains the phase, for example why the VM failed. |  | Optional: \{\} <br /> |
 
 
@@ -936,5 +1077,22 @@ _Appears in:_
 | `templates` _[BuiltTemplate](#builttemplate) array_ | Templates are the templates in Proxmox, also older ones that are about to go. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the state. `Ready` is true when every node has a template of the<br />current image. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
+
+
+#### WaitingVersion
+
+
+
+WaitingVersion is a version that nodes don't get yet.
+
+
+
+_Appears in:_
+- [KubernetesVersions](#kubernetesversions)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `version` _string_ | Version of Kubernetes. |  |  |
+| `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | Since is when the operator first saw it. |  |  |
 
 

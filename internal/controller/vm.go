@@ -40,15 +40,19 @@ const suffixChars = "bcdfghjklmnpqrstvwxz2456789"
 const maxNameLength = 63
 
 // namePlaceholders are what spec.vmNameTemplate can contain, besides {random} and {ip}.
-var namePlaceholders = map[string]func(np *v1alpha1.VMNodePool, node string, vmid int) string{
-	"{pool}":   func(np *v1alpha1.VMNodePool, _ string, _ int) string { return np.Name },
-	"{config}": func(np *v1alpha1.VMNodePool, _ string, _ int) string { return np.Spec.CloudInitConfigRef.Name },
-	"{cpu}":    func(np *v1alpha1.VMNodePool, _ string, _ int) string { return strconv.Itoa(int(np.Spec.VM.Cores)) },
-	"{memory}": func(np *v1alpha1.VMNodePool, _ string, _ int) string {
-		return strconv.FormatInt(mib(np.Spec.VM.Memory), 10)
+var namePlaceholders = map[string]func(np *v1alpha1.VMNodePool, node string, vmid int, size vmSize) string{
+	"{pool}": func(np *v1alpha1.VMNodePool, _ string, _ int, _ vmSize) string { return np.Name },
+	"{config}": func(np *v1alpha1.VMNodePool, _ string, _ int, _ vmSize) string {
+		return np.Spec.CloudInitConfigRef.Name
 	},
-	"{proxmoxNode}": func(_ *v1alpha1.VMNodePool, node string, _ int) string { return node },
-	"{vmid}":        func(_ *v1alpha1.VMNodePool, _ string, vmid int) string { return strconv.Itoa(vmid) },
+	"{cpu}": func(_ *v1alpha1.VMNodePool, _ string, _ int, size vmSize) string {
+		return strconv.Itoa(int(size.cores))
+	},
+	"{memory}": func(_ *v1alpha1.VMNodePool, _ string, _ int, size vmSize) string {
+		return strconv.FormatInt(size.mib, 10)
+	},
+	"{proxmoxNode}": func(_ *v1alpha1.VMNodePool, node string, _ int, _ vmSize) string { return node },
+	"{vmid}":        func(_ *v1alpha1.VMNodePool, _ string, vmid int, _ vmSize) string { return strconv.Itoa(vmid) },
 }
 
 const (
@@ -64,11 +68,11 @@ func nameTemplate(np *v1alpha1.VMNodePool) string {
 
 // generateName fills in a pool's template for a VM. A template with {ip} also gives a pattern: the
 // name that the VM gets once it has an address. Until then, vm and its VMID stand for that.
-func generateName(np *v1alpha1.VMNodePool, node string, vmid int) (name, pattern string, err error) {
+func generateName(np *v1alpha1.VMNodePool, node string, vmid int, size vmSize) (name, pattern string, err error) {
 	name = nameTemplate(np)
 	for placeholder, value := range namePlaceholders {
 		if strings.Contains(name, placeholder) {
-			name = strings.ReplaceAll(name, placeholder, hostnamePart(value(np, node, vmid)))
+			name = strings.ReplaceAll(name, placeholder, hostnamePart(value(np, node, vmid, size)))
 		}
 	}
 	name = strings.ReplaceAll(name, randomPlaceholder, randomSuffix())
@@ -134,7 +138,7 @@ func description(clusterID, nodePool string, origin map[string]string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Managed by proxmox-operator. Don't edit or delete this VM by hand: change or delete the VMNodePool.\n\n%s: %s\n%s: %s\n",
 		descCluster, clusterID, descNodePool, nodePool)
-	for _, key := range originKeys {
+	for _, key := range append(slices.Clone(originKeys), descHashKey) {
 		if v := origin[key]; v != "" {
 			fmt.Fprintf(&b, "%s: %s\n", key, v)
 		}

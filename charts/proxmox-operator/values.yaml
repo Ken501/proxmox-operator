@@ -83,6 +83,14 @@ hostConfigs:
   # permission.
   kubeadmJoin: true
 
+# New patch versions of Kubernetes, for HostConfigs with versions.kubernetes: Latest.
+kubernetesVersions:
+  # -- Let the operator look for them on pkgs.k8s.io, where nodes install Kubernetes from. It then
+  # needs access to the internet over HTTPS. Without it, such a HostConfig joins no nodes.
+  check: false
+  # -- How often it looks.
+  interval: 24h
+
 # -- How often everything is compared with Proxmox when nothing changed in Kubernetes. It's how
 # long it can take until a VM that was powered off or deleted by hand is noticed. Shorter
 # reacts sooner, and sends more requests to Proxmox.

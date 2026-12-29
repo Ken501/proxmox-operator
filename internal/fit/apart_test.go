@@ -17,7 +17,10 @@ func apart(app string, change ...func(*corev1.PodAffinityTerm)) func(*corev1.Pod
 		for _, f := range change {
 			f(&term)
 		}
-		p.Spec.Affinity = &corev1.Affinity{PodAntiAffinity: &corev1.PodAntiAffinity{RequiredDuringSchedulingIgnoredDuringExecution: []corev1.PodAffinityTerm{term}}}
+		if p.Spec.Affinity == nil {
+			p.Spec.Affinity = &corev1.Affinity{}
+		}
+		p.Spec.Affinity.PodAntiAffinity = &corev1.PodAntiAffinity{RequiredDuringSchedulingIgnoredDuringExecution: []corev1.PodAffinityTerm{term}}
 	}
 }
 
@@ -97,12 +100,12 @@ func TestPackApart(t *testing.T) {
 		"pods without a rule keep off too": {pods: mixed, most: 9, vms: 3},
 		"others fill the gaps":             {pods: append(many(2, "a", apart("a")), many(5, "c", app("c", "default"))...), most: 9, vms: 2},
 	} {
-		if vms, left := Pack(node, tt.pods, tt.coming, tt.most); vms != tt.vms || left != tt.left {
+		if vms, left := Pack(node, tt.pods, Ties{}, tt.coming, tt.most); vms != tt.vms || left != tt.left {
 			t.Errorf("%s: Pack = %d VMs, %d left; want %d, %d", name, vms, left, tt.vms, tt.left)
 		}
 	}
 	first := many(1, "first", apart("a"))
-	if in, out := Split(node, first, many(1, "a", app("a", "default")), 1); len(in) != 0 || len(out) != 1 {
+	if in, out := Split(node, first, many(1, "a", app("a", "default")), Ties{}, 1); len(in) != 0 || len(out) != 1 {
 		t.Errorf("Split puts a pod on the VM of one that excludes it: in = %v", in)
 	}
 }
@@ -114,6 +117,6 @@ func BenchmarkPackApart(b *testing.B) {
 		pods = append(pods, pod("10m", "16Mi", apart(fmt.Sprint(i%20)), func(p *corev1.Pod) { p.Name = fmt.Sprint(i) }))
 	}
 	for b.Loop() {
-		Pack(node, pods, 0, 2000)
+		Pack(node, pods, Ties{}, 0, 2000)
 	}
 }

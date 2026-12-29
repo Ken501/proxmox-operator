@@ -41,10 +41,10 @@ func TestMove(t *testing.T) {
 	tainted.Free.Spec.Taints = []corev1.Taint{{Key: "k", Effect: corev1.TaintEffectNoSchedule}}
 	cordoned.Free.Spec.Unschedulable = true
 	full.Free.Status.Allocatable[corev1.ResourcePods] = resource.MustParse("0")
-	tied := func(*corev1.Pod, string) (*corev1.PersistentVolume, error) {
-		return &corev1.PersistentVolume{Spec: corev1.PersistentVolumeSpec{NodeAffinity: &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+	tied := func(*corev1.Pod, *corev1.Volume) (Volume, error) {
+		return Volume{Nodes: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
 			MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "zone", Operator: corev1.NodeSelectorOpIn, Values: []string{"old"}}},
-		}}}}}}, nil
+		}}}}, nil
 	}
 	one := moving("p", "1", "1Gi", nil)
 	for _, tt := range []struct {
@@ -65,11 +65,16 @@ func TestMove(t *testing.T) {
 		{"selector of another node", []*corev1.Pod{moving("p", "1", "1Gi", func(p *corev1.Pod) { p.Spec.NodeSelector = map[string]string{"zone": "y"} })}, []Target{place("x", "4", "8Gi")}, "no room"},
 		{"a pod there keeps others off", []*corev1.Pod{one}, []Target{place("x", "4", "8Gi", *moving("o", "1", "1Gi", apart))}, "no room"},
 		{"anti-affinity", []*corev1.Pod{moving("p", "1", "1Gi", apart)}, []Target{place("x", "4", "8Gi")}, "anti-affinity"},
+		{"affinity", []*corev1.Pod{moving("p", "1", "1Gi", near("web"))}, []Target{place("x", "4", "8Gi")}, "required pod affinity"},
+		{"spread", []*corev1.Pod{moving("p", "1", "1Gi", func(p *corev1.Pod) {
+			p.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{{TopologyKey: corev1.LabelHostname, WhenUnsatisfiable: corev1.DoNotSchedule}}
+		})}, []Target{place("x", "4", "8Gi")}, "topology spread"},
 		{"no controller", []*corev1.Pod{moving("p", "1", "1Gi", func(p *corev1.Pod) { p.OwnerReferences = nil })}, []Target{place("x", "4", "8Gi")}, "create it again"},
 		{"Job", []*corev1.Pod{moving("p", "1", "1Gi", func(p *corev1.Pod) { p.OwnerReferences[0].Kind = "Job" })}, []Target{place("x", "4", "8Gi")}, "start over"},
 		{"no requests", []*corev1.Pod{moving("p", "0", "0", nil)}, []Target{place("x", "0", "0")}, ""},
 		{"volume tied to its node", []*corev1.Pod{moving("p", "1", "1Gi", volume(corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "c"}}))}, []Target{place("x", "4", "8Gi")}, "no room"},
 		{"emptyDir", []*corev1.Pod{moving("p", "1", "1Gi", volume(corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}))}, []Target{place("x", "4", "8Gi")}, "is on the node"},
+		{"ephemeral volume", []*corev1.Pod{moving("p", "1", "1Gi", volume(corev1.VolumeSource{Ephemeral: &corev1.EphemeralVolumeSource{}}))}, []Target{place("x", "4", "8Gi")}, "would be deleted"},
 		{"hostPath", []*corev1.Pod{moving("p", "1", "1Gi", volume(corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/d"}}))}, []Target{place("x", "4", "8Gi")}, "is on the node"},
 	} {
 		// Twice: the first time must leave the targets as they were.

@@ -20,6 +20,8 @@ would change it. To see those of a published version:
 | `hostConfigs.imagePullSecrets` | `[]` | Secrets in the operator's namespace with the login of a private registry, for that image |
 | `hostConfigs.resources` | `{}` | CPU and memory of those Jobs. See [How many VMs](../operations.md#how-many-vms) for what they need |
 | `hostConfigs.kubeadmJoin` | `true` | allow `kubeadmJoin`: grants creating and deleting Secrets in `kube-system` and reading `kube-public/cluster-info` |
+| `kubernetesVersions.check` | `false` | look for new patch versions of Kubernetes on `pkgs.k8s.io`, for HostConfigs with [`versions.kubernetes: Latest`](../concepts/hostconfig.md#the-newest-patch-version) |
+| `kubernetesVersions.interval` | `24h` | how often to look |
 | `resyncPeriod` | `5m` | how often objects are checked against Proxmox again when nothing changed in Kubernetes |
 | `maxNewVMs` | `3` | how many VMs of a VMNodePool are created and booted at the same time; use `1` on slow storage |
 | `vmReadyTimeout` | `30m` | how long a VM may take, from its start, to report an address before it counts as `Failed` |
@@ -142,13 +144,14 @@ The chart's ClusterRole lets the operator:
 | `vmnodepools` | get, list, watch, update, patch | read node pools, add and remove the `pvekit.dev/vms` finalizer |
 | `vmtemplates` | get, list, watch, update | read them, add and remove the `pvekit.dev/templates` finalizer |
 | `vmnodepools/finalizers`, `hostconfigs/finalizers`, `vmtemplates/finalizers` | update | the same, and owning Jobs, where the API server checks it |
-| `nodes` | get | whether a joined host's node is Ready |
+| `nodes` | get, list | whether a joined host's node is Ready, and the nodes of a pool's outdated VMs |
 | `nodes` | patch | with `labelNodes` or `drainNodes`: the labels, role and annotations of the VMs' nodes, and cordoning them |
 | `nodes` | delete | with `drainNodes`: delete the nodes of VMs that are gone |
 | `pods` | list | with `drainNodes`: the pods on those nodes, and whether they are empty |
 | `pods` | list, watch | with `scaleForPendingPods`: the pods that wait for a node, and what the pods on a pool's nodes leave free |
-| `nodes`, `daemonsets` | list | with `scaleForPendingPods`: what a new VM would offer |
+| `daemonsets` | list | with `scaleForPendingPods`: what a new VM would offer |
 | `persistentvolumeclaims`, `persistentvolumes` | get | with `scaleForPendingPods`: whether a waiting pod's volumes are tied to a node |
+| `storageclasses` | get | with `scaleForPendingPods`: whether a volume is only created once its pod has a node, and for which nodes |
 | `pods/eviction` | create | with `drainNodes`: evict them |
 | `cloudinitconfigs/status`, `vmnodepools/status`, `hostconfigs/status`, `vmtemplates/status` | get, patch, update | report status |
 | `events` (core and `events.k8s.io`) | create, patch | the node pool's events |

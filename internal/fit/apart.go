@@ -1,7 +1,6 @@
 package fit
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 
@@ -32,16 +31,21 @@ func antiAffinity(pod *corev1.Pod) []corev1.PodAffinityTerm {
 // rules returns the pods that a pod can't share a node with. The error says which of its terms
 // can't be judged; the others are returned all the same.
 func rules(pod *corev1.Pod) ([]rule, error) {
+	return termRules(pod, antiAffinity(pod), "anti-affinity")
+}
+
+// termRules does that for the given terms, which are of the kind that the errors name.
+func termRules(pod *corev1.Pod, terms []corev1.PodAffinityTerm, kind string) ([]rule, error) {
 	var out []rule
 	var errs error
-	for _, t := range antiAffinity(pod) {
+	for _, t := range terms {
 		if t.TopologyKey != corev1.LabelHostname {
-			errs = fmt.Errorf("required pod anti-affinity is only supported over %s, not %s", corev1.LabelHostname, t.TopologyKey)
+			errs = fmt.Errorf("required pod %s is only supported over %s, not %s", kind, corev1.LabelHostname, t.TopologyKey)
 			continue
 		}
 		selector, err := metav1.LabelSelectorAsSelector(t.LabelSelector)
 		if err != nil {
-			errs = fmt.Errorf("its pod anti-affinity is invalid: %w", err)
+			errs = fmt.Errorf("its pod %s is invalid: %w", kind, err)
 			continue
 		}
 		r := rule{pods: selector, namespaces: t.Namespaces}
@@ -52,7 +56,7 @@ func rules(pod *corev1.Pod) ([]rule, error) {
 		case len(s.MatchLabels)+len(s.MatchExpressions) == 0:
 			r.namespaces = nil
 		default:
-			errs = errors.New("required pod anti-affinity with a namespaceSelector isn't supported")
+			errs = fmt.Errorf("required pod %s with a namespaceSelector isn't supported", kind)
 			continue
 		}
 		out = append(out, r)

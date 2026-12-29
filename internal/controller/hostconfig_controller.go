@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -77,6 +78,11 @@ type HostConfigReconciler struct {
 	JobPod JobPod
 	// ServerVersion returns the API server's version, for example v1.36.0.
 	ServerVersion func() (string, error)
+	// KubernetesVersions finds the versions for `versions.kubernetes: Latest`. Without it, the
+	// operator doesn't look for any.
+	KubernetesVersions KubernetesVersions
+	// CheckInterval is how often it does.
+	CheckInterval time.Duration
 	// OwnSecrets are Secrets that the operator itself runs with, such as the Proxmox
 	// token. No HostConfig may copy them to a host.
 	OwnSecrets []string
@@ -84,6 +90,10 @@ type HostConfigReconciler struct {
 	ResyncPeriod time.Duration
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
+
+	// otherMinor is since when the API server has another minor version than the chosen one, by
+	// the UID of the HostConfig.
+	otherMinor sync.Map
 }
 
 // JobPod are settings of the Jobs' pods, from the Helm values under hostConfigs.
@@ -154,6 +164,7 @@ func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if !hc.DeletionTimestamp.IsZero() {
+		r.otherMinor.Delete(hc.UID)
 		return ctrl.Result{}, nil // its Jobs and Secrets are garbage collected
 	}
 
@@ -202,6 +213,7 @@ func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostConfig) (time.Duration, metav1.Condition, error) {
 	var none metav1.Condition
+	r.followLatest(ctx, hc)
 	exists := false
 	if hc.Status.CurrentRun != nil {
 		var err error
@@ -265,7 +277,7 @@ func (r *HostConfigReconciler) poolHosts(ctx context.Context, hc *v1alpha1.HostC
 					address = h.Address
 				}
 			}
-			labels := vmLabels(&pool, vm, pool.Spec.VM.Cores, mib(pool.Spec.VM.Memory))
+			labels := vmLabels(&pool, vm, sizeOf(&pool, &vm))
 			in.hosts = append(in.hosts, ansible.Host{Name: vm.Name, Address: address, Port: 22, Labels: formatLabels(labels), InstanceID: initialName(vm), HostKeys: vm.HostKeys})
 		}
 	}

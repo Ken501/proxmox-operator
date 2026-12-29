@@ -81,20 +81,16 @@ func (p *pass) countFailure(e v1alpha1.VMStatus, msg string) {
 	}
 }
 
-// assign chooses a node pool for each pod. A pool that is out of room, or whose VMs fail, keeps the pods that no
+// assign chooses a node pool for each pod, from its places. A pool that is out of room, or whose VMs fail, keeps the pods that no
 // other pool takes, and those that its VMs on their way have a place for as well. The others go
 // to the next pool that fits.
-// moved has the pools they go to, by the name of the one they leave. The pods that no pool
-// takes go to left.
-func assign(pools []*candidate, pods []*corev1.Pod, volumes fit.Volumes, left map[*corev1.Pod]string) (chosen map[*corev1.Pod]*candidate, moved map[string][]*candidate) {
+// moved has the pools they go to, by the name of the one they leave.
+func assign(pools []*candidate, places map[*corev1.Pod][]int, pods []*corev1.Pod, ties fit.Ties) (chosen map[*corev1.Pod]*candidate, moved map[string][]*candidate) {
 	chosen, moved = map[*corev1.Pod]*candidate{}, map[string][]*candidate{}
+	owner := owners(pools)
 	full := map[*candidate][]*corev1.Pod{}
 	for _, pod := range pods {
-		c, why := choose(pools, pod, volumes)
-		if c == nil {
-			left[pod] = why
-			continue
-		}
+		c := owner[places[pod][0]]
 		chosen[pod] = c
 		if c.full {
 			full[c] = append(full[c], pod)
@@ -103,18 +99,23 @@ func assign(pools []*candidate, pods []*corev1.Pod, volumes fit.Volumes, left ma
 	if len(full) == 0 {
 		return chosen, moved
 	}
-	others := slices.DeleteFunc(slices.Clone(pools), func(c *candidate) bool { return c.full })
 	for c, pods := range full {
 		var stay, may []*corev1.Pod
 		to := map[*corev1.Pod]*candidate{}
 		for _, pod := range pods {
-			if other, _ := choose(others, pod, volumes); other != nil {
-				to[pod], may = other, append(may, pod)
+			if i := slices.IndexFunc(places[pod], func(i int) bool { return !owner[i].full }); i >= 0 {
+				to[pod], may = owner[places[pod][i]], append(may, pod)
 			} else {
 				stay = append(stay, pod)
 			}
 		}
-		_, out := fit.Split(c.node, stay, may, c.begun)
+		var out []*corev1.Pod
+		if len(c.kinds) == 1 {
+			_, out = fit.Split(c.kinds[0].offer.Node, stay, may, ties, c.begun)
+		} else {
+			_, out = fit.Choose(c.sizes(func(k kind) int { return k.begun }, func([]int) bool { return false }), append(stay, may...), placesIn(pools, c, places), ties)
+			out = slices.DeleteFunc(out, func(pod *corev1.Pod) bool { return to[pod] == nil })
+		}
 		for _, pod := range out {
 			chosen[pod] = to[pod]
 			if from := c.pool.Name; !slices.Contains(moved[from], to[pod]) {
@@ -194,7 +195,7 @@ func (p *pass) checkRoom(ctx context.Context) {
 			ctrl.LoggerFrom(ctx).Info("couldn't look for room on the Proxmox nodes; trying again", "error", err.Error())
 			return
 		}
-		if _, _, err := p.place(around); err != nil {
+		if _, _, err := p.place(around, sizesOf(np)[0]); err != nil {
 			why = err.Error()
 		} else if names := p.working(); len(names) > 0 {
 			// Taking the pods back now would give them a second VM.

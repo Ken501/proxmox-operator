@@ -28,10 +28,10 @@ rules:
     resources: ["namespaces"]
     resourceNames: ["kube-system"]
     verbs: ["get"]
-  # Whether the nodes HostConfigs joined are Ready
+  # Whether the nodes HostConfigs joined are Ready, and the nodes of a pool's VMs
   - apiGroups: [""]
     resources: ["nodes"]
-    verbs: ["get"]
+    verbs: ["get", "list"]
   {{- if or .Values.drainNodes .Values.labelNodes }}
   # Labels and annotations of the VMs' nodes, and cordoning them
   - apiGroups: [""]
@@ -55,14 +55,14 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["list", "watch"]
-  - apiGroups: [""]
-    resources: ["nodes"]
-    verbs: ["list"]
   - apiGroups: ["apps"]
     resources: ["daemonsets"]
     verbs: ["list"]
   - apiGroups: [""]
     resources: ["persistentvolumeclaims", "persistentvolumes"]
+    verbs: ["get"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
     verbs: ["get"]
   {{- end }}
   - apiGroups: ["", "events.k8s.io"]
