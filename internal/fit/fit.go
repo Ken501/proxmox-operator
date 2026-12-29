@@ -116,8 +116,18 @@ func (s Shape) estimate() corev1.ResourceList {
 
 func (s Shape) perVM() []string { return append([]string{corev1.LabelHostname}, s.PerVM...) }
 
-// Volumes returns the PersistentVolume that a claim of a pod is bound to.
-type Volumes func(pod *corev1.Pod, claim string) (*corev1.PersistentVolume, error)
+// Volume is where a volume of a pod can be used.
+type Volume struct {
+	// Name says what decides it, such as "PersistentVolume pv-1".
+	Name string
+	// Nodes selects the nodes, nil for all of them.
+	Nodes *corev1.NodeSelector
+}
+
+// Volumes finds where a pod's volume can be used. The volume has a PersistentVolumeClaim, or
+// is a generic ephemeral volume. The error says why it can't be used on any node, or can't be
+// told.
+type Volumes func(pod *corev1.Pod, v *corev1.Volume) (Volume, error)
 
 // Judge returns why a pending pod can't run on a new VM of this shape, whose node Node
 // returned, or why that can't be told. It returns nil when it can.
@@ -213,31 +223,25 @@ func admits(node *corev1.Node, pod *corev1.Pod) error {
 
 // fitsVolumes returns why a pod's volumes keep it off a node.
 func fitsVolumes(node *corev1.Node, pod *corev1.Pod, volumes Volumes) error {
-	for _, v := range pod.Spec.Volumes {
-		if v.Ephemeral != nil {
-			return fmt.Errorf("the generic ephemeral volume %s isn't supported", v.Name)
-		}
-		if v.PersistentVolumeClaim == nil {
+	for i := range pod.Spec.Volumes {
+		v := &pod.Spec.Volumes[i]
+		if v.PersistentVolumeClaim == nil && v.Ephemeral == nil {
 			continue
 		}
-		claim := v.PersistentVolumeClaim.ClaimName
-		pv, err := volumes(pod, claim)
+		where, err := volumes(pod, v)
 		if err != nil {
-			return fmt.Errorf("PersistentVolumeClaim %s: %w", claim, err)
+			return err
 		}
-		if pv == nil {
-			return fmt.Errorf("PersistentVolumeClaim %s isn't bound yet", claim)
-		}
-		if pv.Spec.NodeAffinity == nil || pv.Spec.NodeAffinity.Required == nil {
+		if where.Nodes == nil {
 			continue
 		}
-		selector, err := nodeaffinity.NewNodeSelector(pv.Spec.NodeAffinity.Required)
+		selector, err := nodeaffinity.NewNodeSelector(where.Nodes)
 		if err != nil {
-			return fmt.Errorf("PersistentVolume %s: %w", pv.Name, err)
+			return fmt.Errorf("%s: %w", where.Name, err)
 		}
 		// A volume that is tied to a node names that node, so a new one never matches.
 		if !selector.Match(node) {
-			return fmt.Errorf("PersistentVolume %s is tied to other nodes", pv.Name)
+			return fmt.Errorf("%s is tied to other nodes", where.Name)
 		}
 	}
 	return nil
