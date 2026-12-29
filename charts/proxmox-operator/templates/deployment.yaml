@@ -75,6 +75,11 @@ spec:
             - {{ printf "--proxy=%s" (dict "url" .url "noProxy" .noProxy "loginSecretRef" (dict "name" .loginSecretName) | toJson) | quote }}
             {{- end }}
             {{- end }}
+            {{- with .Values.hostConfigs.images }}
+            {{- if or .pause .mirrors }}
+            - {{ printf "--images=%s" (dict "pause" .pause "mirrors" .mirrors | toJson) | quote }}
+            {{- end }}
+            {{- end }}
             - --ansible-image={{ .Values.hostConfigs.image }}
             - {{ printf "--job-pod=%s" (pick .Values.hostConfigs "imagePullPolicy" "imagePullSecrets" "resources" | toJson) | quote }}
             - {{ printf "--job-scheduling=%s" (dict "nodeSelector" .Values.nodeSelector "tolerations" .Values.tolerations | toJson) | quote }}

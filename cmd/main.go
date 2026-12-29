@@ -59,6 +59,7 @@ func main() {
 		jobPodJSON     string
 		packagesJSON   string
 		proxyJSON      string
+		imagesJSON     string
 		labelNodes     bool
 		scaleForPods   bool
 		buildTemplates bool
@@ -88,6 +89,7 @@ func main() {
 	flag.StringVar(&jobPodJSON, "job-pod", "{}", "Settings of the pods of HostConfig Jobs: a JSON object with imagePullPolicy, imagePullSecrets and resources.")
 	flag.StringVar(&packagesJSON, "kubernetes-packages", "{}", "Where hosts install Kubernetes from when their HostConfig doesn't say: a JSON object with the url of an apt repository and its public key. The default is pkgs.k8s.io.")
 	flag.StringVar(&proxyJSON, "proxy", "{}", "HTTP proxy that hosts install packages and pull images through when their HostConfig doesn't say: a JSON object with its url, noProxy and loginSecretRef.")
+	flag.StringVar(&imagesJSON, "images", "{}", "Where containerd on hosts gets images from when their HostConfig doesn't say: a JSON object with the pause image and the mirrors of registries.")
 	flag.StringVar(&scheduling, "job-scheduling", "{}", "Where HostConfig Jobs may run: a JSON object with the nodeSelector and tolerations of their pods.")
 	flag.DurationVar(&checkVersions, "kubernetes-version-check-interval", 0, "How often to look for new patch versions of Kubernetes on pkgs.k8s.io, for HostConfigs with versions.kubernetes: Latest. 0 never does.")
 	flag.StringVar(&notifyType, "notifications-type", "discord", "Service of the webhook in $NOTIFICATIONS_WEBHOOK_URL: notifier.")
@@ -153,6 +155,11 @@ func main() {
 	proxy, err := controller.ParseProxy(proxyJSON)
 	if err != nil {
 		log.Error(err, "invalid --proxy: see hostConfigs.proxy in the Helm values")
+		os.Exit(1)
+	}
+	images, err := controller.ParseImages(imagesJSON)
+	if err != nil {
+		log.Error(err, "invalid --images: see hostConfigs.images in the Helm values")
 		os.Exit(1)
 	}
 	restCfg := ctrl.GetConfigOrDie()
@@ -300,6 +307,7 @@ func main() {
 		KubernetesVersions: kubernetesVersions,
 		KubernetesPackages: kubernetesPackages,
 		Proxy:              proxy,
+		Images:             images,
 		CheckInterval:      checkVersions,
 		ResyncPeriod:       resyncPeriod,
 	}).SetupWithManager(mgr); err != nil {

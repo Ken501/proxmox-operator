@@ -109,6 +109,16 @@ hostConfigs:
     # -- Secret in the operator's namespace with the keys username and password, for a proxy
     # that needs a login.
     loginSecretName: ""
+  # Where containerd on hosts that join gets images from, unless their HostConfig says otherwise.
+  images:
+    # -- Image of the container that keeps a pod's network, for example
+    # registry.example.com/pause:3.10.1. Empty is containerd's own, from registry.k8s.io.
+    pause: ""
+    # -- Servers to ask first for the images of a registry, each with a registry (such as docker.io, or
+    # "*" for all others), a url and, if needed, the ca that signed its certificate (PEM).
+    mirrors: []
+    # - registry: registry.k8s.io
+    #   url: https://mirror.example.com
 
 # New patch versions of Kubernetes, for HostConfigs with versions.kubernetes: Latest.
 kubernetesVersions:

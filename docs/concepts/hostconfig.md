@@ -168,6 +168,7 @@ after the playbooks. See [Joining the cluster](#joining-the-cluster).
 | `installPackages` | `true` | prepare the host and install containerd, kubeadm and kubelet (Debian and Ubuntu) |
 | `versions` | none | [which versions](#versions) `installPackages` installs |
 | `kubernetesPackages` | `pkgs.k8s.io` | [where](#kubernetespackages) `installPackages` gets kubeadm and kubelet from |
+| `images` | the registries | [mirrors](#images) for the images that containerd pulls, and the `pause` image |
 | `proxy` | none | [HTTP proxy](#proxy) for the downloads of `installPackages` and the images that containerd pulls |
 | `labels` | none | labels of the nodes |
 | `ignorePreflightErrors` | none | kubeadm preflight checks that only warn |
@@ -263,6 +264,43 @@ a whole. Only hosts that join afterwards use it.
 
 Only the Kubernetes packages come from there. containerd comes from the distribution's servers, as the host's apt is
 configured.
+
+#### `images`
+
+containerd gets images from the registry in their name. To use your own servers instead:
+
+```yaml
+kubeadmJoin:
+  images:
+    pause: registry.k8s.io/pause:3.10.1
+    mirrors:
+      - registry: registry.k8s.io
+        url: https://mirror.example.com
+        ca: |
+          -----BEGIN CERTIFICATE-----
+          ...
+          -----END CERTIFICATE-----
+      - registry: docker.io
+        url: https://registry.example.com/v2/docker-hub
+      - registry: "*"
+        url: https://mirror.example.com
+```
+
+- `registry` is the registry as in the images' names. `*` is every registry without an entry of its own.
+- `url` is a server with these images under the same names. If it has a path, it is the complete address of the registry's API and must
+  include `/v2`, as for registries that keep each mirror in a project.
+- `ca` is the certificate of the authority that signed the mirror's certificate, if the hosts don't trust it already.
+- When a mirror doesn't have an image or doesn't answer, containerd asks the registry itself. To prevent that, block the
+  registry in your network.
+- `pause` is the image of the container that keeps a pod's network. Without it, containerd uses its own default, which it gets through
+  the mirror of `registry.k8s.io`.
+- Mirrors that need a login aren't supported.
+
+To use them for all HostConfigs, set the Helm values under [`hostConfigs.images`](../reference/configuration.md#helm-values). A
+HostConfig's own `images` replaces them as a whole. Only hosts that join afterwards use them.
+
+Without internet access, hosts also need the Kubernetes packages from [`kubernetesPackages`](#kubernetespackages), and an apt
+mirror for the distribution's own packages, which you set in the VM template.
 
 #### `proxy`
 

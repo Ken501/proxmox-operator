@@ -81,6 +81,8 @@ type HostConfigReconciler struct {
 	KubernetesPackages *v1alpha1.KubernetesPackages
 	// Proxy is what hosts install packages through when their HostConfig doesn't say; nil for none.
 	Proxy *v1alpha1.Proxy
+	// Images is where hosts get images from when their HostConfig doesn't say; nil for the registries.
+	Images *v1alpha1.ImageSources
 	// ServerVersion returns the API server's version, for example v1.36.0.
 	ServerVersion func() (string, error)
 	// KubernetesVersions finds the versions for `versions.kubernetes: Latest`. Without it, the

@@ -108,6 +108,57 @@
             regexp: '/usr/lib/cni\b'
             replace: /opt/cni/bin
 
+        # The setting is called sandbox_image before containerd 2, and sandbox since
+        - name: Set the pause image
+          when: pvekit_pause | length > 0
+          ansible.builtin.replace:
+            path: /etc/containerd/config.toml
+            regexp: '^(\s*sandbox(_image)? = ).*$'
+            replace: '\g<1>"{{ pvekit_pause }}"'
+
+        - name: Check the pause image
+          when: pvekit_pause | length > 0
+          ansible.builtin.command: grep -F -- "{{ pvekit_pause }}" /etc/containerd/config.toml
+          changed_when: false
+
+        # Before containerd 2, it doesn't look for mirrors by default
+        - name: Let containerd look for mirrors
+          when: pvekit_mirrors | length > 0
+          ansible.builtin.replace:
+            path: /etc/containerd/config.toml
+            regexp: '(\.registry\]\n\s*config_path = ).*'
+            replace: '\g<1>"/etc/containerd/certs.d"'
+          register: pvekit_mirrors_set
+          failed_when: pvekit_mirrors_set is not changed
+
+        - name: Create the directories of the mirrors
+          ansible.builtin.file:
+            path: "{{ item.dir }}"
+            state: directory
+            mode: "0755"
+          loop: "{{ pvekit_mirrors }}"
+          loop_control:
+            label: "{{ item.dir }}"
+
+        - name: Copy the certificates of the mirrors
+          when: item.ca | length > 0
+          ansible.builtin.copy:
+            dest: "{{ item.dir }}/ca.crt"
+            content: "{{ item.ca }}"
+            mode: "0644"
+          loop: "{{ pvekit_mirrors }}"
+          loop_control:
+            label: "{{ item.dir }}"
+
+        - name: Set the mirrors
+          ansible.builtin.copy:
+            dest: "{{ item.dir }}/hosts.toml"
+            content: "{{ item.hosts }}"
+            mode: "0644"
+          loop: "{{ pvekit_mirrors }}"
+          loop_control:
+            label: "{{ item.dir }}"
+
         - name: Create the directory for containerd's settings
           when: pvekit_proxy | length > 0
           ansible.builtin.file:
