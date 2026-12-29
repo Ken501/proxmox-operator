@@ -31,6 +31,10 @@ const (
 	// ConditionFailover is set on VMNodePools that replace the VMs of an offline Proxmox node: True
 	// while it does or the old VMs still wait for their node, and otherwise the message says why not.
 	ConditionFailover = "FailingOver"
+
+	// ConditionEmptying is set on VMNodePools with MaintenanceAnnotation: True while the pool has
+	// VMs on the Proxmox nodes it names.
+	ConditionEmptying = "EmptyingProxmoxNodes"
 )
 
 // Condition reasons.
@@ -80,6 +84,8 @@ const (
 	ReasonRepairing               = "Repairing"
 	ReasonHealthy                 = "Healthy"
 	ReasonFailedOver              = "FailedOver"
+	ReasonEmptying                = "Emptying"
+	ReasonEmpty                   = "Empty"
 )
 
 // Finalizer keeps a VMNodePool until its VMs are deleted.
@@ -106,6 +112,10 @@ const ConsolidationDryRunAnnotation = "pvekit.dev/consolidation-dry-run"
 // ReplaceAnnotation on a VMNodePool makes the operator replace the VMs that it names, separated
 // by commas. The operator removes each name once the VM is being deleted.
 const ReplaceAnnotation = "pvekit.dev/replace"
+
+// MaintenanceAnnotation on a VMNodePool names Proxmox nodes, separated by commas, that get no new
+// VMs of the pool. Those they have are replaced by VMs on other nodes.
+const MaintenanceAnnotation = "pvekit.dev/proxmox-maintenance"
 
 // Annotations on the Kubernetes nodes of a VMNodePool's VMs: what the VM was built from.
 const (

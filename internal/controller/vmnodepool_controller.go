@@ -241,6 +241,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	p.progress(ctx)
 	p.labelNodes(ctx)
+	p.maintenance()
 	p.setConditions(configCond, p.readyCondition())
 
 	if err := r.patchStatus(ctx, &nodePool, base); err != nil {

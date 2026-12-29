@@ -406,7 +406,7 @@ type DisruptionBudget struct {
 
 // OutdatedReason is what a VM was built from that has changed since, or why else it is to be
 // replaced.
-// +kubebuilder:validation:Enum=Configuration;Template;Versions;Requested
+// +kubebuilder:validation:Enum=Configuration;Template;Versions;Requested;Maintenance
 type OutdatedReason string
 
 const (
@@ -419,6 +419,9 @@ const (
 	OutdatedVersions OutdatedReason = "Versions"
 	// OutdatedRequested means the VMNodePool's annotation `pvekit.dev/replace` names the VM.
 	OutdatedRequested OutdatedReason = "Requested"
+	// OutdatedMaintenance means the VMNodePool's annotation `pvekit.dev/proxmox-maintenance`
+	// names the VM's Proxmox node.
+	OutdatedMaintenance OutdatedReason = "Maintenance"
 )
 
 // PoolNodeVersions are the versions new Kubernetes nodes of a pool get.
@@ -622,6 +625,11 @@ type VMNodePoolStatus struct {
 	// ExtraVMs is 1 while the pool has, or gets, one VM more to replace an outdated one.
 	// +optional
 	ExtraVMs int32 `json:"extraVMs,omitempty"`
+
+	// EmptiedProxmoxNodes is the value of the annotation `pvekit.dev/proxmox-maintenance` once
+	// the pool has no VM on the Proxmox nodes it names.
+	// +optional
+	EmptiedProxmoxNodes string `json:"emptiedProxmoxNodes,omitempty"`
 
 	// DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or
 	// more when pending pods needed them.

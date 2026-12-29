@@ -235,6 +235,10 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 	}
 	var why []string
 	for _, o := range may {
+		if msg := p.noOtherNode(ctx, o.vm); msg != "" {
+			why = append(why, fmt.Sprintf("%s: %s", o.vm.Name, msg))
+			continue
+		}
 		if o.node == nil || askedAndBroken(o) {
 			p.replaced(ctx, o.vm)
 			return working("%d VM(s) to replace left", outdated-1)
@@ -297,6 +301,9 @@ func (p *pass) replaced(ctx context.Context, e *v1alpha1.VMStatus) {
 
 // whyReplaced says why a VM is replaced, for events.
 func whyReplaced(e *v1alpha1.VMStatus) string {
+	if slices.Contains(e.Outdated, v1alpha1.OutdatedMaintenance) {
+		return fmt.Sprintf("Proxmox node %s is under maintenance", e.Node)
+	}
 	if requested(e) {
 		return "the annotation " + v1alpha1.ReplaceAnnotation + " asks for it"
 	}
