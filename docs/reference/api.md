@@ -913,7 +913,7 @@ _Appears in:_
 | `vm` _[VMSpec](#vmspec)_ | VM is the size of every VM in the pool. |  |  |
 | `placement` _[Placement](#placement)_ | Placement chooses the Proxmox nodes the VMs run on. |  | Optional: \{\} <br /> |
 | `kubernetes` _[KubernetesNode](#kubernetesnode)_ | Kubernetes sets the labels and taints of the nodes the VMs register as. It<br />only applies when the CloudInitConfig joins VMs to Kubernetes. |  | Optional: \{\} <br /> |
-| `disruption` _[Disruption](#disruption)_ | Disruption controls when the operator removes VMs that aren't needed.<br />Planned: it has no effect yet. | \{  \} | Optional: \{\} <br /> |
+| `disruption` _[Disruption](#disruption)_ | Disruption controls when the operator removes VMs that aren't needed, and what happens to<br />outdated ones. | \{  \} | Optional: \{\} <br /> |
 | `repair` _[Repair](#repair)_ | Repair restarts VMs that stay unhealthy, and replaces them when that doesn't help. A VM is<br />unhealthy while its Kubernetes node isn't Ready, or when it failed and has no node. Without<br />this field, the operator only reports them. |  | Optional: \{\} <br /> |
 
 

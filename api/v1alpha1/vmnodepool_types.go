@@ -72,8 +72,8 @@ type VMNodePoolSpec struct {
 	// +optional
 	Kubernetes *KubernetesNode `json:"kubernetes,omitempty"`
 
-	// Disruption controls when the operator removes VMs that aren't needed.
-	// Planned: it has no effect yet.
+	// Disruption controls when the operator removes VMs that aren't needed, and what happens to
+	// outdated ones.
 	// +kubebuilder:default={}
 	// +optional
 	Disruption Disruption `json:"disruption,omitempty"`

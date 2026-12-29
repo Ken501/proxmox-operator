@@ -80,8 +80,8 @@ spec:
               disruption:
                 default: {}
                 description: |-
-                  Disruption controls when the operator removes VMs that aren't needed.
-                  Planned: it has no effect yet.
+                  Disruption controls when the operator removes VMs that aren't needed, and what happens to
+                  outdated ones.
                 properties:
                   budgets:
                     description: |-
