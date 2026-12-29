@@ -31,6 +31,10 @@ spec:
     - jsonPath: .status.readyReplicas
       name: Ready
       type: integer
+    - jsonPath: .status.outdatedVMs
+      name: Outdated
+      priority: 1
+      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -108,6 +112,7 @@ spec:
                             enum:
                             - Empty
                             - Underutilized
+                            - Outdated
                             type: string
                           maxItems: 5
                           type: array
@@ -163,6 +168,16 @@ spec:
                       DeleteEmptyDirData also lets pods with emptyDir volumes be moved off underused nodes. What
                       is in these volumes is lost then. Without it, such a pod keeps its node.
                     type: boolean
+                  outdated:
+                    default: Keep
+                    description: |-
+                      Outdated is what happens to VMs that were built from an older configuration or template:
+                      `Keep` leaves them, `Replace` replaces them one at a time. For that, the pool gets one VM
+                      more for a while, which Limits must allow.
+                    enum:
+                    - Keep
+                    - Replace
+                    type: string
                 type: object
               kubernetes:
                 description: |-
@@ -316,6 +331,35 @@ spec:
                       Kubernetes, and the Helm value `scaleForPendingPods`. Disruption says when the
                       VMs go again.
                     type: boolean
+                  sizes:
+                    description: |-
+                      Sizes are other sizes that VMs for pending pods can have, besides the one in VM. For all
+                      waiting pods together, the operator takes the VMs that need the least memory and cores.
+                      Replicas always have the size in VM.
+                    items:
+                      description: VMSize is a size that a VM can have.
+                      properties:
+                        cores:
+                          description: Cores is the number of CPU cores.
+                          format: int32
+                          maximum: 512
+                          minimum: 1
+                          type: integer
+                        memory:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: Memory is the VM's memory, a whole number of
+                            MiB.
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                      required:
+                      - cores
+                      - memory
+                      type: object
+                    maxItems: 10
+                    type: array
+                    x-kubernetes-list-type: atomic
                 type: object
               vm:
                 description: VM is the size of every VM in the pool.
@@ -413,7 +457,8 @@ spec:
                 description: |-
                   Conditions describe the pool's state. `Ready` is true when every VM is Ready
                   and the pool has all the VMs it should have. `ScalingForPendingPods` says what
-                  Scaling does, and `OutOfRoom` that no Proxmox node can take another VM.
+                  Scaling does, `OutOfRoom` that no Proxmox node can take another VM, and
+                  `ReplacingOutdated` how far the replacement of outdated VMs is.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -505,6 +550,11 @@ spec:
                   more when pending pods needed them.
                 format: int32
                 type: integer
+              extraVMs:
+                description: ExtraVMs is 1 while the pool has, or gets, one VM more
+                  to replace an outdated one.
+                format: int32
+                type: integer
               nodeOffer:
                 description: |-
                   NodeOffer is what the pool's Kubernetes nodes have offered to pods. With Scaling, it tells
@@ -544,11 +594,66 @@ spec:
                 - cores
                 - memory
                 type: object
+              nodeVersions:
+                description: |-
+                  NodeVersions are the versions that new Kubernetes nodes of the pool get, when the
+                  HostConfig sets them.
+                properties:
+                  containerd:
+                    description: Containerd is the version of containerd.
+                    type: string
+                  kubernetes:
+                    description: Kubernetes is the version of kubeadm and kubelet.
+                    type: string
+                  since:
+                    description: |-
+                      Since is when the operator first saw these. Only VMs that are older can be outdated
+                      because of them.
+                    format: date-time
+                    type: string
+                required:
+                - since
+                type: object
               observedGeneration:
                 description: ObservedGeneration is the generation the status was computed
                   for.
                 format: int64
                 type: integer
+              outdatedVMs:
+                description: OutdatedVMs is the number of VMs that were built from
+                  an older configuration or template.
+                format: int32
+                type: integer
+              plannedVMs:
+                description: PlannedVMs are the VMs to create for pending pods, when
+                  Scaling has Sizes.
+                items:
+                  description: PlannedVMs are VMs of one size that pending pods need.
+                  properties:
+                    cores:
+                      description: Cores is the number of CPU cores.
+                      format: int32
+                      maximum: 512
+                      minimum: 1
+                      type: integer
+                    count:
+                      description: Count is how many of them there will be.
+                      format: int32
+                      type: integer
+                    memory:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: Memory is the VM's memory, a whole number of MiB.
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                  required:
+                  - cores
+                  - count
+                  - memory
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               readyReplicas:
                 description: ReadyReplicas is the number of VMs in the Ready phase.
                 format: int32
@@ -577,6 +682,47 @@ spec:
                 - cores
                 - memory
                 type: object
+              sizeOffers:
+                description: SizeOffers are the same for the VMs of Scaling's Sizes.
+                items:
+                  description: NodeOffer is what nodes of one VM size offer to pods.
+                  properties:
+                    allocatable:
+                      additionalProperties:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                        x-kubernetes-int-or-string: true
+                      description: Allocatable is the least that a node of this size
+                        offered.
+                      type: object
+                    cores:
+                      description: Cores, Memory and DiskSize are the VM size it is
+                        about, as in the spec.
+                      format: int32
+                      type: integer
+                    diskSize:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: DiskSize of the VM.
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    memory:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: Memory of the VM.
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                  required:
+                  - allocatable
+                  - cores
+                  - memory
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               vms:
                 description: VMs are the pool's VMs.
                 items:
@@ -590,6 +736,12 @@ spec:
                       items:
                         type: string
                       type: array
+                    cores:
+                      description: |-
+                        Cores is how many CPU cores the VM has in Proxmox, once it is configured. VMs keep their
+                        size when the pool gets another one.
+                      format: int32
+                      type: integer
                     createdAt:
                       description: CreatedAt is when the operator created the VM.
                       format: date-time
@@ -623,6 +775,14 @@ spec:
                         InitialName is the name the VM was created with, when it got another one at its first
                         boot, see VMNameTemplate. Its cloud-init ISO is named after it.
                       type: string
+                    memory:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: Memory is how much memory the VM has in Proxmox,
+                        once it is configured.
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
                     message:
                       description: Message explains the phase, for example why the
                         VM failed.
@@ -639,6 +799,20 @@ spec:
                       description: NodeName is the name of the Kubernetes node the
                         VM registered as.
                       type: string
+                    outdated:
+                      description: |-
+                        Outdated is what has changed since the VM was built. A new VM would be another one: its
+                        `Configuration` or its `Template` differs. Disruption.Outdated says what happens to it.
+                      items:
+                        description: OutdatedReason is what a VM was built from that
+                          has changed since.
+                        enum:
+                        - Configuration
+                        - Template
+                        - Versions
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: set
                     phase:
                       description: Phase is where the VM is in its life.
                       enum:

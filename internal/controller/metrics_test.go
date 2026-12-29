@@ -23,6 +23,7 @@ func TestResourceMetrics(t *testing.T) {
 	created := metav1.NewTime(time.Unix(1700000000, 0))
 	pool := &v1alpha1.VMNodePool{ObjectMeta: metav1.ObjectMeta{Name: "workers"}, Spec: v1alpha1.VMNodePoolSpec{Replicas: ptr(int32(2))}}
 	pool.Status.Conditions = []metav1.Condition{{Type: v1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: v1alpha1.ReasonVMFailed}}
+	pool.Status.OutdatedVMs = 1
 	pool.Status.VMs = []v1alpha1.VMStatus{
 		{Name: "workers-a", VMID: 100, Node: "pve1", Phase: v1alpha1.VMPhaseReady, CreatedAt: &created},
 		{Name: "workers-b", VMID: 101, Node: "pve2", Phase: v1alpha1.VMPhaseFailed, CreatedAt: &created},
@@ -64,6 +65,9 @@ proxmox_operator_vms{phase="Starting",vmnodepool="workers"} 0
 # HELP proxmox_operator_vms_desired VMs a VMNodePool should have (spec.replicas).
 # TYPE proxmox_operator_vms_desired gauge
 proxmox_operator_vms_desired{vmnodepool="workers"} 2
+# HELP proxmox_operator_vms_outdated VMs of a VMNodePool that were built from an older configuration or template.
+# TYPE proxmox_operator_vms_outdated gauge
+proxmox_operator_vms_outdated{vmnodepool="workers"} 1
 `
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(want)); err != nil {
 		t.Error(err)

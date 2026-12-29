@@ -53,6 +53,11 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 		return nil, fmt.Errorf("the API server's version: %w", err)
 	}
 
+	kubernetes, containerd, err := nodeVersions(hc, v)
+	if err != nil {
+		return nil, problemf(v1alpha1.ReasonJoinNotPossible, "%v", err)
+	}
+
 	labels := map[string]string{}
 	var taints []corev1.Taint
 	if in.pool != nil && in.pool.Spec.Kubernetes != nil {
@@ -87,6 +92,8 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 		Token:                 id + "." + secret,
 		CACertHashes:          hashes,
 		KubernetesMinor:       fmt.Sprintf("v%d.%d", v.Major(), v.Minor()),
+		KubernetesVersion:     kubernetes,
+		ContainerdVersion:     containerd,
 		InstallPackages:       spec.InstallPackages == nil || *spec.InstallPackages,
 		IgnorePreflightErrors: spec.IgnorePreflightErrors,
 	}
@@ -95,6 +102,40 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 	}
 	j.Labels = formatLabels(labels)
 	return j, nil
+}
+
+// nodeVersions returns the versions to install, empty for the default. kubeadm only joins a
+// cluster of its own minor version.
+func nodeVersions(hc *v1alpha1.HostConfig, server *version.Version) (kubernetes, containerd string, err error) {
+	want := hc.Spec.KubeadmJoin.Versions
+	if want == nil {
+		return "", "", nil
+	}
+	kubernetes = want.Kubernetes
+	switch kubernetes {
+	case "":
+	case v1alpha1.SameAsCluster:
+		kubernetes = fmt.Sprintf("%d.%d.%d", server.Major(), server.Minor(), server.Patch())
+	case v1alpha1.LatestPatch:
+		st := hc.Status.KubernetesVersions
+		if st == nil || st.Version == "" || !sameMinor(st.Version, server) {
+			why := "it is looked for soon"
+			if st != nil && st.Message != "" {
+				why = st.Message
+			}
+			return "", "", fmt.Errorf("the newest patch version of Kubernetes %d.%d isn't known yet: %s", server.Major(), server.Minor(), why)
+		}
+		kubernetes = st.Version
+	default:
+		v, err := version.ParseGeneric(kubernetes)
+		if err != nil {
+			return "", "", fmt.Errorf("versions.kubernetes: %w", err)
+		}
+		if v.Major() != server.Major() || v.Minor() != server.Minor() {
+			return "", "", fmt.Errorf("versions.kubernetes is %s, but the cluster has %d.%d: only a version %d.%d.x can join it", kubernetes, server.Major(), server.Minor(), server.Major(), server.Minor())
+		}
+	}
+	return kubernetes, want.Containerd, nil
 }
 
 // checkRegistration checks the labels and taints a node registers with, as the API server

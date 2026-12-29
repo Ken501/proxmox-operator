@@ -24,7 +24,7 @@ var originKeys = []string{v1alpha1.ConfigHashAnnotation, v1alpha1.CreatedByAnnot
 const maxOriginValue = 253
 
 // origin returns what a VM cloned from tpl now is built from.
-func (p *pass) origin(ctx context.Context, tpl v1alpha1.TemplateRef) map[string]string {
+func (p *pass) origin(ctx context.Context, tpl v1alpha1.TemplateRef, size vmSize) map[string]string {
 	origin := map[string]string{
 		v1alpha1.CreatedByAnnotation: p.Version,
 		v1alpha1.TemplateAnnotation:  fmt.Sprintf("%s (%d)", p.templateNames[tpl.VMID], tpl.VMID),
@@ -35,17 +35,18 @@ func (p *pass) origin(ctx context.Context, tpl v1alpha1.TemplateRef) map[string]
 		ctrl.LoggerFrom(ctx).Info("couldn't work out the configuration's hash; new VMs don't get the annotation "+v1alpha1.ConfigHashAnnotation, "error", err.Error())
 		return origin
 	}
-	origin[v1alpha1.ConfigHashAnnotation] = configHash(key, p.nodePool, p.cic)
+	origin[v1alpha1.ConfigHashAnnotation] = configHash(key, p.nodePool, size, p.cic)
+	origin[descHashKey] = keyID(key)
 	return origin
 }
 
-// configHash is the hash of what the VMs of a node pool are built from. It leaves out what
+// configHash is the hash of what a node pool's VMs of a size are built from. It leaves out what
 // makes no other VM: Proxmox tags, the ISO storage, and where VMs are placed. The key keeps
 // people who can read nodes from testing guesses of a password in the user data against it.
 //
 // Another hash means that a VM is out of date. So a new field may only be added in a way that
 // keeps the hash of configurations that don't use it.
-func configHash(key []byte, nodePool *v1alpha1.VMNodePool, cic *v1alpha1.CloudInitConfig) string {
+func configHash(key []byte, nodePool *v1alpha1.VMNodePool, size vmSize, cic *v1alpha1.CloudInitConfig) string {
 	vm, c := nodePool.Spec.VM, cic.Spec
 	var disk int64
 	if vm.DiskSize != nil {
@@ -54,7 +55,7 @@ func configHash(key []byte, nodePool *v1alpha1.VMNodePool, cic *v1alpha1.CloudIn
 	mac := hmac.New(sha256.New, key)
 	// Written to a hash, and made of plain values: this can't fail.
 	_ = json.NewEncoder(mac).Encode([]any{
-		vm.Cores, mib(vm.Memory), disk, vm.CPUType, ptrValue(vm.StartOnBoot),
+		size.cores, size.mib, disk, vm.CPUType, ptrValue(vm.StartOnBoot),
 		c.Template, c.Storage, c.Network, c.User, append([]string{}, c.SSHAuthorizedKeys...), c.UserData, ptrValue(c.InstallGuestAgent),
 	})
 	return hex.EncodeToString(mac.Sum(nil))[:12]

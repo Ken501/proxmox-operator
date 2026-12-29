@@ -113,7 +113,7 @@ func TestVMsOnCountsDeleting(t *testing.T) {
 	np := &v1alpha1.VMNodePool{Status: v1alpha1.VMNodePoolStatus{VMs: []v1alpha1.VMStatus{{Node: "pve1", Phase: v1alpha1.VMPhaseDeleting}, {Node: "pve1", Phase: v1alpha1.VMPhaseCreating}, {Node: "pve2"}}}}
 	np.Spec.Placement.MaxVMsPerNode = ptr(int32(2))
 	p := &pass{nodePool: np, cic: &v1alpha1.CloudInitConfig{}}
-	if p.noRoom(proxmox.Resource{Node: "pve1"}, surroundings{}) == "" || p.noRoom(proxmox.Resource{Node: "pve2"}, surroundings{}) != "" {
+	if p.noRoom(proxmox.Resource{Node: "pve1"}, surroundings{}, vmSize{2, 2048}) == "" || p.noRoom(proxmox.Resource{Node: "pve2"}, surroundings{}, vmSize{2, 2048}) != "" {
 		t.Error("pve1 is full while a VM is being deleted, and pve2 has room")
 	}
 }

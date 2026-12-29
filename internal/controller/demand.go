@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -67,19 +68,30 @@ func target(np *v1alpha1.VMNodePool) int {
 
 // candidate is a node pool that can take pending pods.
 type candidate struct {
-	pool  *v1alpha1.VMNodePool
-	shape fit.Shape
-	node  *corev1.Node // what a new VM will be
+	pool *v1alpha1.VMNodePool
+	// kinds are the VMs it can get, one for each size, the smallest first.
+	kinds []kind
 	// ready are the nodes of its VMs that have been Ready for nodeSettle.
 	ready  []*corev1.Node
-	coming int // VMs that will have such a node, also the ones not created yet
+	coming int // VMs that will have a node, also the ones not created yet
 	begun  int // those of them that exist in Proxmox, or are being created
 	// full is set when no Proxmox node has been able to take another VM for a while, or when
 	// the pool's VMs fail.
 	full bool
 	// stuck are VMs that should have joined long ago.
 	stuck []string
-	room  int // how many more VMs the limits allow
+	room  int // how many more VMs the limits allow, with one size
+	// may reports whether the limits allow these VMs, by their number of each kind, besides
+	// those that exist and the replicas.
+	may func(add []int) bool
+}
+
+// kind is a VM of one size that a node pool can get.
+type kind struct {
+	size  vmSize
+	offer fit.Offer
+	// coming and begun are those of the candidate's that have this size.
+	coming, begun int
 }
 
 // demand raises the number of VMs the node pool should have when pending pods need more. The
@@ -95,6 +107,7 @@ func (p *pass) demand(ctx context.Context) {
 	}
 	if !scalesForPods(np) {
 		np.Status.DesiredReplicas, np.Status.NodeOffer = 0, nil
+		np.Status.PlannedVMs, np.Status.SizeOffers = nil, nil
 		p.keepAll(ctx)
 		meta.RemoveStatusCondition(&np.Status.Conditions, v1alpha1.ConditionScaling)
 		return
@@ -105,6 +118,7 @@ func (p *pass) demand(ctx context.Context) {
 	}
 	np.Status.DesiredReplicas = int32(want) //nolint:gosec // at most maxVMs
 	c, err := p.addForPods(ctx)
+	p.trimPlan()
 	if err != nil {
 		// Without a full picture, the number stays as it is.
 		ctrl.LoggerFrom(ctx).Info("couldn't look for pending pods; trying again", "error", err.Error())
@@ -171,7 +185,20 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 		}
 		rest = append(rest, pod)
 	}
-	chosen, moved := assign(pools, rest, volumes, left)
+	spreads, rest, err := p.spreads(ctx, rest, left)
+	if err != nil {
+		return metav1.Condition{}, err
+	}
+	places := takers(pools, rest, volumes, left)
+	rest = slices.DeleteFunc(rest, func(pod *corev1.Pod) bool { return len(places[pod]) == 0 })
+	groups, alone, err := fit.Join(rest, places, offersOf(pools), p.matching(ctx))
+	if err != nil {
+		return metav1.Condition{}, err
+	}
+	maps.Copy(left, alone)
+	rest = slices.DeleteFunc(rest, func(pod *corev1.Pod) bool { return alone[pod] != "" })
+	ties := fit.Ties{Spreads: spreads, Groups: groups}
+	chosen, moved := assign(pools, places, rest, ties)
 	for _, pod := range rest {
 		if c := chosen[pod]; c != nil && c.pool.Name == np.Name {
 			own, mine = c, append(mine, pod)
@@ -179,18 +206,24 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	}
 	p.outside = moved[np.Name]
 	if len(mine) > 0 {
-		if mine, err = p.withoutPlace(ctx, own, mine, volumes, left); err != nil {
+		if mine, err = p.withoutPlace(ctx, own, mine, volumes, ties, left); err != nil {
 			return metav1.Condition{}, err
 		}
 	}
 	var vms, without int
-	if len(mine) > 0 {
-		needed, _ := fit.Pack(own.node, mine, 0, own.coming)
+	plan := ""
+	if len(mine) > 0 && len(own.kinds) > 1 {
+		if mine, vms, without, plan, err = p.chooseSizes(ctx, own, mine, placesIn(pools, own, places), ties, left); err != nil {
+			return metav1.Condition{}, err
+		}
+	} else if len(mine) > 0 {
+		node := own.kinds[0].offer.Node
+		needed, _ := fit.Pack(node, mine, ties, 0, own.coming)
 		own.coming -= p.wantFewer(own.coming - needed)
-		if vms, without = fit.Pack(own.node, mine, own.coming, own.room); vms > 0 && own.coming == 0 {
+		if vms, without = fit.Pack(node, mine, ties, own.coming, own.room); vms > 0 && own.coming == 0 {
 			// Whether a VM helped can only be told once all have arrived.
-			if mine = p.withoutTried(mine, left); len(mine) > 0 {
-				vms, without = fit.Pack(own.node, mine, own.coming, own.room)
+			if mine = p.withoutTried(mine, groups, left); len(mine) > 0 {
+				vms, without = fit.Pack(node, mine, ties, own.coming, own.room)
 			}
 		}
 	}
@@ -204,7 +237,7 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	if vms > 0 {
 		p.tryPods, p.tryAgain = mine, own.coming == 0
 		np.Status.DesiredReplicas += int32(vms)
-		text := fmt.Sprintf("adding %d VM(s) for %d pending pod(s), such as %s/%s", vms, len(mine), mine[0].Namespace, mine[0].Name)
+		text := fmt.Sprintf("adding %d VM(s) for %d pending pod(s), such as %s/%s%s", vms, len(mine), mine[0].Namespace, mine[0].Name, plan)
 		ctrl.LoggerFrom(ctx).Info(text, "reason", "ScalingUp", "desiredReplicas", np.Status.DesiredReplicas)
 		record(p.Recorder, np, normal, "ScalingUp", text)
 	}
@@ -311,7 +344,7 @@ func (p *pass) candidates(ctx context.Context, configs []v1alpha1.HostConfig) ([
 		pools = append(pools, p.candidate(np, hc, nodes.Items, daemons.Items))
 	}
 	slices.SortFunc(pools, func(a, b *candidate) int {
-		return cmp.Or(cmp.Compare(a.shape.Cores, b.shape.Cores), a.shape.Memory.Cmp(b.shape.Memory), strings.Compare(a.pool.Name, b.pool.Name))
+		return cmp.Or(a.kinds[0].size.compare(b.kinds[0].size), strings.Compare(a.pool.Name, b.pool.Name))
 	})
 	return pools, nil
 }
@@ -326,28 +359,27 @@ func usableByStatus(np *v1alpha1.VMNodePool) bool {
 }
 
 func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes []corev1.Node, daemons []appsv1.DaemonSet) *candidate {
-	vm := np.Spec.VM
-	c := &candidate{pool: np, shape: fit.Shape{Cores: vm.Cores, Memory: vm.Memory, Disk: vm.DiskSize, Labels: map[string]string{}, PerVM: perVMLabels, DaemonSets: daemons}}
-	if k := np.Spec.Kubernetes; k != nil {
-		maps.Copy(c.shape.Labels, k.Labels)
-		c.shape.Taints = k.Taints
-	}
-	maps.Copy(c.shape.Labels, hc.Spec.KubeadmJoin.Labels)
-	size := vmLabels(np, v1alpha1.VMStatus{}, vm.Cores, mib(vm.Memory))
-	maps.Copy(c.shape.Labels, size)
-	if role := roleOf(np); p.LabelNodes && role != "" {
-		c.shape.Labels[rolePrefix+role] = "" // set once the node has joined
-	}
-
+	c := &candidate{pool: np}
 	if np.Name == p.nodePool.Name {
-		p.learnOffer(nodes)
+		p.learnOffers(nodes)
 	}
-	if o := np.Status.NodeOffer; o != nil && sameSize(o, &vm) {
-		c.shape.Offer = o.Allocatable
+	for _, size := range sizesOf(np) {
+		shape := fit.Shape{Cores: size.cores, Memory: *size.memory(), Disk: np.Spec.VM.DiskSize, Labels: map[string]string{}, PerVM: perVMLabels, DaemonSets: daemons, Offer: offerOf(np, size)}
+		if k := np.Spec.Kubernetes; k != nil {
+			maps.Copy(shape.Labels, k.Labels)
+			shape.Taints = k.Taints
+		}
+		maps.Copy(shape.Labels, hc.Spec.KubeadmJoin.Labels)
+		maps.Copy(shape.Labels, vmLabels(np, v1alpha1.VMStatus{}, size))
+		if role := roleOf(np); p.LabelNodes && role != "" {
+			shape.Labels[rolePrefix+role] = "" // set once the node has joined
+		}
+		c.kinds = append(c.kinds, kind{size: size, offer: fit.Offer{Shape: shape, Node: shape.Node()}})
 	}
 	lost := 0
-	var old []v1alpha1.VMStatus // without a node, for too long
-	var joined time.Time        // when the newest VM with a working node was created
+	var old []v1alpha1.VMStatus                                             // without a node, for too long
+	arriving, stuck := make([]int, len(c.kinds)), make([]int, len(c.kinds)) // by kind
+	var joined time.Time                                                    // when the newest VM with a working node was created
 	for _, i := range activeVMs(np.Status.VMs) {
 		at := slices.IndexFunc(nodes, func(n corev1.Node) bool {
 			return n.Name == np.Status.VMs[i].Name && n.Labels[nodePoolLabel] == np.Name
@@ -356,12 +388,15 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 			if e := np.Status.VMs[i]; p.now().Sub(createdAt(e, p.now())) >= p.joinPatience() {
 				old = append(old, e)
 			}
+			arriving[c.kindOf(sizeOf(np, &np.Status.VMs[i]))]++
 			continue
 		}
 		node := &nodes[at]
 		if !isNodeReady(node) {
 			if since := readySince(node); !since.IsZero() && p.now().Sub(since) >= nodeLost {
 				lost++
+			} else {
+				arriving[c.kindOf(sizeOf(np, &np.Status.VMs[i]))]++
 			}
 			continue
 		}
@@ -370,20 +405,25 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 			if at := createdAt(np.Status.VMs[i], p.now()); at.After(joined) {
 				joined = at
 			}
+		} else {
+			arriving[c.kindOf(sizeOf(np, &np.Status.VMs[i]))]++
 		}
 	}
 	for _, e := range old {
 		if createdAt(e, p.now()).Before(joined) {
 			lost++ // only this one failed: a later one works
+			arriving[c.kindOf(sizeOf(np, &e))]--
 		} else {
 			c.stuck = append(c.stuck, e.Name)
+			stuck[c.kindOf(sizeOf(np, &e))]++
 		}
 	}
-	c.node = c.shape.Node()
 	c.coming = max(0, target(np)-len(c.ready)-lost)
 	c.begun = min(c.coming, max(0, len(activeVMs(np.Status.VMs))-len(c.ready)-lost-len(c.stuck)))
 	c.full = p.outOfRoom(np) || p.failing(np) || len(c.stuck) > 0
 	c.room = room(np, p.nodes)
+	c.may = func(add []int) bool { return allowed(np, p.nodes, c.kinds, add) }
+	c.divide(arriving, stuck)
 	return c
 }
 
@@ -411,13 +451,7 @@ func room(np *v1alpha1.VMNodePool, nodes []proxmox.Resource) int {
 	}
 	missing := int64(max(0, target(np)-len(activeVMs(np.Status.VMs)))) // counted, but not created yet
 	if where := np.Spec.Placement; where.MaxVMsPerNode != nil {
-		free := int64(0)
-		for _, n := range nodes {
-			if online(nodes, n.Node) && (len(where.Nodes) == 0 || slices.Contains(where.Nodes, n.Node)) {
-				free += max(0, int64(*where.MaxVMsPerNode)-int64(vmsOn(np, n.Node)))
-			}
-		}
-		most = min(most, free-missing)
+		most = min(most, freePlaces(np, nodes)-missing)
 	}
 	if l.Cores != nil && np.Spec.VM.Cores > 0 {
 		most = min(most, (int64(*l.Cores)-int64(used.Cores))/int64(np.Spec.VM.Cores)-missing)
@@ -428,30 +462,75 @@ func room(np *v1alpha1.VMNodePool, nodes []proxmox.Resource) int {
 	return int(max(0, most))
 }
 
-// choose returns the first of the pools whose VMs a pod fits on, or why there is none.
-func choose(pools []*candidate, pod *corev1.Pod, volumes fit.Volumes) (*candidate, string) {
+// freePlaces returns how many more VMs maxVMsPerNode allows on the Proxmox nodes that are online.
+func freePlaces(np *v1alpha1.VMNodePool, nodes []proxmox.Resource) int64 {
+	where := np.Spec.Placement
+	if where.MaxVMsPerNode == nil {
+		return math.MaxInt64
+	}
+	free := int64(0)
+	for _, n := range nodes {
+		if online(nodes, n.Node) && (len(where.Nodes) == 0 || slices.Contains(where.Nodes, n.Node)) {
+			free += max(0, int64(*where.MaxVMsPerNode)-int64(vmsOn(np, n.Node)))
+		}
+	}
+	return free
+}
+
+// takers returns the kinds of VMs that each pod fits on, by their place among those of all pools.
+// The pods that fit on none go to left.
+func takers(pools []*candidate, pods []*corev1.Pod, volumes fit.Volumes, left map[*corev1.Pod]string) map[*corev1.Pod][]int {
+	// Pods that must share a VM need a pool that takes them all, so each of them is looked up.
+	all := slices.ContainsFunc(pods, fit.MustJoin)
+	places := make(map[*corev1.Pod][]int, len(pods))
+	for _, pod := range pods {
+		in, why := takersOf(pools, pod, volumes, all)
+		if len(in) == 0 {
+			left[pod] = why
+			continue
+		}
+		places[pod] = in
+	}
+	return places
+}
+
+// takersOf does that for one pod. Without all, it stops after the first pool that isn't full. The
+// text says why there is none.
+func takersOf(pools []*candidate, pod *corev1.Pod, volumes fit.Volumes, all bool) (in []int, _ string) {
 	var why []string
+	at := 0 // of the pool's first kind among all
 	for _, c := range pools {
-		err := c.shape.Judge(c.node, pod, volumes)
-		switch {
-		case err != nil:
-			why = append(why, fmt.Sprintf("%s: %v", c.pool.Name, err))
-		case c.room == 0 && c.coming == 0:
-			why = append(why, fmt.Sprintf("%s: its limits allow no more VMs", c.pool.Name))
-		default:
-			return c, ""
+		no := "" // why not on the pool's largest VMs
+		found := false
+		for i, k := range c.kinds {
+			err := k.offer.Shape.Judge(k.offer.Node, pod, volumes)
+			switch {
+			case err != nil:
+				no = err.Error()
+			case !c.takesMore(i):
+				no = "its limits allow no more VMs"
+			default:
+				in, found = append(in, at+i), true
+			}
+		}
+		at += len(c.kinds)
+		if found && !all && !c.full {
+			return in, ""
+		}
+		if !found {
+			why = append(why, c.pool.Name+": "+no)
 		}
 	}
 	if len(why) == 0 {
-		return nil, "no VMNodePool can add VMs now"
+		return in, "no VMNodePool can add VMs now"
 	}
-	return nil, list(why, "; ")
+	return in, list(why, "; ")
 }
 
 // withoutPlace returns the pods that don't fit on the pool's nodes as they are now. When a
 // pod fits and waits all the same, the scheduler has a reason that the operator doesn't know,
 // and another VM of the same kind wouldn't help either. These pods go to left.
-func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Pod, volumes fit.Volumes, left map[*corev1.Pod]string) ([]*corev1.Pod, error) {
+func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Pod, volumes fit.Volumes, ties fit.Ties, left map[*corev1.Pod]string) ([]*corev1.Pod, error) {
 	free, there := make([]*corev1.Node, len(c.ready)), make([][]corev1.Pod, len(c.ready))
 	errs := make([]error, len(c.ready))
 	inParallel(len(c.ready), func(i int) {
@@ -464,11 +543,11 @@ func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Po
 			return nil, fmt.Errorf("listing the pods on node %s: %w", c.ready[i].Name, err)
 		}
 	}
-	var without []*corev1.Pod
+	var without, placed []*corev1.Pod
 	for _, pod := range pods {
 		i := -1
 		for at, n := range free {
-			if c.shape.Judge(n, pod, volumes) == nil && fit.Apart(pod, there[at]) == nil {
+			if c.kinds[0].offer.Shape.Judge(n, pod, volumes) == nil && fit.Apart(pod, there[at]) == nil && ties.Spreads.Allow(pod, n) && ties.Groups.Allow(pod, there[at]) {
 				i = at
 				break
 			}
@@ -477,38 +556,14 @@ func (p *pass) withoutPlace(ctx context.Context, c *candidate, pods []*corev1.Po
 			without = append(without, pod)
 			continue
 		}
+		placed = append(placed, pod)
 		left[pod] = fmt.Sprintf("there is room for it on node %s, so another VM wouldn't help; see what the scheduler says", free[i].Name)
 	}
+	without, dropped := ties.Groups.Keep(without, placed)
+	for _, pod := range dropped {
+		left[pod] = "there is room on a node for a pod that it must run next to, so another VM wouldn't help; see what the scheduler says"
+	}
 	return without, nil
-}
-
-// volumes returns a function that finds the volume of a claim, and reads each one once.
-func (p *pass) volumes(ctx context.Context) fit.Volumes {
-	type found struct {
-		pv  *corev1.PersistentVolume
-		err error
-	}
-	known := map[types.NamespacedName]found{}
-	read := func(key types.NamespacedName) (*corev1.PersistentVolume, error) {
-		var pvc corev1.PersistentVolumeClaim
-		if err := p.Reader.Get(ctx, key, &pvc); err != nil || pvc.Spec.VolumeName == "" || pvc.Status.Phase != corev1.ClaimBound {
-			return nil, err
-		}
-		var pv corev1.PersistentVolume
-		if err := p.Reader.Get(ctx, types.NamespacedName{Name: pvc.Spec.VolumeName}, &pv); err != nil {
-			return nil, err
-		}
-		return &pv, nil
-	}
-	return func(pod *corev1.Pod, claim string) (*corev1.PersistentVolume, error) {
-		key := types.NamespacedName{Namespace: pod.Namespace, Name: claim}
-		f, ok := known[key]
-		if !ok {
-			f.pv, f.err = read(key)
-			known[key] = f
-		}
-		return f.pv, f.err
-	}
 }
 
 // describeLeft adds the pods that no VM is added for to a message.

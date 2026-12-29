@@ -46,7 +46,7 @@ func TestGenerateName(t *testing.T) {
 		if tt.node != "" {
 			node = tt.node
 		}
-		got, pattern, err := generateName(np, node, 112)
+		got, pattern, err := generateName(np, node, 112, poolSize(np))
 		if tt.wantErr != "" {
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Errorf("%q: error = %v, want %q", tt.template, err, tt.wantErr)
