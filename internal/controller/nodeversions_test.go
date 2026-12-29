@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/version"
@@ -19,6 +20,7 @@ func TestNodeVersions(t *testing.T) {
 		want                   *v1alpha1.NodeVersions
 		kubernetes, containerd string
 		wrong                  string
+		latest                 string
 	}{
 		{name: "nothing chosen"},
 		{name: "empty", want: &v1alpha1.NodeVersions{}},
@@ -26,12 +28,19 @@ func TestNodeVersions(t *testing.T) {
 		{name: "older patch than the cluster", want: &v1alpha1.NodeVersions{Kubernetes: "1.36.0"}, kubernetes: "1.36.0"},
 		{name: "only containerd", want: &v1alpha1.NodeVersions{Containerd: "2.2.1"}, containerd: "2.2.1"},
 		{name: "the cluster's", want: &v1alpha1.NodeVersions{Kubernetes: v1alpha1.SameAsCluster}, kubernetes: "1.36.2"},
+		{name: "latest", want: &v1alpha1.NodeVersions{Kubernetes: v1alpha1.LatestPatch}, latest: "1.36.7", kubernetes: "1.36.7"},
+		{name: "latest, not known", want: &v1alpha1.NodeVersions{Kubernetes: v1alpha1.LatestPatch}, wrong: "isn't known yet"},
+		{name: "latest of another minor", want: &v1alpha1.NodeVersions{Kubernetes: v1alpha1.LatestPatch}, latest: "1.35.7", wrong: "isn't known yet"},
 		{name: "newer minor", want: &v1alpha1.NodeVersions{Kubernetes: "1.37.0"}, wrong: "only a version 1.36.x can join"},
 		{name: "older minor", want: &v1alpha1.NodeVersions{Kubernetes: "1.35.9"}, wrong: "only a version 1.36.x can join"},
 		{name: "other major", want: &v1alpha1.NodeVersions{Kubernetes: "2.36.1"}, wrong: "only a version 1.36.x can join"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			kubernetes, containerd, err := nodeVersions(tc.want, server)
+			hc := &v1alpha1.HostConfig{Spec: v1alpha1.HostConfigSpec{KubeadmJoin: &v1alpha1.KubeadmJoin{Versions: tc.want}}}
+			if tc.latest != "" {
+				hc.Status.KubernetesVersions = &v1alpha1.KubernetesVersions{Version: tc.latest}
+			}
+			kubernetes, containerd, err := nodeVersions(hc, server)
 			if tc.wrong != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wrong) {
 					t.Fatalf("error = %v, want %q", err, tc.wrong)
@@ -55,6 +64,9 @@ func TestNodeVersionsValidation(t *testing.T) {
 	}{
 		{"exact", v1alpha1.KubeadmJoin{Versions: &v1alpha1.NodeVersions{Kubernetes: "1.36.4", Containerd: "2.2.1"}, InstallPackages: &yes}, true},
 		{"cluster", v1alpha1.KubeadmJoin{Versions: &v1alpha1.NodeVersions{Kubernetes: "Cluster"}}, true},
+		{"latest", v1alpha1.KubeadmJoin{Versions: &v1alpha1.NodeVersions{Kubernetes: "Latest", MinAge: &metav1.Duration{Duration: time.Hour}}}, true},
+		{"age without latest", v1alpha1.KubeadmJoin{Versions: &v1alpha1.NodeVersions{Kubernetes: "Cluster", MinAge: &metav1.Duration{Duration: time.Hour}}}, false},
+		{"negative age", v1alpha1.KubeadmJoin{Versions: &v1alpha1.NodeVersions{Kubernetes: "Latest", MinAge: &metav1.Duration{Duration: -time.Hour}}}, false},
 		{"minor only", v1alpha1.KubeadmJoin{Versions: &v1alpha1.NodeVersions{Kubernetes: "1.36"}}, false},
 		{"with a v", v1alpha1.KubeadmJoin{Versions: &v1alpha1.NodeVersions{Kubernetes: "v1.36.4"}}, false},
 		{"template", v1alpha1.KubeadmJoin{Versions: &v1alpha1.NodeVersions{Containerd: "{{ x }}"}}, false},

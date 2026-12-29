@@ -221,10 +221,23 @@ spec:
                       kubernetes:
                         description: |-
                           Kubernetes is the version of kubeadm and kubelet, for example `1.36.4`. Its minor
-                          version must be the cluster's. `Cluster` is the API server's own version.
-                        pattern: ^(Cluster|[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})$
+                          version must be the cluster's. `Cluster` is the API server's own version. `Latest` is the
+                          newest patch version of the cluster's minor version; the operator must be allowed to
+                          look for it.
+                        pattern: ^(Cluster|Latest|[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})$
+                        type: string
+                      minAge:
+                        description: |-
+                          MinAge is how long the operator must have known a version before `Latest` takes it, in
+                          case it has a problem. The default is 168h, a week.
                         type: string
                     type: object
+                    x-kubernetes-validations:
+                    - message: 'minAge needs kubernetes: Latest'
+                      rule: '!has(self.minAge) || has(self.kubernetes) && self.kubernetes
+                        == ''Latest'''
+                    - message: minAge can't be negative
+                      rule: '!has(self.minAge) || duration(self.minAge) >= duration(''0s'')'
                 type: object
                 x-kubernetes-validations:
                 - message: versions needs installPackages
@@ -480,6 +493,41 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              kubernetesVersions:
+                description: 'KubernetesVersions has the version that `versions.kubernetes:
+                  Latest` stands for.'
+                properties:
+                  checkedAt:
+                    description: CheckedAt is when the operator last looked for new
+                      versions.
+                    format: date-time
+                    type: string
+                  message:
+                    description: Message says why the last check failed.
+                    type: string
+                  version:
+                    description: Version is what new nodes get.
+                    type: string
+                  waiting:
+                    description: Waiting are newer versions that the operator hasn't
+                      known for `minAge` yet.
+                    items:
+                      description: WaitingVersion is a version that nodes don't get
+                        yet.
+                      properties:
+                        since:
+                          description: Since is when the operator first saw it.
+                          format: date-time
+                          type: string
+                        version:
+                          description: Version of Kubernetes.
+                          type: string
+                      required:
+                      - since
+                      - version
+                      type: object
+                    type: array
+                type: object
               observedGeneration:
                 description: ObservedGeneration is the generation the status was computed
                   for.

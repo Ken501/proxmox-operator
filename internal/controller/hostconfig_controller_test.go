@@ -407,8 +407,9 @@ func TestCheckRegistration(t *testing.T) {
 	}
 }
 
-func TestHostConfigJoinsNodePool(t *testing.T) {
-	ctx := context.Background()
+// createClusterInfo creates what kubeadm leaves in a cluster, and returns its CA.
+func createClusterInfo(t *testing.T) []byte {
+	t.Helper()
 	ca := testCA(t)
 	create(t, &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "kube-public", Name: "cluster-info"},
@@ -421,6 +422,12 @@ clusters:
     certificate-authority-data: %s
 `, base64.StdEncoding.EncodeToString(ca))},
 	})
+	return ca
+}
+
+func TestHostConfigJoinsNodePool(t *testing.T) {
+	ctx := context.Background()
+	ca := createClusterInfo(t)
 	pool := &v1alpha1.VMNodePool{
 		ObjectMeta: metav1.ObjectMeta{Name: "workers"},
 		Spec:       validVMNodePool("workers", "any").Spec,

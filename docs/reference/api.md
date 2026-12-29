@@ -315,6 +315,7 @@ _Appears in:_
 | `summary` _string_ | Summary is the number of configured hosts out of all hosts, for example `2/3`. |  | Optional: \{\} <br /> |
 | `runs` _integer_ | Runs counts the runs started so far; it numbers the Jobs. |  | Optional: \{\} <br /> |
 | `currentRun` _[HostConfigRun](#hostconfigrun)_ | CurrentRun is the run in progress. |  | Optional: \{\} <br /> |
+| `kubernetesVersions` _[KubernetesVersions](#kubernetesversions)_ | KubernetesVersions has the version that `versions.kubernetes: Latest` stands for. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the state. `Ready` is true when every host is configured<br />and, with KubeadmJoin, its node is Ready. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
 
@@ -456,6 +457,25 @@ _Appears in:_
 | `taints` _[Taint](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#taint-v1-core) array_ | Taints are added to every node. |  | Optional: \{\} <br /> |
 
 
+#### KubernetesVersions
+
+
+
+KubernetesVersions are what the operator knows about the newest patch versions.
+
+
+
+_Appears in:_
+- [HostConfigStatus](#hostconfigstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `version` _string_ | Version is what new nodes get. |  | Optional: \{\} <br /> |
+| `waiting` _[WaitingVersion](#waitingversion) array_ | Waiting are newer versions that the operator hasn't known for `minAge` yet. |  | Optional: \{\} <br /> |
+| `checkedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | CheckedAt is when the operator last looked for new versions. |  | Optional: \{\} <br /> |
+| `message` _string_ | Message says why the last check failed. |  | Optional: \{\} <br /> |
+
+
 #### Limits
 
 
@@ -523,7 +543,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `kubernetes` _string_ | Kubernetes is the version of kubeadm and kubelet, for example `1.36.4`. Its minor<br />version must be the cluster's. `Cluster` is the API server's own version. |  | Pattern: `^(Cluster\|[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\})$` <br />Optional: \{\} <br /> |
+| `kubernetes` _string_ | Kubernetes is the version of kubeadm and kubelet, for example `1.36.4`. Its minor<br />version must be the cluster's. `Cluster` is the API server's own version. `Latest` is the<br />newest patch version of the cluster's minor version; the operator must be allowed to<br />look for it. |  | Pattern: `^(Cluster\|Latest\|[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\})$` <br />Optional: \{\} <br /> |
+| `minAge` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#duration-v1-meta)_ | MinAge is how long the operator must have known a version before `Latest` takes it, in<br />case it has a problem. The default is 168h, a week. |  | Optional: \{\} <br /> |
 | `containerd` _string_ | Containerd is the version of containerd, for example `2.2.1`. The host's distribution<br />must have it. |  | Pattern: `^[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}$` <br />Optional: \{\} <br /> |
 
 
@@ -1056,5 +1077,22 @@ _Appears in:_
 | `templates` _[BuiltTemplate](#builttemplate) array_ | Templates are the templates in Proxmox, also older ones that are about to go. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the state. `Ready` is true when every node has a template of the<br />current image. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
+
+
+#### WaitingVersion
+
+
+
+WaitingVersion is a version that nodes don't get yet.
+
+
+
+_Appears in:_
+- [KubernetesVersions](#kubernetesversions)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `version` _string_ | Version of Kubernetes. |  |  |
+| `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | Since is when the operator first saw it. |  |  |
 
 

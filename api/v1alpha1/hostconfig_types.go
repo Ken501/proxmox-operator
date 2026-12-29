@@ -221,13 +221,25 @@ type KubeadmJoin struct {
 // SameAsCluster as a version is the API server's own.
 const SameAsCluster = "Cluster"
 
+// LatestPatch as a version is the newest patch version of the API server's minor version.
+const LatestPatch = "Latest"
+
 // NodeVersions are the versions of the packages a node gets.
+// +kubebuilder:validation:XValidation:rule="!has(self.minAge) || has(self.kubernetes) && self.kubernetes == 'Latest'",message="minAge needs kubernetes: Latest"
+// +kubebuilder:validation:XValidation:rule="!has(self.minAge) || duration(self.minAge) >= duration('0s')",message="minAge can't be negative"
 type NodeVersions struct {
 	// Kubernetes is the version of kubeadm and kubelet, for example `1.36.4`. Its minor
-	// version must be the cluster's. `Cluster` is the API server's own version.
-	// +kubebuilder:validation:Pattern=`^(Cluster|[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})$`
+	// version must be the cluster's. `Cluster` is the API server's own version. `Latest` is the
+	// newest patch version of the cluster's minor version; the operator must be allowed to
+	// look for it.
+	// +kubebuilder:validation:Pattern=`^(Cluster|Latest|[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})$`
 	// +optional
 	Kubernetes string `json:"kubernetes,omitempty"`
+
+	// MinAge is how long the operator must have known a version before `Latest` takes it, in
+	// case it has a problem. The default is 168h, a week.
+	// +optional
+	MinAge *metav1.Duration `json:"minAge,omitempty"`
 
 	// Containerd is the version of containerd, for example `2.2.1`. The host's distribution
 	// must have it.
@@ -297,6 +309,34 @@ type HostConfigRun struct {
 	BootstrapTokenID string `json:"bootstrapTokenID,omitempty"`
 }
 
+// KubernetesVersions are what the operator knows about the newest patch versions.
+type KubernetesVersions struct {
+	// Version is what new nodes get.
+	// +optional
+	Version string `json:"version,omitempty"`
+
+	// Waiting are newer versions that the operator hasn't known for `minAge` yet.
+	// +optional
+	Waiting []WaitingVersion `json:"waiting,omitempty"`
+
+	// CheckedAt is when the operator last looked for new versions.
+	// +optional
+	CheckedAt *metav1.Time `json:"checkedAt,omitempty"`
+
+	// Message says why the last check failed.
+	// +optional
+	Message string `json:"message,omitempty"`
+}
+
+// WaitingVersion is a version that nodes don't get yet.
+type WaitingVersion struct {
+	// Version of Kubernetes.
+	Version string `json:"version"`
+
+	// Since is when the operator first saw it.
+	Since metav1.Time `json:"since"`
+}
+
 // HostConfigStatus is the observed state of a HostConfig.
 type HostConfigStatus struct {
 	// Hosts are the hosts and their state.
@@ -316,6 +356,10 @@ type HostConfigStatus struct {
 	// CurrentRun is the run in progress.
 	// +optional
 	CurrentRun *HostConfigRun `json:"currentRun,omitempty"`
+
+	// KubernetesVersions has the version that `versions.kubernetes: Latest` stands for.
+	// +optional
+	KubernetesVersions *KubernetesVersions `json:"kubernetesVersions,omitempty"`
 
 	// Conditions describe the state. `Ready` is true when every host is configured
 	// and, with KubeadmJoin, its node is Ready.
