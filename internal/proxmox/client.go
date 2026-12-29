@@ -12,9 +12,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -24,6 +27,8 @@ import (
 type Config struct {
 	// URL of the API, for example https://pve.example.com:8006. A path is ignored.
 	URL string
+	// FallbackURLs are other addresses of the same Proxmox cluster, for when URL can't be used.
+	FallbackURLs []string
 	// TokenID is the API token's ID, `user@realm!token`.
 	TokenID string
 	// TokenSecret is the API token's secret.
@@ -40,9 +45,9 @@ type Config struct {
 
 // Client calls the Proxmox VE API.
 type Client struct {
-	base *url.URL
-	auth string
-	http *http.Client
+	addresses *addresses
+	auth      string
+	http      *http.Client
 
 	observe func(method string, status int, d time.Duration)
 }
@@ -52,13 +57,15 @@ func NewClient(cfg Config) (*Client, error) {
 	if cfg.URL == "" {
 		return nil, errors.New("proxmox: URL is required")
 	}
-	u, err := url.Parse(cfg.URL)
-	if err != nil {
-		return nil, fmt.Errorf("proxmox: parse URL: %w", err)
-	}
-	// The token must not cross the network unencrypted.
-	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
-		return nil, fmt.Errorf("proxmox: URL %q must start with https://", u.Redacted())
+	var bases []*url.URL
+	for _, raw := range append([]string{cfg.URL}, cfg.FallbackURLs...) {
+		base, err := baseURL(raw)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(bases, func(b *url.URL) bool { return *b == *base }) {
+			bases = append(bases, base)
+		}
 	}
 	if !strings.Contains(cfg.TokenID, "!") || !strings.Contains(cfg.TokenID, "@") {
 		// Not printed: it's the secret when the two are mixed up.
@@ -90,9 +97,9 @@ func NewClient(cfg Config) (*Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = tlsConfig
 
-	base := &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/api2/json"}
 	return &Client{
-		base: base,
+		addresses: newAddresses(bases),
+
 		auth: "PVEAPIToken=" + cfg.TokenID + "=" + cfg.TokenSecret,
 		http: &http.Client{
 			Transport: transport, Timeout: timeout,
@@ -102,6 +109,19 @@ func NewClient(cfg Config) (*Client, error) {
 
 		observe: cfg.Observe,
 	}, nil
+}
+
+// baseURL checks the address of an API and returns where its paths begin.
+func baseURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("proxmox: parse URL: %w", err)
+	}
+	// The token must not cross the network unencrypted.
+	if u.Host == "" || u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
+		return nil, fmt.Errorf("proxmox: URL %q must start with https://", u.Redacted())
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/api2/json"}, nil
 }
 
 // isLoopback reports whether host is this machine.
@@ -139,51 +159,77 @@ func IsStatus(err error, code int) bool {
 // do calls the API. GET and DELETE send params in the query string, POST and PUT as
 // a form. The response's `data` field is decoded into out, which may be nil.
 func (c *Client) do(ctx context.Context, method, path string, params url.Values, out any) error {
-	target := c.url(path)
+	return c.send(ctx, func(u *url.URL) (bool, error) { return c.sendTo(ctx, u, method, path, params, out) })
+}
+
+// sendTo is do for one address. It also reports whether the request may have arrived there.
+func (c *Client) sendTo(ctx context.Context, u *url.URL, method, path string, params url.Values, out any) (bool, error) {
+	query, contentType := "", ""
 	var body io.Reader
 	if len(params) > 0 {
 		if method == http.MethodGet || method == http.MethodDelete {
-			target += "?" + params.Encode()
+			query = "?" + params.Encode()
 		} else {
-			body = strings.NewReader(params.Encode())
+			body, contentType = strings.NewReader(params.Encode()), "application/x-www-form-urlencoded"
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, body)
+	return c.request(ctx, u, method, path, query, body, contentType, out)
+}
+
+// send runs try with the address to use. A request that never got a connection is tried
+// again with the next address. Any other isn't: Proxmox may have carried it out although
+// no answer came.
+func (c *Client) send(ctx context.Context, try func(*url.URL) (arrived bool, err error)) error {
+	for n := 1; ; n++ {
+		u, err := c.address(ctx)
+		if err != nil {
+			return err
+		}
+		arrived, err := try(u)
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		var answer *APIError
+		if errors.As(err, &answer) && !strings.Contains(answer.Message, "no quorum") {
+			return err
+		}
+		c.addresses.doubt(u)
+		if arrived || n >= len(c.addresses.all) {
+			return err
+		}
+	}
+}
+
+// request sends one request, logs it and decodes the response. path has escaped parts. The
+// log never has parameters, which can be sensitive.
+func (c *Client) request(ctx context.Context, u *url.URL, method, path, query string, body io.Reader, contentType string, out any) (bool, error) {
+	var arrived atomic.Bool
+	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { arrived.Store(true) }})
+	req, err := http.NewRequestWithContext(traced, method, u.String()+path+query, body)
 	if err != nil {
-		return err
+		return false, err
 	}
 	req.Header.Set("Authorization", c.auth)
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
-	return c.send(req, path, out)
-}
-
-// url returns the full URL of an API path whose parts are already escaped.
-func (c *Client) url(path string) string {
-	return c.base.String() + path
-}
-
-// send sends req, logs it and decodes the response. The log never has parameters, which
-// can be sensitive.
-func (c *Client) send(req *http.Request, path string, out any) error {
 	start := time.Now()
 	status, err := c.roundTrip(req, path, out)
 	duration := time.Since(start)
 	if c.observe != nil {
-		c.observe(req.Method, status, duration)
+		c.observe(method, status, duration)
 	}
-	log := logr.FromContextOrDiscard(req.Context()).WithValues("method", req.Method, "path", path, "status", status, "duration", duration.Round(time.Millisecond).String())
+	log := logr.FromContextOrDiscard(ctx).WithValues("method", method, "path", path, "status", status, "duration", duration.Round(time.Millisecond).String())
 	switch {
 	case err != nil:
 		log.V(1).Info("Proxmox request failed", "error", err.Error())
-	case req.Method == http.MethodGet:
+	case method == http.MethodGet:
 		log.V(2).Info("Proxmox request")
 	default:
 		log.V(1).Info("Proxmox request")
 	}
-	return err
+	return arrived.Load(), err
 }
 
 // The largest responses that are read. What a guest agent answers is up to the guest, so it
