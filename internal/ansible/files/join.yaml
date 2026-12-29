@@ -51,9 +51,12 @@
 
         - name: Install containerd
           ansible.builtin.apt:
-            name: [containerd, ca-certificates, gpg]
+            name: "{{ pvekit_containerd }}"
             update_cache: true
             lock_timeout: 300
+            # A template may come with a newer version than the one that was chosen
+            allow_downgrade: true
+            allow_change_held_packages: true
 
         - name: Create the containerd configuration directory
           ansible.builtin.file:
@@ -92,9 +95,12 @@
 
         - name: Install kubeadm and kubelet
           ansible.builtin.apt:
-            name: [kubeadm, kubelet]
+            name: "{{ pvekit_kubernetes }}"
             update_cache: true
             lock_timeout: 300
+            # A template may come with a newer version than the one that was chosen
+            allow_downgrade: true
+            allow_change_held_packages: true
 
         - name: Hold their versions
           ansible.builtin.command: apt-mark hold kubeadm kubelet
