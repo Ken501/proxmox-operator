@@ -7,6 +7,8 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/* && \
     systemctl enable ssh && \
     echo 'ubuntu ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ubuntu
+# A source left behind that doesn't work must not stop the operator
+RUN echo 'deb http://127.0.0.1:9/ /' > /etc/apt/sources.list.d/kubernetes.list
 # Swap belongs to the machine that runs the test, not to this container
 RUN ln -sf /bin/true /usr/sbin/swapoff
 STOPSIGNAL SIGRTMIN+3
