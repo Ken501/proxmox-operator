@@ -59,6 +59,7 @@ func main() {
 		labelNodes     bool
 		scaleForPods   bool
 		buildTemplates bool
+		checkAddresses bool
 		notifyType     string
 		notifyEvents   string
 		notifyFormat   string
@@ -71,6 +72,7 @@ func main() {
 	flag.DurationVar(&resyncPeriod, "proxmox-resync-period", 5*time.Minute, "How often objects are checked against Proxmox again when nothing changed in Kubernetes.")
 	flag.BoolVar(&labelNodes, "label-nodes", true, "Keep the labels and annotations of the VMs' Kubernetes nodes up to date.")
 	flag.BoolVar(&scaleForPods, "scale-for-pending-pods", false, "Let VMNodePools with scaling.pendingPods add VMs for pods that can't be scheduled. The operator then reads the pods of all namespaces.")
+	flag.BoolVar(&checkAddresses, "check-addresses", false, "Power off new VMs that get an address which a LoadBalancer Service or another node already has. The operator then lists the Services of all namespaces.")
 	flag.BoolVar(&buildTemplates, "build-templates", false, "Build Proxmox VM templates from the cloud images in VMTemplates.")
 	flag.DurationVar(&drainTimeout, "drain-timeout", controller.DefaultDrainTimeout, "How long the pods of a VM's Kubernetes node may take to leave before the VM is deleted. 0 neither drains nor deletes nodes.")
 	flag.DurationVar(&readyTimeout, "vm-ready-timeout", controller.DefaultVMReadyTimeout, "How long a new VM may take to report an address before it counts as failed.")
@@ -219,6 +221,7 @@ func main() {
 		DrainTimeout:   drainTimeout,
 		LabelNodes:     labelNodes,
 		ScaleForPods:   scaleForPods,
+		CheckAddresses: checkAddresses,
 		Namespace:      namespace,
 		Version:        version,
 		ServerVersion:  serverVersion,
