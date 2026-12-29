@@ -862,13 +862,16 @@ spec:
                       description: |-
                         Outdated is what has changed since the VM was built. A new VM would be another one: its
                         `Configuration` or its `Template` differs. Disruption.Outdated says what happens to it.
+                        A VM that is `Requested` is replaced in any case.
                       items:
-                        description: OutdatedReason is what a VM was built from that
-                          has changed since.
+                        description: |-
+                          OutdatedReason is what a VM was built from that has changed since, or why else it is to be
+                          replaced.
                         enum:
                         - Configuration
                         - Template
                         - Versions
+                        - Requested
                         type: string
                       type: array
                       x-kubernetes-list-type: set

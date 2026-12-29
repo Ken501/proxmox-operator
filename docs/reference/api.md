@@ -602,10 +602,11 @@ _Appears in:_
 
 _Underlying type:_ _string_
 
-OutdatedReason is what a VM was built from that has changed since.
+OutdatedReason is what a VM was built from that has changed since, or why else it is to be
+replaced.
 
 _Validation:_
-- Enum: [Configuration Template Versions]
+- Enum: [Configuration Template Versions Requested]
 
 _Appears in:_
 - [VMStatus](#vmstatus)
@@ -615,6 +616,7 @@ _Appears in:_
 | `Configuration` | OutdatedConfiguration means the VMNodePool's `vm` or the CloudInitConfig changed.<br /> |
 | `Template` | OutdatedTemplate means new VMs are cloned from another template.<br /> |
 | `Versions` | OutdatedVersions means the Kubernetes node has other versions than the HostConfig's<br />`kubeadmJoin.versions`.<br /> |
+| `Requested` | OutdatedRequested means the VMNodePool's annotation `pvekit.dev/replace` names the VM.<br /> |
 
 
 #### Placement
@@ -1057,7 +1059,7 @@ _Appears in:_
 | `lostSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | LostSince is since when the VM's Proxmox node has been offline and its Kubernetes node not<br />Ready, in pools with Failover. |  | Optional: \{\} <br /> |
 | `unhealthySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnhealthySince is since when the VM has been unhealthy, in pools with Repair. |  | Optional: \{\} <br /> |
 | `restartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | RestartedAt is when the operator last restarted the VM because it was unhealthy. It is<br />forgotten when the VM has been well an hour later. |  | Optional: \{\} <br /> |
-| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. Disruption.Outdated says what happens to it. |  | Enum: [Configuration Template Versions] <br />Optional: \{\} <br /> |
+| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. Disruption.Outdated says what happens to it.<br />A VM that is `Requested` is replaced in any case. |  | Enum: [Configuration Template Versions Requested] <br />Optional: \{\} <br /> |
 | `message` _string_ | Message explains the phase, for example why the VM failed. |  | Optional: \{\} <br /> |
 
 

@@ -400,6 +400,9 @@ func (p *pass) scale(ctx context.Context) {
 			if protected[e.Name] {
 				return deletionRank(e) + 3 // after all others
 			}
+			if requested(&e) {
+				return -1
+			}
 			return deletionRank(e)
 		}
 		perNode := map[string]int{}
@@ -525,7 +528,7 @@ func (p *pass) scale(ctx context.Context) {
 		})
 		p.newVMs[name] = tpl
 		if isExtra {
-			p.event(ctx, &p.nodePool.Status.VMs[len(p.nodePool.Status.VMs)-1], normal, "ReplacingOutdated", "creating VM %s (VMID %d) to replace an outdated one", name, vmid)
+			p.event(ctx, &p.nodePool.Status.VMs[len(p.nodePool.Status.VMs)-1], normal, "ReplacingOutdated", "creating VM %s (VMID %d) to replace another", name, vmid)
 		} else {
 			p.takePlanned(size)
 		}

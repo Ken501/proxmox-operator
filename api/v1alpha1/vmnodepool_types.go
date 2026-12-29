@@ -404,8 +404,9 @@ type DisruptionBudget struct {
 	Reasons []DisruptionReason `json:"reasons,omitempty"`
 }
 
-// OutdatedReason is what a VM was built from that has changed since.
-// +kubebuilder:validation:Enum=Configuration;Template;Versions
+// OutdatedReason is what a VM was built from that has changed since, or why else it is to be
+// replaced.
+// +kubebuilder:validation:Enum=Configuration;Template;Versions;Requested
 type OutdatedReason string
 
 const (
@@ -416,6 +417,8 @@ const (
 	// OutdatedVersions means the Kubernetes node has other versions than the HostConfig's
 	// `kubeadmJoin.versions`.
 	OutdatedVersions OutdatedReason = "Versions"
+	// OutdatedRequested means the VMNodePool's annotation `pvekit.dev/replace` names the VM.
+	OutdatedRequested OutdatedReason = "Requested"
 )
 
 // PoolNodeVersions are the versions new Kubernetes nodes of a pool get.
@@ -547,6 +550,7 @@ type VMStatus struct {
 
 	// Outdated is what has changed since the VM was built. A new VM would be another one: its
 	// `Configuration` or its `Template` differs. Disruption.Outdated says what happens to it.
+	// A VM that is `Requested` is replaced in any case.
 	// +listType=set
 	// +optional
 	Outdated []OutdatedReason `json:"outdated,omitempty"`

@@ -314,8 +314,8 @@ and apply the CRDs before the chart. An upgrade doesn't restart or change VMs.
 To update the *VMs*, for example to a newer template, change the CloudInitConfig.
 `kubectl get vmnodepools -o wide` shows how many VMs are then
 [outdated](concepts/vmnodepool.md#outdated-vms). With `disruption.outdated: Replace`, the operator
-[replaces them](concepts/vmnodepool.md#replacing-them) one at a time. To do it by hand, create a
-second VMNodePool and delete the first.
+[replaces them](concepts/vmnodepool.md#replacing-them) one at a time. To choose which ones
+and when, [name them](concepts/vmnodepool.md#replacing-one-vm).
 
 Before you upgrade Kubernetes, check that the operator is
 [tested with the new version](getting-started/installation.md#kubernetes-versions).

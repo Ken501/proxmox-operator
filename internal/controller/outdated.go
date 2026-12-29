@@ -36,11 +36,12 @@ func (p *pass) markOutdated(ctx context.Context) {
 	defer func() {
 		st.OutdatedVMs = 0
 		for _, i := range activeVMs(st.VMs) {
-			if len(st.VMs[i].Outdated) > 0 {
+			if isOld(&st.VMs[i]) {
 				st.OutdatedVMs++
 			}
 		}
 	}()
+	p.markRequested()
 	// A VM that is still being created isn't in p.vms until the next pass.
 	if p.cic == nil || p.problem != nil || p.deleting || len(p.vms) == 0 {
 		return
@@ -75,6 +76,7 @@ func (p *pass) markOutdated(ctx context.Context) {
 		}
 		values := descriptionValues(obs.cfg["description"])
 		hash, madeWith := values[v1alpha1.ConfigHashAnnotation], values[descHashKey]
+		asked := requested(e)
 		e.Outdated = nil
 		if hash != "" && (madeWith == "" || madeWith == keyID(key)) && !slices.Contains(hashes, hash) {
 			e.Outdated = append(e.Outdated, v1alpha1.OutdatedConfiguration)
@@ -84,6 +86,9 @@ func (p *pass) markOutdated(ctx context.Context) {
 		}
 		if other {
 			e.Outdated = append(e.Outdated, v1alpha1.OutdatedVersions)
+		}
+		if asked {
+			e.Outdated = append(e.Outdated, v1alpha1.OutdatedRequested)
 		}
 	}
 }
