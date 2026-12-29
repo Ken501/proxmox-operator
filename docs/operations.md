@@ -256,8 +256,8 @@ proxmox:
     - https://pve3.example.com:8006
 ```
 
-The operator checks the address it uses every 30 seconds, and after a request that got no
-answer. It goes on with the next one when the current one
+Before a request, the operator checks the address if the last check is more than 30 seconds ago, or
+if a request got no answer. It goes on with the next one when the current one
 
 - doesn't answer within 10 seconds, or answers with a server error,
 - or reaches less than half of the cluster's nodes. Such a node only knows how things were.
