@@ -319,21 +319,37 @@ placed by them:
 | `pvekit.dev/config-hash` | a hash of the configuration it was created with | `3f9a1c07be52` |
 | `pvekit.dev/created-by` | the version of the operator that created it | `v1.2.3` |
 
-Nodes of one pool with different hashes were built from different configurations: `vm` of the
-VMNodePool, or the template, storage, network, user, SSH keys, `userData` or
-`installGuestAgent` of the CloudInitConfig changed in between. `replicas`, `placement`, Proxmox
-tags and the ISO storage don't count. A template that was changed in place, with the same name
-and VMID, doesn't show. To list them:
-
-```bash
-kubectl get nodes -l pvekit.dev/vmnodepool=workers -o custom-columns='NAME:.metadata.name,CONFIG:.metadata.annotations.pvekit\.dev/config-hash,TEMPLATE:.metadata.annotations.pvekit\.dev/template'
-```
-
 The annotations appear right after a node has joined. The operator records
 the values in the VM's description in Proxmox when it creates the VM, so VMs of earlier versions
 don't have them. The hash is keyed with the
 [Secret `proxmox-operator-hash-key`](hostconfig.md#how-a-run-works): with a new key, new VMs get
 another hash for the same configuration.
+
+#### Outdated VMs
+
+A change of the configuration only reaches VMs that are created afterwards. The status says which
+VMs are older than it:
+
+```console
+$ kubectl get vmnodepools -o wide
+NAME      CONFIG   REPLICAS   VMS   READY   OUTDATED   AGE
+workers   ubuntu   3          3     3       2          12d
+```
+
+`status.vms[].outdated` has the reason:
+
+| Reason | What has changed |
+|---|---|
+| `Configuration` | `vm` or the sizes of the VMNodePool; or the template's name or VMID, the storage, network, user, SSH keys, `userData` or `installGuestAgent` of the CloudInitConfig |
+| `Template` | the template it was cloned from is gone, has another name now, or was built again by a [VMTemplate](vmtemplate.md) |
+
+- **Not counted:** `replicas`, `placement`, names, labels, taints, Proxmox tags and the ISO
+  storage. They don't make another VM.
+- **Not noticed:** a template that you changed in place, with the same name and VMID.
+- **Not known:** VMs of operator versions that didn't record it yet.
+
+The operator doesn't replace outdated VMs by itself. [Upgrades](../operations.md#upgrades)
+describes how to do it with a second VMNodePool.
 
 #### Everything known about a VM
 
@@ -352,6 +368,7 @@ Where to find each value, and whether you can use it in a name:
 | role | | label `node-role.kubernetes.io/<role>` | | with `kubernetes.role` |
 | template | | annotation `pvekit.dev/template` | | no |
 | configuration hash | | annotation `pvekit.dev/config-hash` | | no |
+| outdated, and why | | | `outdated` | when the configuration changes |
 | operator version that created it | | annotation `pvekit.dev/created-by` | | no |
 | phase, and why | | | `phase`, `message` | yes |
 | created, last started | | | `createdAt`, `startedAt` | `startedAt` |

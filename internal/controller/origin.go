@@ -36,6 +36,7 @@ func (p *pass) origin(ctx context.Context, tpl v1alpha1.TemplateRef, size vmSize
 		return origin
 	}
 	origin[v1alpha1.ConfigHashAnnotation] = configHash(key, p.nodePool, size, p.cic)
+	origin[descHashKey] = keyID(key)
 	return origin
 }
 

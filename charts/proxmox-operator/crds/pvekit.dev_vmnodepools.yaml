@@ -31,6 +31,10 @@ spec:
     - jsonPath: .status.readyReplicas
       name: Ready
       type: integer
+    - jsonPath: .status.outdatedVMs
+      name: Outdated
+      priority: 1
+      type: integer
     - jsonPath: .metadata.creationTimestamp
       name: Age
       type: date
@@ -578,6 +582,11 @@ spec:
                   for.
                 format: int64
                 type: integer
+              outdatedVMs:
+                description: OutdatedVMs is the number of VMs that were built from
+                  an older configuration or template.
+                format: int32
+                type: integer
               plannedVMs:
                 description: PlannedVMs are the VMs to create for pending pods, when
                   Scaling has Sizes.
@@ -753,6 +762,19 @@ spec:
                       description: NodeName is the name of the Kubernetes node the
                         VM registered as.
                       type: string
+                    outdated:
+                      description: |-
+                        Outdated is what has changed since the VM was built. A new VM would be another one: its
+                        `Configuration` or its `Template` differs. The operator leaves such VMs as they are.
+                      items:
+                        description: OutdatedReason is what a VM was built from that
+                          has changed since.
+                        enum:
+                        - Configuration
+                        - Template
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: set
                     phase:
                       description: Phase is where the VM is in its life.
                       enum:

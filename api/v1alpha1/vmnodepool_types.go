@@ -333,6 +333,17 @@ type DisruptionBudget struct {
 	Reasons []DisruptionReason `json:"reasons,omitempty"`
 }
 
+// OutdatedReason is what a VM was built from that has changed since.
+// +kubebuilder:validation:Enum=Configuration;Template
+type OutdatedReason string
+
+const (
+	// OutdatedConfiguration means the VMNodePool's `vm` or the CloudInitConfig changed.
+	OutdatedConfiguration OutdatedReason = "Configuration"
+	// OutdatedTemplate means new VMs are cloned from another template.
+	OutdatedTemplate OutdatedReason = "Template"
+)
+
 // VMPhase is where a VM is in its life.
 // +kubebuilder:validation:Enum=Creating;Starting;Joining;Ready;Deleting;Failed
 type VMPhase string
@@ -426,6 +437,12 @@ type VMStatus struct {
 	// +optional
 	UnderusedSince *metav1.Time `json:"underusedSince,omitempty"`
 
+	// Outdated is what has changed since the VM was built. A new VM would be another one: its
+	// `Configuration` or its `Template` differs. The operator leaves such VMs as they are.
+	// +listType=set
+	// +optional
+	Outdated []OutdatedReason `json:"outdated,omitempty"`
+
 	// Message explains the phase, for example why the VM failed.
 	// +optional
 	Message string `json:"message,omitempty"`
@@ -480,6 +497,10 @@ type VMNodePoolStatus struct {
 	// ReadyReplicas is the number of VMs in the Ready phase.
 	// +optional
 	ReadyReplicas int32 `json:"readyReplicas"`
+
+	// OutdatedVMs is the number of VMs that were built from an older configuration or template.
+	// +optional
+	OutdatedVMs int32 `json:"outdatedVMs,omitempty"`
 
 	// DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or
 	// more when pending pods needed them.
@@ -542,6 +563,7 @@ type VMNodePoolStatus struct {
 // +kubebuilder:printcolumn:name="Replicas",type=integer,JSONPath=`.spec.replicas`
 // +kubebuilder:printcolumn:name="VMs",type=integer,JSONPath=`.status.replicas`
 // +kubebuilder:printcolumn:name="Ready",type=integer,JSONPath=`.status.readyReplicas`
+// +kubebuilder:printcolumn:name="Outdated",type=integer,JSONPath=`.status.outdatedVMs`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 type VMNodePool struct {
 	metav1.TypeMeta   `json:",inline"`

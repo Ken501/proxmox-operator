@@ -69,6 +69,7 @@ The operator serves Prometheus metrics on the port `metrics` of its Service. Its
 | `proxmox_operator_resource_ready{kind,name,reason}` | 1 when the resource's `Ready` condition is True, else 0; `reason` is the condition's |
 | `proxmox_operator_vms{vmnodepool,phase}` | VMs by phase |
 | `proxmox_operator_vms_desired{vmnodepool}` | VMs the pool should have: `spec.replicas`, or more when pending pods needed them |
+| `proxmox_operator_vms_outdated{vmnodepool}` | VMs built from an [older configuration or template](concepts/vmnodepool.md#outdated-vms) |
 | `proxmox_operator_vms_cpu_cores{vmnodepool}`, `proxmox_operator_vms_memory_bytes{vmnodepool}` | what the VMs have in total |
 | `proxmox_operator_vm_created_timestamp_seconds{vmnodepool,vm,vmid,proxmox_node,phase}` | one series per VM: when it was created |
 | `proxmox_operator_vm_ready_seconds{vmnodepool}` | histogram: time from a VM's creation until it's Ready |
@@ -290,7 +291,8 @@ and apply the CRDs before the chart. An upgrade doesn't restart or change VMs.
 To update the *VMs*, for example to a newer template, change the CloudInitConfig and
 replace them: scale the VMNodePool up, move the work, and scale down. Scaling down removes
 the newest VMs first, so for a full replacement create a second VMNodePool and delete the
-first.
+first. `kubectl get vmnodepools -o wide` shows how many VMs are still
+[outdated](concepts/vmnodepool.md#outdated-vms).
 
 Before you upgrade Kubernetes, check that the operator is
 [tested with the new version](getting-started/installation.md#kubernetes-versions).
