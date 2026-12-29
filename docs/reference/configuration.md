@@ -139,7 +139,7 @@ The chart's ClusterRole lets the operator:
 | Resource | Verbs | Why |
 |---|---|---|
 | `cloudinitconfigs`, `hostconfigs` | get, list, watch | read them |
-| `vmnodepools` | get, list, watch, update, patch | read node pools, add and remove the `pvekit.dev/vms` finalizer |
+| `vmnodepools` | get, list, watch, update | read node pools, add and remove the `pvekit.dev/vms` finalizer |
 | `vmtemplates` | get, list, watch, update | read them, add and remove the `pvekit.dev/templates` finalizer |
 | `vmnodepools/finalizers`, `hostconfigs/finalizers`, `vmtemplates/finalizers` | update | the same, and owning Jobs, where the API server checks it |
 | `nodes` | get, list | whether a joined host's node is Ready, and the nodes of a pool's outdated VMs |
@@ -160,7 +160,7 @@ Roles add, in one namespace each:
 
 | Namespace | Resource | Verbs | Why |
 |---|---|---|---|
-| the operator's | `leases` | get, list, watch, create, update, patch, delete | leader election |
+| the operator's | `leases` | get, create, update | leader election |
 | the operator's | `jobs` | get, list, watch, create, delete | HostConfig runs |
 | the operator's | `pods` | list | each run's result |
 | the operator's | `secrets` | get, create, delete | SSH keys and variables; each run's files |
