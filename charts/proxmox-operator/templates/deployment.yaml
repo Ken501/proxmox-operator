@@ -98,6 +98,10 @@ spec:
                   fieldPath: metadata.namespace
             - name: PROXMOX_URL
               value: {{ $url | quote }}
+            {{- with .Values.proxmox.fallbackURLs }}
+            - name: PROXMOX_FALLBACK_URLS
+              value: {{ join "," . | quote }}
+            {{- end }}
             - name: PROXMOX_TOKEN_ID
               valueFrom:
                 secretKeyRef:

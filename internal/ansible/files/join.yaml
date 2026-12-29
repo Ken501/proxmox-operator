@@ -100,6 +100,14 @@
           ansible.builtin.shell: containerd config default | sed 's/SystemdCgroup = false/SystemdCgroup = true/' > /etc/containerd/config.toml
           changed_when: true
 
+        # Debian's containerd looks in a directory of its own. Kubernetes and the network add-ons
+        # of clusters use this one
+        - name: Let containerd find the network plugins
+          ansible.builtin.replace:
+            path: /etc/containerd/config.toml
+            regexp: '/usr/lib/cni\b'
+            replace: /opt/cni/bin
+
         - name: Create the directory for containerd's settings
           when: pvekit_proxy | length > 0
           ansible.builtin.file:

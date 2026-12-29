@@ -40,6 +40,8 @@ type ImageOptions struct {
 	Pool, Tags        string
 	// Storage for the disk, and Image, the volume with the disk image.
 	Storage, Image string
+	// CPUType is empty for the default of Proxmox.
+	CPUType string
 }
 
 // CreateVMFromImage starts creating a VM whose boot disk is a copy of a disk image, and returns
@@ -62,6 +64,7 @@ func (c *Client) CreateVMFromImage(ctx context.Context, node string, o ImageOpti
 		"serial0": {"socket"},
 		"vga":     {"serial0"},
 	}
+	setIf(params, "cpu", o.CPUType)
 	setIf(params, "description", o.Description)
 	setIf(params, "pool", o.Pool)
 	setIf(params, "tags", o.Tags)

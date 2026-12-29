@@ -24,7 +24,7 @@ setup-envtest) into `./bin` at pinned versions. `make help` lists the targets.
 | `hack/` | generator configuration |
 | `test/chart/` | the chart's Pod Security test |
 | `test/e2e/` | the end-to-end test against Proxmox |
-| `test/kind/` | the end-to-end test of HostConfig in kind |
+| `test/kind/` | the end-to-end test of HostConfig in kind; `HOST_BASE=mirror.gcr.io/library/debian:trixie` runs it with a Debian host instead of Ubuntu |
 | `website/` | builds the [documentation website](#the-documentation-website) from `docs/` |
 
 ## Changing the API
@@ -55,7 +55,8 @@ Tests run against a real kube-apiserver and etcd started by
 [envtest](https://book.kubebuilder.io/reference/envtest), so CRD validation, defaults and
 the status subresource behave as in a cluster. `test/chart` renders the Helm chart and
 creates its pod in a namespace that enforces the restricted Pod Security Standard,
-with default and custom UIDs; it needs `helm` on the `PATH`. Proxmox is replaced by a fake
+with default and custom UIDs; it needs `helm` on the `PATH`. The tests of `internal/controller` run
+in 4 groups side by side, each with an API server of its own; `TEST_GROUPS=8 make test` changes that. Proxmox is replaced by a fake
 (`fakeProxmox` in `internal/controller/fake_proxmox_test.go`); the client itself is tested
 against an `httptest` server.
 
