@@ -10,6 +10,8 @@ cd "$(dirname "$0")/../.."
 CLUSTER=pvekit-e2e
 NODE_IMAGE=${NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.1}
 ANSIBLE_IMAGE=${ANSIBLE_IMAGE:-mirror.gcr.io/alpine/ansible:2.22.1}
+# The distribution of the host, for example mirror.gcr.io/library/debian:trixie
+HOST_BASE=${HOST_BASE:-mirror.gcr.io/library/ubuntu:24.04}
 IMAGE=proxmox-operator:e2e
 HOST=e2e-host
 NS=proxmox-operator
@@ -49,7 +51,7 @@ trap cleanup EXIT
 
 step "Build the images"
 docker build -q -t $IMAGE .
-docker build -q -t $HOST:e2e test/kind
+docker build -q --build-arg BASE="$HOST_BASE" -t $HOST:e2e test/kind
 
 step "Create the cluster"
 kind create cluster --name $CLUSTER --image "$NODE_IMAGE" --kubeconfig "$work/kubeconfig" --wait 120s
@@ -136,7 +138,7 @@ sed "s/HOST_ADDRESS/$address/" test/kind/hostconfig.yaml | k apply -f -
 step "Wait for containerd on the host, then copy the cluster's network images"
 for _ in $(seq 180); do
   # Written after the join playbook's last restart of containerd
-  docker exec $HOST test -e /etc/apt/sources.list.d/kubernetes.list && break
+  docker exec $HOST test -e /etc/apt/keyrings/kubernetes-apt-keyring.asc && break
   sleep 2
 done
 images=$(docker exec $CP crictl images -o json | grep -oE '"[^"]*(kindnetd|kube-proxy|/pause):[^"]+"' | tr -d '"')
@@ -167,6 +169,12 @@ step "Check the results"
 [ "$(docker exec $HOST cat /etc/pvekit-e2e)" = "hello from a Secret" ]
 [ -z "$(k -n kube-system get secrets --field-selector type=bootstrap.kubernetes.io/token -l pvekit.dev/hostconfig -o name)" ]
 docker exec $HOST test ! -e /etc/kubernetes/pvekit-join.json
+
+step "Start a pod on the host"
+# With the pod network, which the operator's own pods don't show: they don't run there
+k run e2e-pod --image="$ANSIBLE_IMAGE" --image-pull-policy=IfNotPresent --overrides='{"spec":{"nodeName":"'$HOST'"}}' --command -- sleep 600
+k wait pod/e2e-pod --for=condition=Ready --timeout=180s
+k delete pod e2e-pod --now --wait=false
 
 step "Run it again: a joined host must be left alone"
 k annotate hostconfig e2e pvekit.dev/rerun=again

@@ -216,6 +216,23 @@ _Appears in:_
 | `Outdated` | DisruptionOutdated is the replacement of outdated VMs.<br /> |
 
 
+#### Failover
+
+
+
+Failover says when the VMs of a Proxmox node that is offline are replaced.
+
+
+
+_Appears in:_
+- [VMNodePoolSpec](#vmnodepoolspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `after` _string_ | After is how long a VM's Proxmox node must be offline, and its Kubernetes node not Ready, before<br />the VM is replaced. At least `1m`. | 10m | MaxLength: 20 <br />Pattern: `^([0-9]\{1,6\}(s\|m\|h))+$` <br />Optional: \{\} <br /> |
+| `maxNodes` _integer_ | MaxNodes is how many Proxmox nodes with VMs of the pool may be offline for their VMs to be<br />replaced. With more, the cause is probably the network, and the operator waits. | 1 | Maximum: 1000 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+
+
 #### Host
 
 
@@ -384,6 +401,23 @@ _Appears in:_
 | `message` _string_ | Message explains the state. |  | Optional: \{\} <br /> |
 
 
+#### ImageSources
+
+
+
+ImageSources are where containerd gets images from.
+
+
+
+_Appears in:_
+- [KubeadmJoin](#kubeadmjoin)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `pause` _string_ | Pause is the image of the container that keeps a pod's network, for example<br />`registry.example.com/pause:3.10.1`. The default is containerd's own, from registry.k8s.io. |  | MaxLength: 500 <br />Pattern: `^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$` <br />Optional: \{\} <br /> |
+| `mirrors` _[RegistryMirror](#registrymirror) array_ | Mirrors are asked first for the images of a registry. When a mirror doesn't have an image or<br />can't be reached, containerd asks the registry itself. |  | MaxItems: 50 <br />Optional: \{\} <br /> |
+
+
 #### JobSpec
 
 
@@ -433,8 +467,11 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `apiServerEndpoint` _string_ | APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.<br />When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`<br />namespace, which kubeadm creates. |  | Pattern: `^[^:/\s]+:[0-9]\{1,5\}$` <br />Optional: \{\} <br /> |
-| `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io. It supports Debian and Ubuntu. Set it to false when the image or a<br />playbook already provides them. | true | Optional: \{\} <br /> |
+| `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io or KubernetesPackages. It supports Debian and Ubuntu. Set it to false when the image or a<br />playbook already provides them. | true | Optional: \{\} <br /> |
 | `versions` _[NodeVersions](#nodeversions)_ | Versions are what InstallPackages installs. When unset, hosts get the newest patch of<br />the cluster's minor version, and the distribution's containerd. Hosts that joined<br />already keep theirs. |  | Optional: \{\} <br /> |
+| `kubernetesPackages` _[KubernetesPackages](#kubernetespackages)_ | KubernetesPackages is where InstallPackages gets kubeadm and kubelet from. The default<br />is the operator's, which is pkgs.k8s.io if nothing else was configured. |  | Optional: \{\} <br /> |
+| `proxy` _[Proxy](#proxy)_ | Proxy is the HTTP proxy through which InstallPackages downloads packages, and<br />containerd pulls images. The default is the operator's, which is none if nothing else was<br />configured. Hosts always reach the API server directly. |  | Optional: \{\} <br /> |
+| `images` _[ImageSources](#imagesources)_ | Images is where containerd gets images from, when InstallPackages installs it. The default is<br />the operator's, which is the registries in the images' names if nothing else was configured. |  | Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added<br />too. |  | Optional: \{\} <br /> |
 | `ignorePreflightErrors` _string array_ | IgnorePreflightErrors are kubeadm preflight checks whose errors become warnings. |  | Optional: \{\} <br /> |
 
@@ -472,6 +509,23 @@ _Appears in:_
 | `role` _string_ | Role is the nodes' role, which `kubectl get nodes` shows: `gpu` gives them the<br />label `node-role.kubernetes.io/gpu`. Defaults to `worker`; `""` gives them none.<br />Changing it changes the role of the nodes the pool has. `control-plane` and<br />`master` aren't allowed: they attract pods meant for control plane nodes. |  | MaxLength: 63 <br />Pattern: `^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$` <br />Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | Labels are added to every node. |  | Optional: \{\} <br /> |
 | `taints` _[Taint](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#taint-v1-core) array_ | Taints are added to every node. |  | Optional: \{\} <br /> |
+
+
+#### KubernetesPackages
+
+
+
+KubernetesPackages is an apt repository with the packages of Kubernetes.
+
+
+
+_Appears in:_
+- [KubeadmJoin](#kubeadmjoin)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `url` _string_ | URL of the repository, for example `https://mirror.example.com/kubernetes/\{minor\}/deb`.<br />`\{minor\}` stands for the cluster's minor version, such as `v1.36`. The hosts must<br />trust the server's certificate. |  | MaxLength: 500 <br />Pattern: `^https?://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?(/([a-zA-Z0-9._~:%+=-]\|\\{minor\\})*)*$` <br /> |
+| `key` _string_ | Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts<br />get it from `Release.key` in the repository and trust it. |  | MaxLength: 50000 <br />Pattern: `^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----` <br />Optional: \{\} <br /> |
 
 
 #### KubernetesVersions
@@ -602,10 +656,11 @@ _Appears in:_
 
 _Underlying type:_ _string_
 
-OutdatedReason is what a VM was built from that has changed since.
+OutdatedReason is what a VM was built from that has changed since, or why else it is to be
+replaced.
 
 _Validation:_
-- Enum: [Configuration Template Versions]
+- Enum: [Configuration Template Versions Requested]
 
 _Appears in:_
 - [VMStatus](#vmstatus)
@@ -615,6 +670,7 @@ _Appears in:_
 | `Configuration` | OutdatedConfiguration means the VMNodePool's `vm` or the CloudInitConfig changed.<br /> |
 | `Template` | OutdatedTemplate means new VMs are cloned from another template.<br /> |
 | `Versions` | OutdatedVersions means the Kubernetes node has other versions than the HostConfig's<br />`kubeadmJoin.versions`.<br /> |
+| `Requested` | OutdatedRequested means the VMNodePool's annotation `pvekit.dev/replace` names the VM.<br /> |
 
 
 #### Placement
@@ -725,6 +781,75 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `cores` _integer_ | Cores is the total number of CPU cores. |  |  |
 | `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is the total memory. |  |  |
+
+
+#### Proxy
+
+
+
+Proxy is an HTTP proxy.
+
+
+
+_Appears in:_
+- [KubeadmJoin](#kubeadmjoin)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `url` _string_ | URL of the proxy, for example `http://proxy.example.com:3128`. It is used for http and https.<br />A login belongs in LoginSecretRef. |  | MaxLength: 300 <br />Pattern: `^https?://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?/?$` <br /> |
+| `noProxy` _string array_ | NoProxy are names, domains (`.example.com`), IP addresses and networks (`192.0.2.0/24`) that hosts<br />reach directly. The API server is always one of them. apt only knows names and addresses. |  | MaxItems: 100 <br />items:MaxLength: 253 <br />items:Pattern: `^[a-zA-Z0-9.:/-]+$` <br />Optional: \{\} <br /> |
+| `loginSecretRef` _[ProxyLoginReference](#proxyloginreference)_ | LoginSecretRef is a Secret in the operator's namespace with the keys `username` and `password`,<br />for a proxy that needs a login. |  | Optional: \{\} <br /> |
+
+
+#### ProxyLoginReference
+
+
+
+ProxyLoginReference names the Secret with a proxy's login.
+
+
+
+_Appears in:_
+- [Proxy](#proxy)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name of the Secret. |  | MinLength: 1 <br /> |
+
+
+#### RegistryMirror
+
+
+
+RegistryMirror is a server that has the images of a registry.
+
+
+
+_Appears in:_
+- [ImageSources](#imagesources)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `registry` _string_ | Registry as it is in the images' names, for example `registry.k8s.io` or `docker.io`. `*` is<br />every registry without a mirror of its own. |  | MaxLength: 253 <br />Pattern: `^(\*\|[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]\{1,5\})?)$` <br /> |
+| `url` _string_ | URL of the mirror, for example `https://mirror.example.com`. With a path, it is the complete<br />address of the registry's API, for example `https://mirror.example.com/v2/k8s`. |  | MaxLength: 500 <br />Pattern: `^https?://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?(/[a-zA-Z0-9._~-]+)*/?$` <br /> |
+| `ca` _string_ | CA is the certificate (PEM) of the authority that signed the mirror's certificate, when the hosts<br />don't trust it already. |  | MaxLength: 50000 <br />Pattern: `^\s*-----BEGIN CERTIFICATE-----` <br />Optional: \{\} <br /> |
+
+
+#### Repair
+
+
+
+Repair says when unhealthy VMs are repaired.
+
+
+
+_Appears in:_
+- [VMNodePoolSpec](#vmnodepoolspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `after` _string_ | After is how long a VM must be unhealthy before it is restarted, and how long that may<br />take to help before the VM is replaced. At least `1m`. | 10m | MaxLength: 20 <br />Pattern: `^([0-9]\{1,6\}(s\|m\|h))+$` <br />Optional: \{\} <br /> |
+| `maxUnhealthy` _string_ | MaxUnhealthy is how many VMs may be unhealthy at the same time for one to be repaired: a<br />number, or a percentage of the pool's VMs, rounded up. With more, the cause is probably<br />something else, such as the network, and the operator repairs none. | 40% | Pattern: `^([0-9]\{1,5\}\|[0-9]\{1,2\}%\|100%)$` <br />Optional: \{\} <br /> |
 
 
 #### SSHKeyReference
@@ -913,7 +1038,9 @@ _Appears in:_
 | `vm` _[VMSpec](#vmspec)_ | VM is the size of every VM in the pool. |  |  |
 | `placement` _[Placement](#placement)_ | Placement chooses the Proxmox nodes the VMs run on. |  | Optional: \{\} <br /> |
 | `kubernetes` _[KubernetesNode](#kubernetesnode)_ | Kubernetes sets the labels and taints of the nodes the VMs register as. It<br />only applies when the CloudInitConfig joins VMs to Kubernetes. |  | Optional: \{\} <br /> |
-| `disruption` _[Disruption](#disruption)_ | Disruption controls when the operator removes VMs that aren't needed.<br />Planned: it has no effect yet. | \{  \} | Optional: \{\} <br /> |
+| `disruption` _[Disruption](#disruption)_ | Disruption controls when the operator removes VMs that aren't needed, and what happens to<br />outdated ones. | \{  \} | Optional: \{\} <br /> |
+| `repair` _[Repair](#repair)_ | Repair restarts VMs that stay unhealthy, and replaces them when that doesn't help. A VM is<br />unhealthy while its Kubernetes node isn't Ready, or when it failed and has no node. Without<br />this field, the operator only reports them. |  | Optional: \{\} <br /> |
+| `failover` _[Failover](#failover)_ | Failover replaces the VMs of a Proxmox node that is offline with new ones on other nodes. The old<br />VMs are deleted when their node is back. Without this field, the pool waits for the node. |  | Optional: \{\} <br /> |
 
 
 #### VMNodePoolStatus
@@ -941,7 +1068,7 @@ _Appears in:_
 | `sizeOffers` _[NodeOffer](#nodeoffer) array_ | SizeOffers are the same for the VMs of Scaling's Sizes. |  | Optional: \{\} <br /> |
 | `createFailures` _[CreateFailures](#createfailures)_ | CreateFailures exists with Scaling, from a VM that couldn't be created until one is<br />Ready or the spec changes. |  | Optional: \{\} <br /> |
 | `vms` _[VMStatus](#vmstatus) array_ | VMs are the pool's VMs. |  | Optional: \{\} <br /> |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does, `OutOfRoom` that no Proxmox node can take another VM, and<br />`ReplacingOutdated` how far the replacement of outdated VMs is. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does, `OutOfRoom` that no Proxmox node can take another VM,<br />`ReplacingOutdated` how far the replacement of outdated VMs is, and `RepairingVMs`<br />what is done about unhealthy ones. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
 
 
@@ -1026,6 +1153,7 @@ _Appears in:_
 | `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is how much memory the VM has in Proxmox, once it is configured. |  | Optional: \{\} <br /> |
 | `phase` _[VMPhase](#vmphase)_ | Phase is where the VM is in its life. |  | Enum: [Creating Starting Joining Ready Deleting Failed] <br /> |
 | `addresses` _string array_ | Addresses are the IP addresses of the VM's first network interface, as its<br />QEMU guest agent reports them: IPv4 first, without loopback and link-local<br />addresses. |  | Optional: \{\} <br /> |
+| `takenAddress` _string_ | TakenAddress is an address that the VM got although the cluster already used it. The VM is<br />kept off, and replaced later. |  | Optional: \{\} <br /> |
 | `hostKeys` _string array_ | HostKeys are the VM's public SSH host keys, as its QEMU guest agent reports them.<br />HostConfigs only accept these. |  | Optional: \{\} <br /> |
 | `hostKeysMessage` _string_ | HostKeysMessage says why the VM's SSH host keys can't be known. HostConfigs then<br />accept any key from it. |  | Optional: \{\} <br /> |
 | `nodeName` _string_ | NodeName is the name of the Kubernetes node the VM registered as. |  | Optional: \{\} <br /> |
@@ -1034,7 +1162,10 @@ _Appears in:_
 | `drainStartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | DrainStartedAt is when the operator began to drain the VM's Kubernetes node. |  | Optional: \{\} <br /> |
 | `emptySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | EmptySince is since when the VM's Kubernetes node has run nothing but DaemonSet pods,<br />in pools whose empty nodes are removed. |  | Optional: \{\} <br /> |
 | `underusedSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnderusedSince is since when all pods on the VM's Kubernetes node have had room on other<br />nodes, in pools whose underused nodes are removed. |  | Optional: \{\} <br /> |
-| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. Disruption.Outdated says what happens to it. |  | Enum: [Configuration Template Versions] <br />Optional: \{\} <br /> |
+| `lostSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | LostSince is since when the VM's Proxmox node has been offline and its Kubernetes node not<br />Ready, in pools with Failover. |  | Optional: \{\} <br /> |
+| `unhealthySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnhealthySince is since when the VM has been unhealthy, in pools with Repair. |  | Optional: \{\} <br /> |
+| `restartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | RestartedAt is when the operator last restarted the VM because it was unhealthy. It is<br />forgotten when the VM has been well an hour later. |  | Optional: \{\} <br /> |
+| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. Disruption.Outdated says what happens to it.<br />A VM that is `Requested` is replaced in any case. |  | Enum: [Configuration Template Versions Requested] <br />Optional: \{\} <br /> |
 | `message` _string_ | Message explains the phase, for example why the VM failed. |  | Optional: \{\} <br /> |
 
 

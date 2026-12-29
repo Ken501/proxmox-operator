@@ -57,9 +57,13 @@ func main() {
 		ansibleImage   string
 		scheduling     string
 		jobPodJSON     string
+		packagesJSON   string
+		proxyJSON      string
+		imagesJSON     string
 		labelNodes     bool
 		scaleForPods   bool
 		buildTemplates bool
+		checkAddresses bool
 		notifyType     string
 		notifyEvents   string
 		notifyFormat   string
@@ -72,6 +76,7 @@ func main() {
 	flag.DurationVar(&resyncPeriod, "proxmox-resync-period", 5*time.Minute, "How often objects are checked against Proxmox again when nothing changed in Kubernetes.")
 	flag.BoolVar(&labelNodes, "label-nodes", true, "Keep the labels and annotations of the VMs' Kubernetes nodes up to date.")
 	flag.BoolVar(&scaleForPods, "scale-for-pending-pods", false, "Let VMNodePools with scaling.pendingPods add VMs for pods that can't be scheduled. The operator then reads the pods of all namespaces.")
+	flag.BoolVar(&checkAddresses, "check-addresses", false, "Power off new VMs that get an address which a LoadBalancer Service or another node already has. The operator then lists the Services of all namespaces.")
 	flag.BoolVar(&buildTemplates, "build-templates", false, "Build Proxmox VM templates from the cloud images in VMTemplates.")
 	flag.DurationVar(&drainTimeout, "drain-timeout", controller.DefaultDrainTimeout, "How long the pods of a VM's Kubernetes node may take to leave before the VM is deleted. 0 neither drains nor deletes nodes.")
 	flag.DurationVar(&readyTimeout, "vm-ready-timeout", controller.DefaultVMReadyTimeout, "How long a new VM may take to report an address before it counts as failed.")
@@ -82,6 +87,9 @@ func main() {
 	flag.StringVar(&ownSecrets, "own-secrets", "", "Secrets that the operator itself runs with, separated by commas. HostConfigs can't use them.")
 	flag.StringVar(&ansibleImage, "ansible-image", "docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15", "Ansible image that configures the hosts of HostConfigs.")
 	flag.StringVar(&jobPodJSON, "job-pod", "{}", "Settings of the pods of HostConfig Jobs: a JSON object with imagePullPolicy, imagePullSecrets, resources and allowedImages.")
+	flag.StringVar(&packagesJSON, "kubernetes-packages", "{}", "Where hosts install Kubernetes from when their HostConfig doesn't say: a JSON object with the url of an apt repository and its public key. The default is pkgs.k8s.io.")
+	flag.StringVar(&proxyJSON, "proxy", "{}", "HTTP proxy that hosts install packages and pull images through when their HostConfig doesn't say: a JSON object with its url, noProxy and loginSecretRef.")
+	flag.StringVar(&imagesJSON, "images", "{}", "Where containerd on hosts gets images from when their HostConfig doesn't say: a JSON object with the pause image and the mirrors of registries.")
 	flag.StringVar(&scheduling, "job-scheduling", "{}", "Where HostConfig Jobs may run: a JSON object with the nodeSelector and tolerations of their pods.")
 	flag.DurationVar(&checkVersions, "kubernetes-version-check-interval", 0, "How often to look for new patch versions of Kubernetes on pkgs.k8s.io, for HostConfigs with versions.kubernetes: Latest. 0 never does.")
 	flag.StringVar(&notifyType, "notifications-type", "discord", "Service of the webhook in $NOTIFICATIONS_WEBHOOK_URL: notifier.")
@@ -139,6 +147,21 @@ func main() {
 		log.Error(err, "invalid --job-pod: see hostConfigs in the Helm values")
 		os.Exit(1)
 	}
+	kubernetesPackages, err := controller.ParsePackages(packagesJSON)
+	if err != nil {
+		log.Error(err, "invalid --kubernetes-packages: see hostConfigs.kubernetesPackages in the Helm values")
+		os.Exit(1)
+	}
+	proxy, err := controller.ParseProxy(proxyJSON)
+	if err != nil {
+		log.Error(err, "invalid --proxy: see hostConfigs.proxy in the Helm values")
+		os.Exit(1)
+	}
+	images, err := controller.ParseImages(imagesJSON)
+	if err != nil {
+		log.Error(err, "invalid --images: see hostConfigs.images in the Helm values")
+		os.Exit(1)
+	}
 	restCfg := ctrl.GetConfigOrDie()
 	restCfg.WarningHandlerWithContext = debugWarnings{}
 	mgr, err := ctrl.NewManager(restCfg, ctrl.Options{
@@ -146,7 +169,7 @@ func main() {
 		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
 			&batchv1.Job{}: {Namespaces: map[string]cache.Config{namespace: {}}},
 			// Only read with --scale-for-pending-pods, and then only pods without a node.
-			&corev1.Pod{}: {Field: fields.OneTermEqualSelector("spec.nodeName", ""), Transform: cache.TransformStripManagedFields()},
+			&corev1.Pod{}: {Field: fields.OneTermEqualSelector("spec.nodeName", ""), Transform: controller.SlimPod},
 		}},
 		Logger:                 quietHandover(ctx, ctrl.Log),
 		Scheme:                 scheme,
@@ -230,6 +253,7 @@ func main() {
 		DrainTimeout:   drainTimeout,
 		LabelNodes:     labelNodes,
 		ScaleForPods:   scaleForPods,
+		CheckAddresses: checkAddresses,
 		Namespace:      namespace,
 		Version:        version,
 		ServerVersion:  serverVersion,
@@ -281,6 +305,9 @@ func main() {
 		OwnSecrets:         strings.FieldsFunc(ownSecrets, func(r rune) bool { return r == ',' }),
 		ServerVersion:      serverVersion,
 		KubernetesVersions: kubernetesVersions,
+		KubernetesPackages: kubernetesPackages,
+		Proxy:              proxy,
+		Images:             images,
 		CheckInterval:      checkVersions,
 		ResyncPeriod:       resyncPeriod,
 	}).SetupWithManager(mgr); err != nil {

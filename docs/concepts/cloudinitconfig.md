@@ -88,7 +88,8 @@ storage (NFS, CephFS) for the ISOs if you migrate VMs.
 The VM's first network interface, `net0`. It replaces the template's `net0`, with a
 new MAC address, and gets its address from your DHCP server. The operator reads the address from the QEMU
 guest agent, and follows it when it changes. Keep the DHCP range apart from every static address, such as
-those of the control plane.
+those of the control plane and of `LoadBalancer` Services. The operator can
+[notice when that went wrong](vmnodepool.md#addresses-that-are-taken).
 
 | Field | Default | Meaning |
 |---|---|---|

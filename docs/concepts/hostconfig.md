@@ -168,6 +168,9 @@ after the playbooks. See [Joining the cluster](#joining-the-cluster).
 | `apiServerEndpoint` | from `kube-public/cluster-info` | `host:port` of the API server the hosts join |
 | `installPackages` | `true` | prepare the host and install containerd, kubeadm and kubelet (Debian and Ubuntu) |
 | `versions` | none | [which versions](#versions) `installPackages` installs |
+| `kubernetesPackages` | `pkgs.k8s.io` | [where](#kubernetespackages) `installPackages` gets kubeadm and kubelet from |
+| `images` | the registries | [mirrors](#images) for the images that containerd pulls, and the `pause` image |
+| `proxy` | none | [HTTP proxy](#proxy) for the downloads of `installPackages` and the images that containerd pulls |
 | `labels` | none | labels of the nodes |
 | `ignorePreflightErrors` | none | kubeadm preflight checks that only warn |
 
@@ -230,6 +233,102 @@ when the operator last looked, and why that failed:
 kubectl get hostconfig workers -o jsonpath='{.status.kubernetesVersions}'
 ```
 
+#### `kubernetesPackages`
+
+Hosts get kubeadm and kubelet from the Kubernetes project's server, `pkgs.k8s.io`. If they can't reach it, or may only
+use your own package server, name another apt repository with these packages:
+
+```yaml
+kubeadmJoin:
+  kubernetesPackages:
+    url: https://mirror.example.com/kubernetes/{minor}/deb
+    key: |
+      -----BEGIN PGP PUBLIC KEY BLOCK-----
+      ...
+      -----END PGP PUBLIC KEY BLOCK-----
+```
+
+- `url` is the directory with the files `Packages` and `InRelease`. `{minor}` stands for the cluster's minor version, such as
+  `v1.36`, so that it stays right after an upgrade. Without `{minor}`, change the URL when you upgrade the
+  cluster to another minor version.
+- `key` is the public key that the repository is signed with. A mirror that copies `pkgs.k8s.io` unchanged keeps its
+  signature, whose key is `https://pkgs.k8s.io/core:/stable:/v1.36/deb/Release.key`. Without `key`, hosts get it from
+  `Release.key` in the repository. They then trust whoever runs that server, so give the key if you can. With `http://` you must.
+- The hosts must trust the server's certificate. For a CA of your own, add it to the image, or with
+  [`files`](#files) and a playbook, which both run before the host joins.
+- Logins in the URL aren't supported.
+- `versions.kubernetes: Latest` still looks for versions on `pkgs.k8s.io`. Raise `minAge` if your mirror gets them later.
+
+To use it for all HostConfigs, set the Helm value
+[`hostConfigs.kubernetesPackages`](../reference/configuration.md#helm-values). A HostConfig's own setting replaces it as
+a whole. Only hosts that join afterwards use it.
+
+Only the Kubernetes packages come from there. containerd comes from the distribution's servers, as the host's apt is
+configured.
+
+#### `images`
+
+containerd gets images from the registry in their name. To use your own servers instead:
+
+```yaml
+kubeadmJoin:
+  images:
+    pause: registry.k8s.io/pause:3.10.1
+    mirrors:
+      - registry: registry.k8s.io
+        url: https://mirror.example.com
+        ca: |
+          -----BEGIN CERTIFICATE-----
+          ...
+          -----END CERTIFICATE-----
+      - registry: docker.io
+        url: https://registry.example.com/v2/docker-hub
+      - registry: "*"
+        url: https://mirror.example.com
+```
+
+- `registry` is the registry as in the images' names. `*` is every registry without an entry of its own.
+- `url` is a server with these images under the same names. If it has a path, it is the complete address of the registry's API and must
+  include `/v2`, as for registries that keep each mirror in a project.
+- `ca` is the certificate of the authority that signed the mirror's certificate, if the hosts don't trust it already.
+- When a mirror doesn't have an image or doesn't answer, containerd asks the registry itself. To prevent that, block the
+  registry in your network.
+- `pause` is the image of the container that keeps a pod's network. Without it, containerd uses its own default, which it gets through
+  the mirror of `registry.k8s.io`.
+- Mirrors that need a login aren't supported.
+
+To use them for all HostConfigs, set the Helm values under [`hostConfigs.images`](../reference/configuration.md#helm-values). A
+HostConfig's own `images` replaces them as a whole. Only hosts that join afterwards use them.
+
+Without internet access, hosts also need the Kubernetes packages from [`kubernetesPackages`](#kubernetespackages), and an apt
+mirror for the distribution's own packages, which you set in the VM template.
+
+#### `proxy`
+
+For hosts that only reach the internet through an HTTP proxy:
+
+```yaml
+kubeadmJoin:
+  proxy:
+    url: http://proxy.example.com:3128
+    noProxy: [registry.example.com, .internal.example.com, 192.0.2.0/24]
+    loginSecretRef:
+      name: proxy-login
+```
+
+- apt, the download of the package key and containerd use it, for `http` and `https`. The settings stay on the host, so that later
+  updates and image pulls work too.
+- `noProxy` are names, domains, IP addresses and networks that hosts reach directly. The API server and the host itself always are.
+  apt only knows names and IPv4 addresses, so list a package mirror by its name.
+- `loginSecretRef` is a Secret in the operator's namespace with the keys `username` and `password`. On the hosts, only
+  root can read the files with the login. Don't put a login in `url`; the API refuses it.
+- `kubeadm join`, the kubelet and your playbooks don't use the proxy. Neither do pods: they need settings of their own.
+
+To use a proxy for all HostConfigs, set the Helm value [`hostConfigs.proxy`](../reference/configuration.md#helm-values). A
+HostConfig's own `proxy` replaces it as a whole. Only hosts that join afterwards use it: joined hosts keep what they have,
+also when the login changes.
+
+The operator itself doesn't use this proxy.
 ### `job`
 
 `job.image` is the Ansible image for this HostConfig, instead of the Helm value
@@ -251,6 +350,11 @@ job:
 ### `timeout`
 
 Default `30m`. The limit for one run, including its retries.
+
+A run configures up to 40 hosts, 20 at a time. More hosts wait for the next run. Ansible
+finishes each task on all of them before it starts the next, so one slow host holds up the
+others. When a run reaches the limit, all its hosts count as failed and are tried again after 10
+minutes; raise `timeout` if your playbooks take long on many hosts.
 
 ## How a run works
 
@@ -304,7 +408,7 @@ With `kubeadmJoin`, for each run the operator:
    deletes it when the run ends;
 3. with `installPackages`, turns swap off, loads the kernel modules, sets the sysctls,
    and installs containerd and the cluster's minor version of kubeadm and kubelet from
-   `pkgs.k8s.io`;
+   `pkgs.k8s.io` or [your mirror](#kubernetespackages);
 4. runs `kubeadm join`, pinning the cluster's CA. A host that has
    `/etc/kubernetes/kubelet.conf` already joined and is left alone;
 5. waits for the Kubernetes node with the host's name to be Ready.

@@ -76,6 +76,13 @@ type HostConfigReconciler struct {
 	Scheduling JobScheduling
 	// JobPod is how the Jobs get their image, and what they may use.
 	JobPod JobPod
+	// KubernetesPackages is where hosts install Kubernetes from when their HostConfig doesn't say;
+	// nil for the Kubernetes project's server.
+	KubernetesPackages *v1alpha1.KubernetesPackages
+	// Proxy is what hosts install packages through when their HostConfig doesn't say; nil for none.
+	Proxy *v1alpha1.Proxy
+	// Images is where hosts get images from when their HostConfig doesn't say; nil for the registries.
+	Images *v1alpha1.ImageSources
 	// ServerVersion returns the API server's version, for example v1.36.0.
 	ServerVersion func() (string, error)
 	// KubernetesVersions finds the versions for `versions.kubernetes: Latest`. Without it, the
@@ -170,6 +177,8 @@ type inputs struct {
 	hash      string
 	// oldHash is what releases before the hash had a key recorded for this configuration.
 	oldHash string
+	// proxy is the URL, with its login, that the hosts install packages through; empty for none.
+	proxy string
 }
 
 // current reports whether hash is the one of this configuration.
@@ -316,6 +325,10 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 	}
 
 	if _, err := r.secretKey(ctx, hc.Spec.SSH.PrivateKeySecretRef.Name, sshKeyOf(hc)); err != nil {
+		return nil, err
+	}
+	var err error
+	if in.proxy, err = r.proxyURL(ctx, r.proxyOf(hc)); err != nil {
 		return nil, err
 	}
 	var config bytes.Buffer

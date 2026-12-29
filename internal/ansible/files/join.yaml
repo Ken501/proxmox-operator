@@ -49,6 +49,37 @@
           ansible.builtin.command: sysctl -p /etc/sysctl.d/99-pvekit-kubernetes.conf
           changed_when: false
 
+        # Without a proxy, settings that an earlier run left would stop apt here
+        - name: Remove the proxy of an earlier run
+          when: pvekit_proxy | length == 0
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /etc/apt/apt.conf.d/95pvekit-proxy
+            - /etc/systemd/system/containerd.service.d/pvekit-proxy.conf
+            - /etc/containerd/pvekit-proxy.env
+
+        - name: Set the proxy of apt
+          when: pvekit_proxy | length > 0
+          ansible.builtin.copy:
+            dest: /etc/apt/apt.conf.d/95pvekit-proxy
+            content: |
+              Acquire::http::Proxy "{{ pvekit_proxy }}";
+              Acquire::https::Proxy "{{ pvekit_proxy }}";
+              {% for host in pvekit_apt_direct %}
+              Acquire::http::Proxy::{{ host }} "DIRECT";
+              Acquire::https::Proxy::{{ host }} "DIRECT";
+              {% endfor %}
+            mode: "0600"
+          no_log: true
+
+        # One that doesn't work, from the template or an earlier run, would stop apt here
+        - name: Remove an old source of the Kubernetes packages
+          ansible.builtin.file:
+            path: /etc/apt/sources.list.d/kubernetes.list
+            state: absent
+
         - name: Install containerd
           ansible.builtin.apt:
             name: "{{ pvekit_containerd }}"
@@ -69,11 +100,99 @@
           ansible.builtin.shell: containerd config default | sed 's/SystemdCgroup = false/SystemdCgroup = true/' > /etc/containerd/config.toml
           changed_when: true
 
+        # Debian's containerd looks in a directory of its own. Kubernetes and the network add-ons
+        # of clusters use this one
+        - name: Let containerd find the network plugins
+          ansible.builtin.replace:
+            path: /etc/containerd/config.toml
+            regexp: '/usr/lib/cni\b'
+            replace: /opt/cni/bin
+
+        # The setting is called sandbox_image before containerd 2, and sandbox since
+        - name: Set the pause image
+          when: pvekit_pause | length > 0
+          ansible.builtin.replace:
+            path: /etc/containerd/config.toml
+            regexp: '^(\s*sandbox(_image)? = ).*$'
+            replace: '\g<1>"{{ pvekit_pause }}"'
+
+        - name: Check the pause image
+          when: pvekit_pause | length > 0
+          ansible.builtin.command: grep -F -- "{{ pvekit_pause }}" /etc/containerd/config.toml
+          changed_when: false
+
+        # Before containerd 2, it doesn't look for mirrors by default
+        - name: Let containerd look for mirrors
+          when: pvekit_mirrors | length > 0
+          ansible.builtin.replace:
+            path: /etc/containerd/config.toml
+            regexp: '(\.registry\]\n\s*config_path = ).*'
+            replace: '\g<1>"/etc/containerd/certs.d"'
+          register: pvekit_mirrors_set
+          failed_when: pvekit_mirrors_set is not changed
+
+        - name: Create the directories of the mirrors
+          ansible.builtin.file:
+            path: "{{ item.dir }}"
+            state: directory
+            mode: "0755"
+          loop: "{{ pvekit_mirrors }}"
+          loop_control:
+            label: "{{ item.dir }}"
+
+        - name: Copy the certificates of the mirrors
+          when: item.ca | length > 0
+          ansible.builtin.copy:
+            dest: "{{ item.dir }}/ca.crt"
+            content: "{{ item.ca }}"
+            mode: "0644"
+          loop: "{{ pvekit_mirrors }}"
+          loop_control:
+            label: "{{ item.dir }}"
+
+        - name: Set the mirrors
+          ansible.builtin.copy:
+            dest: "{{ item.dir }}/hosts.toml"
+            content: "{{ item.hosts }}"
+            mode: "0644"
+          loop: "{{ pvekit_mirrors }}"
+          loop_control:
+            label: "{{ item.dir }}"
+
+        - name: Create the directory for containerd's settings
+          when: pvekit_proxy | length > 0
+          ansible.builtin.file:
+            path: /etc/systemd/system/containerd.service.d
+            state: directory
+            mode: "0755"
+
+        # In a file of its own: systemd shows everyone what is in a unit
+        - name: Set the proxy of containerd
+          when: pvekit_proxy | length > 0
+          ansible.builtin.copy:
+            dest: /etc/containerd/pvekit-proxy.env
+            content: |
+              HTTP_PROXY={{ pvekit_proxy }}
+              HTTPS_PROXY={{ pvekit_proxy }}
+              NO_PROXY={{ pvekit_no_proxy }}
+            mode: "0600"
+          no_log: true
+
+        - name: Let containerd read it
+          when: pvekit_proxy | length > 0
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/containerd.service.d/pvekit-proxy.conf
+            content: |
+              [Service]
+              EnvironmentFile=/etc/containerd/pvekit-proxy.env
+            mode: "0644"
+
         - name: Restart containerd
           ansible.builtin.systemd_service:
             name: containerd
             state: restarted
             enabled: true
+            daemon_reload: true
 
         - name: Create the keyring directory
           ansible.builtin.file:
@@ -81,16 +200,25 @@
             state: directory
             mode: "0755"
 
-        - name: Add the Kubernetes package key
+        - name: Add the given Kubernetes package key
+          when: pvekit_packages_key | length > 0
+          ansible.builtin.copy:
+            dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
+            content: "{{ pvekit_packages_key }}"
+            mode: "0644"
+
+        - name: Get the Kubernetes package key
+          when: pvekit_packages_key | length == 0
           ansible.builtin.get_url:
-            url: "https://pkgs.k8s.io/core:/stable:/{{ pvekit_kubernetes_minor }}/deb/Release.key"
+            url: "{{ pvekit_packages_url }}/Release.key"
             dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
             mode: "0644"
+          environment: "{{ {'http_proxy': pvekit_proxy, 'https_proxy': pvekit_proxy, 'no_proxy': pvekit_no_proxy} if pvekit_proxy else {} }}"
 
         - name: Add the Kubernetes packages
           ansible.builtin.copy:
             dest: /etc/apt/sources.list.d/kubernetes.list
-            content: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.asc] https://pkgs.k8s.io/core:/stable:/{{ pvekit_kubernetes_minor }}/deb/ /\n"
+            content: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.asc] {{ pvekit_packages_url }}/ /\n"
             mode: "0644"
 
         - name: Install kubeadm and kubelet

@@ -68,6 +68,15 @@ func TestPodMeetsRestrictedPodSecurity(t *testing.T) {
 				if slices.ContainsFunc(spec.Containers[0].Args, func(a string) bool { return strings.HasPrefix(a, "--kubernetes-version") }) {
 					t.Errorf("args = %v, want no request to the internet by default", spec.Containers[0].Args)
 				}
+				if slices.ContainsFunc(spec.Containers[0].Args, func(a string) bool { return strings.HasPrefix(a, "--kubernetes-packages") }) {
+					t.Errorf("args = %v, want no package repository by default", spec.Containers[0].Args)
+				}
+				if slices.ContainsFunc(spec.Containers[0].Args, func(a string) bool { return strings.HasPrefix(a, "--proxy=") }) {
+					t.Errorf("args = %v, want no proxy by default", spec.Containers[0].Args)
+				}
+				if slices.ContainsFunc(spec.Containers[0].Args, func(a string) bool { return strings.HasPrefix(a, "--images=") }) {
+					t.Errorf("args = %v, want no mirrors by default", spec.Containers[0].Args)
+				}
 				if spec.HostNetwork || spec.HostPID || spec.HostIPC || *spec.EnableServiceLinks || !*spec.AutomountServiceAccountToken {
 					t.Errorf("host access or token: %+v", spec)
 				}
@@ -100,6 +109,33 @@ func TestPodMeetsRestrictedPodSecurity(t *testing.T) {
 			check: func(t *testing.T, spec corev1.PodSpec) {
 				if sc := spec.SecurityContext; sc.RunAsUser != nil || sc.RunAsGroup != nil || sc.FSGroup != nil || !*sc.RunAsNonRoot {
 					t.Errorf("pod security context = %+v, want no IDs and runAsNonRoot", sc)
+				}
+			},
+		},
+		{
+			name: "another package repository",
+			set:  []string{"hostConfigs.kubernetesPackages.url=https://mirror.example.com/{minor}/deb", "hostConfigs.kubernetesPackages.key=one\ntwo"},
+			check: func(t *testing.T, spec corev1.PodSpec) {
+				if want := `--kubernetes-packages={"key":"one\ntwo","url":"https://mirror.example.com/{minor}/deb"}`; !slices.Contains(spec.Containers[0].Args, want) {
+					t.Errorf("args = %v, want %s", spec.Containers[0].Args, want)
+				}
+			},
+		},
+		{
+			name: "a proxy for the hosts",
+			set:  []string{"hostConfigs.proxy.url=http://proxy.example.com:3128", "hostConfigs.proxy.noProxy={.example.com}", "hostConfigs.proxy.loginSecretName=login"},
+			check: func(t *testing.T, spec corev1.PodSpec) {
+				if want := `--proxy={"loginSecretRef":{"name":"login"},"noProxy":[".example.com"],"url":"http://proxy.example.com:3128"}`; !slices.Contains(spec.Containers[0].Args, want) {
+					t.Errorf("args = %v, want %s", spec.Containers[0].Args, want)
+				}
+			},
+		},
+		{
+			name: "mirrors for images",
+			set:  []string{"hostConfigs.images.pause=a/pause:1", "hostConfigs.images.mirrors[0].registry=*", "hostConfigs.images.mirrors[0].url=https://mirror.example.com"},
+			check: func(t *testing.T, spec corev1.PodSpec) {
+				if want := `--images={"mirrors":[{"registry":"*","url":"https://mirror.example.com"}],"pause":"a/pause:1"}`; !slices.Contains(spec.Containers[0].Args, want) {
+					t.Errorf("args = %v, want %s", spec.Containers[0].Args, want)
 				}
 			},
 		},

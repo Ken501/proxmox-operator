@@ -87,6 +87,38 @@ hostConfigs:
   # keeps its bootstrap tokens. Set it to false when you don't join nodes, to take away that
   # permission.
   kubeadmJoin: true
+  # Where hosts that join get the Kubernetes packages from, unless their HostConfig says
+  # otherwise. The default is the Kubernetes project's server, pkgs.k8s.io.
+  kubernetesPackages:
+    # -- URL of another apt repository with these packages, for example
+    # https://mirror.example.com/kubernetes/{minor}/deb, where {minor} stands for the cluster's
+    # minor version, such as v1.36. A change only affects hosts that join afterwards.
+    url: ""
+    # -- The public key it is signed with (ASCII-armored). When empty, hosts get it from
+    # Release.key in the repository, and trust whoever runs the server.
+    key: ""
+  # HTTP proxy through which hosts that join download packages, and their containerd pulls images,
+  # unless their HostConfig says otherwise. The operator itself doesn't use it.
+  proxy:
+    # -- URL of the proxy, for example http://proxy.example.com:3128. Empty is no proxy. A change
+    # only affects hosts that join afterwards.
+    url: ""
+    # -- Names, domains (.example.com), IP addresses and networks (192.0.2.0/24) that hosts reach
+    # without the proxy. The API server is always one of them.
+    noProxy: []
+    # -- Secret in the operator's namespace with the keys username and password, for a proxy
+    # that needs a login.
+    loginSecretName: ""
+  # Where containerd on hosts that join gets images from, unless their HostConfig says otherwise.
+  images:
+    # -- Image of the container that keeps a pod's network, for example
+    # registry.example.com/pause:3.10.1. Empty is containerd's own, from registry.k8s.io.
+    pause: ""
+    # -- Servers to ask first for the images of a registry, each with a registry (such as docker.io, or
+    # "*" for all others), a url and, if needed, the ca that signed its certificate (PEM).
+    mirrors: []
+    # - registry: registry.k8s.io
+    #   url: https://mirror.example.com
 
 # New patch versions of Kubernetes, for HostConfigs with versions.kubernetes: Latest.
 kubernetesVersions:
@@ -133,6 +165,13 @@ labelNodes: true
 # the pods of all namespaces, with their environment variables, and nodes, DaemonSets and
 # volumes. Leave it off when your pools have a fixed size, to do without these permissions.
 scaleForPendingPods: false
+
+# -- Power off a new VM when the DHCP server gave it an address that a LoadBalancer Service or
+# another node of the cluster already has. Without this, both answer for the address, and the
+# Service or node is disturbed. The VM is replaced ten minutes after its start. For that the
+# operator may list the Services of all namespaces, and nodes. It's a safety net: leave such
+# addresses out of the DHCP range anyway.
+checkAddresses: false
 
 # -- Allow building Proxmox VM templates from cloud images, as VMTemplates describe them. The
 # Proxmox token then needs more rights, see docs/concepts/vmtemplate.md. A VMTemplate makes a

@@ -21,6 +21,13 @@ would change it. To see those of a published version:
 | `hostConfigs.imagePullSecrets` | `[]` | Secrets in the operator's namespace with the login of a private registry, for that image |
 | `hostConfigs.resources` | `{}` | CPU and memory of those Jobs. See [How many VMs](../operations.md#how-many-vms) for what they need |
 | `hostConfigs.kubeadmJoin` | `true` | allow `kubeadmJoin`: grants creating and deleting Secrets in `kube-system` and reading `kube-public/cluster-info` |
+| `hostConfigs.kubernetesPackages.url` | `""` | apt repository that joining hosts get Kubernetes from, instead of `pkgs.k8s.io`; see [`kubernetesPackages`](../concepts/hostconfig.md#kubernetespackages) |
+| `hostConfigs.kubernetesPackages.key` | `""` | the public key it is signed with; when empty, hosts get it from the repository |
+| `hostConfigs.images.pause` | `""` | image of the container that keeps a pod's network on joining hosts; empty is containerd's own |
+| `hostConfigs.images.mirrors` | `[]` | servers that joining hosts ask first for images, each with `registry`, `url` and optionally `ca`; see [`images`](../concepts/hostconfig.md#images) |
+| `hostConfigs.proxy.url` | `""` | HTTP proxy through which joining hosts download packages and pull images; see [`proxy`](../concepts/hostconfig.md#proxy) |
+| `hostConfigs.proxy.noProxy` | `[]` | names, domains, IP addresses and networks that hosts reach without it |
+| `hostConfigs.proxy.loginSecretName` | `""` | Secret in the operator's namespace with the keys `username` and `password`, for a proxy that needs a login |
 | `kubernetesVersions.check` | `false` | look for new patch versions of Kubernetes on `pkgs.k8s.io`, for HostConfigs with [`versions.kubernetes: Latest`](../concepts/hostconfig.md#the-newest-patch-version) |
 | `kubernetesVersions.interval` | `24h` | how often to look |
 | `resyncPeriod` | `5m` | how often objects are checked against Proxmox again when nothing changed in Kubernetes |
@@ -28,6 +35,7 @@ would change it. To see those of a published version:
 | `vmReadyTimeout` | `30m` | how long a VM may take, from its start, to report an address before it counts as `Failed` |
 | `labelNodes` | `true` | keep the [labels](../concepts/vmnodepool.md#kubernetes) of VMs' Kubernetes nodes up to date, such as the Proxmox node a VM runs on, give the nodes a role, and annotate them with what their VMs were built from |
 | `scaleForPendingPods` | `false` | allow VMNodePools with [`scaling.pendingPods`](../concepts/vmnodepool.md#scaling) to add VMs for pods that can't be scheduled; grants reading the pods of all namespaces |
+| `checkAddresses` | `false` | power off a new VM that gets [an address the cluster already uses](../concepts/vmnodepool.md#addresses-that-are-taken); grants listing the Services of all namespaces |
 | `buildTemplates` | `false` | allow [VMTemplates](../concepts/vmtemplate.md) to build VM templates from cloud images; the Proxmox token needs more rights for it |
 | `drainNodes` | `true` | drain a VM's Kubernetes node before the VM is deleted, and delete the Node afterwards; `false` also removes the permissions for it, and then [empty nodes](../concepts/vmnodepool.md#empty-nodes) stay |
 | `drainTimeout` | `10m` | how long the pods may take to leave; then the VM is deleted anyway |
@@ -106,6 +114,7 @@ nodeSelector:
 | `--max-new-vms` | `3` | see `maxNewVMs` |
 | `--label-nodes` | `true` | see `labelNodes` |
 | `--scale-for-pending-pods` | `false` | see `scaleForPendingPods` |
+| `--check-addresses` | `false` | see `checkAddresses` |
 | `--build-templates` | `false` | see `buildTemplates` |
 | `--drain-timeout` | `10m` | see `drainTimeout`; `0` is `drainNodes: false` |
 | `--vm-ready-timeout` | `30m` | see `vmReadyTimeout` |
@@ -113,6 +122,9 @@ nodeSelector:
 | `--vmid-range` | `""` | see `proxmox.vmidRange` |
 | `--own-secrets` | `""` | Secrets that HostConfigs can't use, separated by commas; the chart passes the ones of the Proxmox token and the notifications |
 | `--ansible-image` | `docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15` | see `hostConfigs.image` |
+| `--kubernetes-packages` | `{}` | see `hostConfigs.kubernetesPackages`, as JSON |
+| `--proxy` | `{}` | see `hostConfigs.proxy`, as JSON |
+| `--images` | `{}` | see `hostConfigs.images`, as JSON |
 | `--job-pod` | `{}` | JSON object with the `imagePullPolicy`, `imagePullSecrets`, `resources` and `allowedImages` of HostConfig Jobs |
 | `--job-scheduling` | `{}` | JSON object with the `nodeSelector` and `tolerations` of HostConfig Jobs; the chart passes its own |
 | `--notifications-type` | `discord` | see `notifications.type` |
@@ -142,7 +154,7 @@ The chart's ClusterRole lets the operator:
 | Resource | Verbs | Why |
 |---|---|---|
 | `cloudinitconfigs`, `hostconfigs` | get, list, watch | read them |
-| `vmnodepools` | get, list, watch, update, patch | read node pools, add and remove the `pvekit.dev/vms` finalizer |
+| `vmnodepools` | get, list, watch, update | read node pools, add and remove the `pvekit.dev/vms` finalizer |
 | `vmtemplates` | get, list, watch, update | read them, add and remove the `pvekit.dev/templates` finalizer |
 | `vmnodepools/finalizers`, `hostconfigs/finalizers`, `vmtemplates/finalizers` | update | the same, and owning Jobs, where the API server checks it |
 | `nodes` | get, list | whether a joined host's node is Ready, and the nodes of a pool's outdated VMs |
@@ -153,6 +165,7 @@ The chart's ClusterRole lets the operator:
 | `daemonsets` | list | with `scaleForPendingPods`: what a new VM would offer |
 | `persistentvolumeclaims`, `persistentvolumes` | get | with `scaleForPendingPods`: whether a waiting pod's volumes are tied to a node |
 | `storageclasses` | get | with `scaleForPendingPods`: whether a volume is only created once its pod has a node, and for which nodes |
+| `services` | list | with `checkAddresses`: the addresses that are taken |
 | `pods/eviction` | create | with `drainNodes`: evict them |
 | `cloudinitconfigs/status`, `vmnodepools/status`, `hostconfigs/status`, `vmtemplates/status` | get, patch, update | report status |
 | `events` (core and `events.k8s.io`) | create, patch | the node pool's events |
@@ -162,7 +175,7 @@ Roles add, in one namespace each:
 
 | Namespace | Resource | Verbs | Why |
 |---|---|---|---|
-| the operator's | `leases` | get, list, watch, create, update, patch, delete | leader election |
+| the operator's | `leases` | get, create, update | leader election |
 | the operator's | `jobs` | get, list, watch, create, delete | HostConfig runs |
 | the operator's | `pods` | list | each run's result |
 | the operator's | `secrets` | get, create, delete | SSH keys and variables; each run's files |

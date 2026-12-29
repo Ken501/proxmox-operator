@@ -6,13 +6,17 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"maps"
 	"math/big"
+	"net"
 	"net/url"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -91,17 +95,211 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 		APIServerEndpoint:     endpoint,
 		Token:                 id + "." + secret,
 		CACertHashes:          hashes,
-		KubernetesMinor:       fmt.Sprintf("v%d.%d", v.Major(), v.Minor()),
 		KubernetesVersion:     kubernetes,
 		ContainerdVersion:     containerd,
 		InstallPackages:       spec.InstallPackages == nil || *spec.InstallPackages,
 		IgnorePreflightErrors: spec.IgnorePreflightErrors,
+	}
+	j.PackagesURL, j.PackagesKey = packages(spec.KubernetesPackages, r.KubernetesPackages, v)
+	images := spec.Images
+	if images == nil {
+		images = r.Images
+	}
+	if images != nil {
+		j.PauseImage = images.Pause
+		for _, m := range images.Mirrors {
+			j.Mirrors = append(j.Mirrors, ansible.Mirror(m))
+		}
+	}
+	if in.proxy != "" {
+		j.ProxyURL, j.NoProxy = in.proxy, noProxy(r.proxyOf(hc), endpoint)
 	}
 	if len(taints) > 0 {
 		j.Taints = taints
 	}
 	j.Labels = formatLabels(labels)
 	return j, nil
+}
+
+// proxyOf is the proxy that hc's hosts install packages through, or nil. The HostConfig's own replaces
+// the operator's as a whole, so that a login is never sent to another proxy.
+func (r *HostConfigReconciler) proxyOf(hc *v1alpha1.HostConfig) *v1alpha1.Proxy {
+	j := hc.Spec.KubeadmJoin
+	switch {
+	case j == nil, j.InstallPackages != nil && !*j.InstallPackages:
+		return nil
+	case j.Proxy != nil:
+		return j.Proxy
+	}
+	return r.Proxy
+}
+
+// proxyURL is the proxy's URL with its login, or "" without a proxy.
+func (r *HostConfigReconciler) proxyURL(ctx context.Context, p *v1alpha1.Proxy) (string, error) {
+	if p == nil {
+		return "", nil
+	}
+	u, err := url.Parse(strings.TrimRight(p.URL, "/"))
+	if err != nil {
+		return "", errors.New("the proxy's URL isn't valid")
+	}
+	if ref := p.LoginSecretRef; ref != nil {
+		user, err := r.secretKey(ctx, ref.Name, "username")
+		if err != nil {
+			return "", err
+		}
+		password, err := r.secretKey(ctx, ref.Name, "password")
+		if err != nil {
+			return "", err
+		}
+		// Files that people write often end with a line break
+		login := func(b []byte) string { return escapeLogin(strings.TrimRight(string(b), "\r\n")) }
+		return u.Scheme + "://" + login(user) + ":" + login(password) + "@" + u.Host, nil
+	}
+	return u.String(), nil
+}
+
+// escapeLogin escapes everything but letters and digits, so that nothing in a login can end a line or a
+// string in the files that it's written to.
+func escapeLogin(s string) string {
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+// noProxy are what hosts reach without the proxy: themselves, the API server and what p lists.
+func noProxy(p *v1alpha1.Proxy, endpoint string) []string {
+	out := []string{"localhost", "127.0.0.1", "::1"}
+	if host, _, err := net.SplitHostPort(endpoint); err == nil {
+		out = append(out, host)
+	}
+	for _, n := range p.NoProxy {
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+var (
+	proxyPattern   = regexp.MustCompile(`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$`)
+	noProxyPattern = regexp.MustCompile(`^[a-zA-Z0-9.:/-]+$`)
+)
+
+// ParseProxy reads the operator's own setting, with the rules that the API has for a HostConfig's.
+func ParseProxy(s string) (*v1alpha1.Proxy, error) {
+	var p v1alpha1.Proxy
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return nil, err
+	}
+	if p.LoginSecretRef != nil && p.LoginSecretRef.Name == "" {
+		p.LoginSecretRef = nil
+	}
+	switch {
+	case p.URL == "" && p.LoginSecretRef == nil && len(p.NoProxy) == 0:
+		return nil, nil
+	case !proxyPattern.MatchString(p.URL):
+		return nil, errors.New("the url isn't the http(s) URL of a proxy, without a login")
+	}
+	for _, n := range p.NoProxy {
+		if !noProxyPattern.MatchString(n) {
+			return nil, fmt.Errorf("noProxy: %q isn't a name, domain, IP address or network", n)
+		}
+	}
+	return &p, nil
+}
+
+var (
+	imagePattern    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$`)
+	registryPattern = regexp.MustCompile(`^(\*|[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?)$`)
+	mirrorPattern   = regexp.MustCompile(`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[a-zA-Z0-9._~-]+)*/?$`)
+	caPattern       = regexp.MustCompile(`^\s*-----BEGIN CERTIFICATE-----`)
+)
+
+// ParseImages reads the operator's own setting, with the rules that the API has for a HostConfig's.
+func ParseImages(s string) (*v1alpha1.ImageSources, error) {
+	var p v1alpha1.ImageSources
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return nil, err
+	}
+	if p.Pause == "" && len(p.Mirrors) == 0 {
+		return nil, nil
+	}
+	if p.Pause != "" && !imagePattern.MatchString(p.Pause) {
+		return nil, fmt.Errorf("pause: %q isn't the name of an image", p.Pause)
+	}
+	seen := map[string]bool{}
+	for _, m := range p.Mirrors {
+		switch {
+		case !registryPattern.MatchString(m.Registry):
+			return nil, fmt.Errorf("mirrors: %q isn't a registry", m.Registry)
+		case seen[m.Registry]:
+			return nil, fmt.Errorf("mirrors: %s is there twice", m.Registry)
+		case !mirrorPattern.MatchString(m.URL):
+			return nil, fmt.Errorf("mirrors: the url of %s isn't the http(s) URL of a server, without a login", m.Registry)
+		case m.CA != "" && !caPattern.MatchString(m.CA):
+			return nil, fmt.Errorf("mirrors: the ca of %s isn't a PEM certificate", m.Registry)
+		}
+		seen[m.Registry] = true
+	}
+	return &p, nil
+}
+
+// defaultPackages is the Kubernetes project's own repository.
+const defaultPackages = "https://pkgs.k8s.io/core:/stable:/{minor}/deb"
+
+// packages returns the repository that hosts install Kubernetes from, and its key: that of the
+// HostConfig, else that of the operator. They aren't mixed, as a key belongs to its repository.
+func packages(own, fallback *v1alpha1.KubernetesPackages, server *version.Version) (repo, key string) {
+	repo = defaultPackages
+	if own == nil {
+		own = fallback
+	}
+	if own != nil {
+		repo, key = strings.TrimRight(own.URL, "/"), own.Key
+	}
+	if key != "" {
+		key = strings.TrimSpace(key) + "\n"
+	}
+	return strings.ReplaceAll(repo, "{minor}", fmt.Sprintf("v%d.%d", server.Major(), server.Minor())), key
+}
+
+var (
+	packagesURL = regexp.MustCompile(`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/([a-zA-Z0-9._~:%+=-]|\{minor\})*)*$`)
+	packagesKey = regexp.MustCompile(`^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----`)
+)
+
+// ParsePackages reads the operator's own setting, which has the same rules as a HostConfig's.
+func ParsePackages(s string) (*v1alpha1.KubernetesPackages, error) {
+	var p v1alpha1.KubernetesPackages
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return nil, err
+	}
+	switch {
+	case p == v1alpha1.KubernetesPackages{}:
+		return nil, nil
+	case p.URL == "":
+		return nil, errors.New("the key needs a url")
+	case !packagesURL.MatchString(p.URL):
+		return nil, fmt.Errorf("%q isn't the http(s) URL of a repository", p.URL)
+	case p.Key != "" && !packagesKey.MatchString(p.Key):
+		return nil, errors.New("the key isn't an ASCII-armored PGP public key")
+	case p.Key == "" && !strings.HasPrefix(p.URL, "https://"):
+		return nil, errors.New("a url without https needs the key")
+	}
+	return &p, nil
 }
 
 // nodeVersions returns the versions to install, empty for the default. kubeadm only joins a

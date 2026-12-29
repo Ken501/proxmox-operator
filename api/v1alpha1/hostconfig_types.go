@@ -201,6 +201,9 @@ type HostFile struct {
 
 // KubeadmJoin configures how hosts join the cluster the operator runs in.
 // +kubebuilder:validation:XValidation:rule="!has(self.versions) || !has(self.installPackages) || self.installPackages",message="versions needs installPackages"
+// +kubebuilder:validation:XValidation:rule="!has(self.kubernetesPackages) || !has(self.installPackages) || self.installPackages",message="kubernetesPackages needs installPackages"
+// +kubebuilder:validation:XValidation:rule="!has(self.proxy) || !has(self.installPackages) || self.installPackages",message="proxy needs installPackages"
+// +kubebuilder:validation:XValidation:rule="!has(self.images) || !has(self.installPackages) || self.installPackages",message="images needs installPackages"
 type KubeadmJoin struct {
 	// APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.
 	// When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`
@@ -211,7 +214,7 @@ type KubeadmJoin struct {
 
 	// InstallPackages prepares the host first: swap off, kernel modules and sysctls,
 	// containerd, and kubeadm and kubelet of the cluster's minor version from
-	// pkgs.k8s.io. It supports Debian and Ubuntu. Set it to false when the image or a
+	// pkgs.k8s.io or KubernetesPackages. It supports Debian and Ubuntu. Set it to false when the image or a
 	// playbook already provides them.
 	// +kubebuilder:default=true
 	// +optional
@@ -223,6 +226,22 @@ type KubeadmJoin struct {
 	// +optional
 	Versions *NodeVersions `json:"versions,omitempty"`
 
+	// KubernetesPackages is where InstallPackages gets kubeadm and kubelet from. The default
+	// is the operator's, which is pkgs.k8s.io if nothing else was configured.
+	// +optional
+	KubernetesPackages *KubernetesPackages `json:"kubernetesPackages,omitempty"`
+
+	// Proxy is the HTTP proxy through which InstallPackages downloads packages, and
+	// containerd pulls images. The default is the operator's, which is none if nothing else was
+	// configured. Hosts always reach the API server directly.
+	// +optional
+	Proxy *Proxy `json:"proxy,omitempty"`
+
+	// Images is where containerd gets images from, when InstallPackages installs it. The default is
+	// the operator's, which is the registries in the images' names if nothing else was configured.
+	// +optional
+	Images *ImageSources `json:"images,omitempty"`
+
 	// Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added
 	// too.
 	// +optional
@@ -231,6 +250,94 @@ type KubeadmJoin struct {
 	// IgnorePreflightErrors are kubeadm preflight checks whose errors become warnings.
 	// +optional
 	IgnorePreflightErrors []string `json:"ignorePreflightErrors,omitempty"`
+}
+
+// KubernetesPackages is an apt repository with the packages of Kubernetes.
+// +kubebuilder:validation:XValidation:rule="self.url.startsWith('https://') || has(self.key)",message="a url without https needs the key"
+type KubernetesPackages struct {
+	// URL of the repository, for example `https://mirror.example.com/kubernetes/{minor}/deb`.
+	// `{minor}` stands for the cluster's minor version, such as `v1.36`. The hosts must
+	// trust the server's certificate.
+	// +kubebuilder:validation:Pattern=`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/([a-zA-Z0-9._~:%+=-]|\{minor\})*)*$`
+	// +kubebuilder:validation:MaxLength=500
+	URL string `json:"url"`
+
+	// Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts
+	// get it from `Release.key` in the repository and trust it.
+	// +kubebuilder:validation:Pattern=`^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----`
+	// +kubebuilder:validation:MaxLength=50000
+	// +optional
+	Key string `json:"key,omitempty"`
+}
+
+// ImageSources are where containerd gets images from.
+type ImageSources struct {
+	// Pause is the image of the container that keeps a pod's network, for example
+	// `registry.example.com/pause:3.10.1`. The default is containerd's own, from registry.k8s.io.
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$`
+	// +kubebuilder:validation:MaxLength=500
+	// +optional
+	Pause string `json:"pause,omitempty"`
+
+	// Mirrors are asked first for the images of a registry. When a mirror doesn't have an image or
+	// can't be reached, containerd asks the registry itself.
+	// +kubebuilder:validation:MaxItems=50
+	// +listType=map
+	// +listMapKey=registry
+	// +optional
+	Mirrors []RegistryMirror `json:"mirrors,omitempty"`
+}
+
+// RegistryMirror is a server that has the images of a registry.
+type RegistryMirror struct {
+	// Registry as it is in the images' names, for example `registry.k8s.io` or `docker.io`. `*` is
+	// every registry without a mirror of its own.
+	// +kubebuilder:validation:Pattern=`^(\*|[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?)$`
+	// +kubebuilder:validation:MaxLength=253
+	Registry string `json:"registry"`
+
+	// URL of the mirror, for example `https://mirror.example.com`. With a path, it is the complete
+	// address of the registry's API, for example `https://mirror.example.com/v2/k8s`.
+	// +kubebuilder:validation:Pattern=`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[a-zA-Z0-9._~-]+)*/?$`
+	// +kubebuilder:validation:MaxLength=500
+	URL string `json:"url"`
+
+	// CA is the certificate (PEM) of the authority that signed the mirror's certificate, when the hosts
+	// don't trust it already.
+	// +kubebuilder:validation:Pattern=`^\s*-----BEGIN CERTIFICATE-----`
+	// +kubebuilder:validation:MaxLength=50000
+	// +optional
+	CA string `json:"ca,omitempty"`
+}
+
+// Proxy is an HTTP proxy.
+type Proxy struct {
+	// URL of the proxy, for example `http://proxy.example.com:3128`. It is used for http and https.
+	// A login belongs in LoginSecretRef.
+	// +kubebuilder:validation:Pattern=`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$`
+	// +kubebuilder:validation:MaxLength=300
+	URL string `json:"url"`
+
+	// NoProxy are names, domains (`.example.com`), IP addresses and networks (`192.0.2.0/24`) that hosts
+	// reach directly. The API server is always one of them. apt only knows names and addresses.
+	// +kubebuilder:validation:MaxItems=100
+	// +kubebuilder:validation:items:Pattern=`^[a-zA-Z0-9.:/-]+$`
+	// +kubebuilder:validation:items:MaxLength=253
+	// +listType=set
+	// +optional
+	NoProxy []string `json:"noProxy,omitempty"`
+
+	// LoginSecretRef is a Secret in the operator's namespace with the keys `username` and `password`,
+	// for a proxy that needs a login.
+	// +optional
+	LoginSecretRef *ProxyLoginReference `json:"loginSecretRef,omitempty"`
+}
+
+// ProxyLoginReference names the Secret with a proxy's login.
+type ProxyLoginReference struct {
+	// Name of the Secret.
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
 }
 
 // SameAsCluster as a version is the API server's own.

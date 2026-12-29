@@ -99,6 +99,8 @@ type VMNodePoolReconciler struct {
 	DrainTimeout time.Duration
 	// LabelNodes keeps the labels and annotations of the VMs' Kubernetes nodes up to date.
 	LabelNodes bool
+	// CheckAddresses powers off new VMs that get an address the cluster already uses.
+	CheckAddresses bool
 	// ScaleForPods lets node pools with spec.scaling.pendingPods add VMs for pods that can't
 	// be scheduled. For that the operator reads the pods of all namespaces.
 	ScaleForPods bool
@@ -137,7 +139,7 @@ type vmTask struct {
 // destroy is the destruction of a VM.
 type destroy struct {
 	upid     string              // the last task
-	disks    map[string][]string // the VM's disks by storage
+	disks    map[string][]string // the VM's disks by storage, until that task is done
 	refusals time.Time           // when Proxmox first refused it; zero when it didn't
 }
 
@@ -195,6 +197,11 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 			return ctrl.Result{}, err
 		}
 	}
+	if !deleting && !paused {
+		if err := r.forgetReplaced(ctx, &nodePool); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
 	base := nodePool.DeepCopy()
 
 	p := &pass{VMNodePoolReconciler: r, nodePool: &nodePool, deleting: deleting, vms: map[int]*observedVM{}, offline: map[int]string{}, newVMs: map[string]v1alpha1.TemplateRef{}, patterns: map[string]string{}}
@@ -216,8 +223,10 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, errors.Join(err, r.patchStatus(ctx, &nodePool, base))
 	}
 	p.sync(ctx)
+	p.failover(ctx)     // before anything counts the VMs
 	p.markOutdated(ctx) // before anything is decided by it
 	p.demand(ctx)
+	p.repair(ctx)
 	p.replaceOutdated(ctx)
 	p.scale(ctx)
 	p.afterScaling(ctx)
@@ -227,6 +236,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		if err := r.patchStatus(ctx, &nodePool, base); err != nil {
 			return ctrl.Result{}, err
 		}
+		p.rememberTry()
 		base = nodePool.DeepCopy()
 	}
 	p.progress(ctx)
@@ -237,6 +247,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		// Nothing was cloned: the VMIDs weren't recorded.
 		return ctrl.Result{}, err
 	}
+	p.rememberTry()
 	if len(p.newVMs) > 0 {
 		base = nodePool.DeepCopy()
 		if p.cloneNew(ctx) {

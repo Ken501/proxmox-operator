@@ -203,20 +203,136 @@ spec:
                     items:
                       type: string
                     type: array
+                  images:
+                    description: |-
+                      Images is where containerd gets images from, when InstallPackages installs it. The default is
+                      the operator's, which is the registries in the images' names if nothing else was configured.
+                    properties:
+                      mirrors:
+                        description: |-
+                          Mirrors are asked first for the images of a registry. When a mirror doesn't have an image or
+                          can't be reached, containerd asks the registry itself.
+                        items:
+                          description: RegistryMirror is a server that has the images
+                            of a registry.
+                          properties:
+                            ca:
+                              description: |-
+                                CA is the certificate (PEM) of the authority that signed the mirror's certificate, when the hosts
+                                don't trust it already.
+                              maxLength: 50000
+                              pattern: ^\s*-----BEGIN CERTIFICATE-----
+                              type: string
+                            registry:
+                              description: |-
+                                Registry as it is in the images' names, for example `registry.k8s.io` or `docker.io`. `*` is
+                                every registry without a mirror of its own.
+                              maxLength: 253
+                              pattern: ^(\*|[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?)$
+                              type: string
+                            url:
+                              description: |-
+                                URL of the mirror, for example `https://mirror.example.com`. With a path, it is the complete
+                                address of the registry's API, for example `https://mirror.example.com/v2/k8s`.
+                              maxLength: 500
+                              pattern: ^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[a-zA-Z0-9._~-]+)*/?$
+                              type: string
+                          required:
+                          - registry
+                          - url
+                          type: object
+                        maxItems: 50
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - registry
+                        x-kubernetes-list-type: map
+                      pause:
+                        description: |-
+                          Pause is the image of the container that keeps a pod's network, for example
+                          `registry.example.com/pause:3.10.1`. The default is containerd's own, from registry.k8s.io.
+                        maxLength: 500
+                        pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$
+                        type: string
+                    type: object
                   installPackages:
                     default: true
                     description: |-
                       InstallPackages prepares the host first: swap off, kernel modules and sysctls,
                       containerd, and kubeadm and kubelet of the cluster's minor version from
-                      pkgs.k8s.io. It supports Debian and Ubuntu. Set it to false when the image or a
+                      pkgs.k8s.io or KubernetesPackages. It supports Debian and Ubuntu. Set it to false when the image or a
                       playbook already provides them.
                     type: boolean
+                  kubernetesPackages:
+                    description: |-
+                      KubernetesPackages is where InstallPackages gets kubeadm and kubelet from. The default
+                      is the operator's, which is pkgs.k8s.io if nothing else was configured.
+                    properties:
+                      key:
+                        description: |-
+                          Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts
+                          get it from `Release.key` in the repository and trust it.
+                        maxLength: 50000
+                        pattern: ^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----
+                        type: string
+                      url:
+                        description: |-
+                          URL of the repository, for example `https://mirror.example.com/kubernetes/{minor}/deb`.
+                          `{minor}` stands for the cluster's minor version, such as `v1.36`. The hosts must
+                          trust the server's certificate.
+                        maxLength: 500
+                        pattern: ^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/([a-zA-Z0-9._~:%+=-]|\{minor\})*)*$
+                        type: string
+                    required:
+                    - url
+                    type: object
+                    x-kubernetes-validations:
+                    - message: a url without https needs the key
+                      rule: self.url.startsWith('https://') || has(self.key)
                   labels:
                     additionalProperties:
                       type: string
                     description: |-
                       Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added
                       too.
+                    type: object
+                  proxy:
+                    description: |-
+                      Proxy is the HTTP proxy through which InstallPackages downloads packages, and
+                      containerd pulls images. The default is the operator's, which is none if nothing else was
+                      configured. Hosts always reach the API server directly.
+                    properties:
+                      loginSecretRef:
+                        description: |-
+                          LoginSecretRef is a Secret in the operator's namespace with the keys `username` and `password`,
+                          for a proxy that needs a login.
+                        properties:
+                          name:
+                            description: Name of the Secret.
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      noProxy:
+                        description: |-
+                          NoProxy are names, domains (`.example.com`), IP addresses and networks (`192.0.2.0/24`) that hosts
+                          reach directly. The API server is always one of them. apt only knows names and addresses.
+                        items:
+                          maxLength: 253
+                          pattern: ^[a-zA-Z0-9.:/-]+$
+                          type: string
+                        maxItems: 100
+                        type: array
+                        x-kubernetes-list-type: set
+                      url:
+                        description: |-
+                          URL of the proxy, for example `http://proxy.example.com:3128`. It is used for http and https.
+                          A login belongs in LoginSecretRef.
+                        maxLength: 300
+                        pattern: ^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$
+                        type: string
+                    required:
+                    - url
                     type: object
                   versions:
                     description: |-
@@ -254,6 +370,13 @@ spec:
                 x-kubernetes-validations:
                 - message: versions needs installPackages
                   rule: '!has(self.versions) || !has(self.installPackages) || self.installPackages'
+                - message: kubernetesPackages needs installPackages
+                  rule: '!has(self.kubernetesPackages) || !has(self.installPackages)
+                    || self.installPackages'
+                - message: proxy needs installPackages
+                  rule: '!has(self.proxy) || !has(self.installPackages) || self.installPackages'
+                - message: images needs installPackages
+                  rule: '!has(self.images) || !has(self.installPackages) || self.installPackages'
               playbooks:
                 description: Playbooks run in order on every host. The play's `hosts`
                   should be `all`.
