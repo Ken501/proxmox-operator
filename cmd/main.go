@@ -190,6 +190,18 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("managing VMs", "pool", pool, "vmidRange", vmidRange, "maxNewVMs", maxNewVMs, "vmReadyTimeout", readyTimeout.String(), "drainTimeout", drainTimeout.String(), "resyncPeriod", resyncPeriod.String(), "clusterID", clusterID)
+	disco, err := discovery.NewDiscoveryClientForConfig(restCfg)
+	if err != nil {
+		log.Error(err, "unable to create the discovery client")
+		os.Exit(1)
+	}
+	serverVersion := func() (string, error) {
+		v, err := disco.ServerVersion()
+		if err != nil {
+			return "", err
+		}
+		return v.GitVersion, nil
+	}
 	if err := (&controller.VMNodePoolReconciler{
 		Client:         mgr.GetClient(),
 		Reader:         mgr.GetAPIReader(),
@@ -206,6 +218,7 @@ func main() {
 		ScaleForPods:   scaleForPods,
 		Namespace:      namespace,
 		Version:        version,
+		ServerVersion:  serverVersion,
 	}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "unable to set up the controller", "controller", "VMNodePool")
 		os.Exit(1)
@@ -239,27 +252,16 @@ func main() {
 		log.Info("the VMTemplate CRD isn't installed, so VMTemplates are left out: apply the chart's CRDs to use them")
 	}
 
-	disco, err := discovery.NewDiscoveryClientForConfig(restCfg)
-	if err != nil {
-		log.Error(err, "unable to create the discovery client")
-		os.Exit(1)
-	}
 	if err := (&controller.HostConfigReconciler{
-		Client:     mgr.GetClient(),
-		Reader:     mgr.GetAPIReader(),
-		Recorder:   recorder,
-		Namespace:  namespace,
-		Image:      ansibleImage,
-		Scheduling: jobScheduling,
-		OwnSecrets: strings.FieldsFunc(ownSecrets, func(r rune) bool { return r == ',' }),
-		ServerVersion: func() (string, error) {
-			v, err := disco.ServerVersion()
-			if err != nil {
-				return "", err
-			}
-			return v.GitVersion, nil
-		},
-		ResyncPeriod: resyncPeriod,
+		Client:        mgr.GetClient(),
+		Reader:        mgr.GetAPIReader(),
+		Recorder:      recorder,
+		Namespace:     namespace,
+		Image:         ansibleImage,
+		Scheduling:    jobScheduling,
+		OwnSecrets:    strings.FieldsFunc(ownSecrets, func(r rune) bool { return r == ',' }),
+		ServerVersion: serverVersion,
+		ResyncPeriod:  resyncPeriod,
 	}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "unable to set up the controller", "controller", "HostConfig")
 		os.Exit(1)

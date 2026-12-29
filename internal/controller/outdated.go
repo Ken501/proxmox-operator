@@ -62,8 +62,13 @@ func (p *pass) markOutdated(ctx context.Context) {
 	}
 	templates := matchTemplates(p.guests, p.cic.Spec.Template)
 
+	versions := p.otherVersions(ctx)
 	for i := range st.VMs {
 		e := &st.VMs[i]
+		other, known := versions[e.Name]
+		if !known {
+			other = slices.Contains(e.Outdated, v1alpha1.OutdatedVersions)
+		}
 		obs := p.vms[int(e.VMID)]
 		if obs == nil {
 			continue
@@ -76,6 +81,9 @@ func (p *pass) markOutdated(ctx context.Context) {
 		}
 		if vmid, ok := templateVMID(values[v1alpha1.TemplateAnnotation]); ok && p.isOldTemplate(e, vmid, templates, built) {
 			e.Outdated = append(e.Outdated, v1alpha1.OutdatedTemplate)
+		}
+		if other {
+			e.Outdated = append(e.Outdated, v1alpha1.OutdatedVersions)
 		}
 	}
 }

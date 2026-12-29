@@ -354,7 +354,7 @@ type DisruptionBudget struct {
 }
 
 // OutdatedReason is what a VM was built from that has changed since.
-// +kubebuilder:validation:Enum=Configuration;Template
+// +kubebuilder:validation:Enum=Configuration;Template;Versions
 type OutdatedReason string
 
 const (
@@ -362,7 +362,25 @@ const (
 	OutdatedConfiguration OutdatedReason = "Configuration"
 	// OutdatedTemplate means new VMs are cloned from another template.
 	OutdatedTemplate OutdatedReason = "Template"
+	// OutdatedVersions means the Kubernetes node has other versions than the HostConfig's
+	// `kubeadmJoin.versions`.
+	OutdatedVersions OutdatedReason = "Versions"
 )
+
+// PoolNodeVersions are the versions new Kubernetes nodes of a pool get.
+type PoolNodeVersions struct {
+	// Kubernetes is the version of kubeadm and kubelet.
+	// +optional
+	Kubernetes string `json:"kubernetes,omitempty"`
+
+	// Containerd is the version of containerd.
+	// +optional
+	Containerd string `json:"containerd,omitempty"`
+
+	// Since is when the operator first saw these. Only VMs that are older can be outdated
+	// because of them.
+	Since metav1.Time `json:"since"`
+}
 
 // VMPhase is where a VM is in its life.
 // +kubebuilder:validation:Enum=Creating;Starting;Joining;Ready;Deleting;Failed
@@ -521,6 +539,11 @@ type VMNodePoolStatus struct {
 	// OutdatedVMs is the number of VMs that were built from an older configuration or template.
 	// +optional
 	OutdatedVMs int32 `json:"outdatedVMs,omitempty"`
+
+	// NodeVersions are the versions that new Kubernetes nodes of the pool get, when the
+	// HostConfig sets them.
+	// +optional
+	NodeVersions *PoolNodeVersions `json:"nodeVersions,omitempty"`
 
 	// ExtraVMs is 1 while the pool has, or gets, one VM more to replace an outdated one.
 	// +optional
