@@ -263,6 +263,9 @@ When this takes longer than `resyncPeriod`, nothing breaks, but changes wait lon
 `resyncPeriod` then. The metric `proxmox_operator_proxmox_request_duration_seconds` shows how fast
 your Proxmox answers.
 
+A HostConfig's run needs memory too, on the node where its pod is: about 100 MiB for a few hosts,
+and up to about 550 MiB for 20 or more, plus what your playbooks need.
+
 These are simulated VMs that already ran. On real clusters, the operator has only been tested with
 a few VMs at a time.
 

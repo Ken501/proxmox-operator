@@ -231,6 +231,11 @@ kubectl get hostconfig workers -o jsonpath='{.status.kubernetesVersions}'
 
 Default `30m`. The limit for one run, including its retries.
 
+A run configures up to 40 hosts, 20 at a time. More hosts wait for the next run. Ansible
+finishes each task on all of them before it starts the next, so one slow host holds up the
+others. When a run reaches the limit, all its hosts count as failed and are tried again after 10
+minutes; raise `timeout` if your playbooks take long on many hosts.
+
 ## How a run works
 
 ```mermaid
