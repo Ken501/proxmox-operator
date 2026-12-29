@@ -65,9 +65,17 @@ jobs:
       - name: Lint and render the chart
         run: make helm-lint
 
-  # The operator joins an Ubuntu container to a kind cluster over SSH, with kubeadm
+  # The operator joins a container with Ubuntu or Rocky Linux to a kind cluster over SSH, with kubeadm
   kind:
-    name: HostConfig in kind
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: HostConfig in kind # a required check
+            host: mirror.gcr.io/library/ubuntu:24.04
+          - name: HostConfig in kind (Rocky Linux)
+            host: mirror.gcr.io/rockylinux/rockylinux:10
     runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER) || 'ubuntu-latest' }}
     container:
       image: mirror.gcr.io/library/docker:29
@@ -96,6 +104,8 @@ jobs:
 
       - name: Test
         run: test/kind/run.sh
+        env:
+          HOST_BASE: ${{ matrix.host }}
 
   image:
     name: Image

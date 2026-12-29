@@ -259,8 +259,8 @@ spec:
                     description: |-
                       InstallPackages prepares the host first: swap off, kernel modules and sysctls,
                       containerd, and kubeadm and kubelet of the cluster's minor version from
-                      pkgs.k8s.io or KubernetesPackages. It supports Debian and Ubuntu. Set it to false when the image or a
-                      playbook already provides them.
+                      pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, and Rocky Linux and AlmaLinux
+                      9 and 10. Set it to false when the image or a playbook already provides them.
                     type: boolean
                   kubernetesPackages:
                     description: |-
@@ -270,17 +270,17 @@ spec:
                       key:
                         description: |-
                           Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts
-                          get it from `Release.key` in the repository and trust it.
+                          get it from the repository and trust it: `Release.key`, or `repodata/repomd.xml.key` for dnf.
                         maxLength: 50000
                         pattern: ^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----
                         type: string
                       url:
                         description: |-
                           URL of the repository, for example `https://mirror.example.com/kubernetes/{minor}/deb`.
-                          `{minor}` stands for the cluster's minor version, such as `v1.36`. The hosts must
-                          trust the server's certificate.
+                          `{minor}` stands for the cluster's minor version, such as `v1.36`, and `{type}` for `deb` or
+                          `rpm`, whichever the host uses. The hosts must trust the server's certificate.
                         maxLength: 500
-                        pattern: ^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/([a-zA-Z0-9._~:%+=-]|\{minor\})*)*$
+                        pattern: ^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/([a-zA-Z0-9._~:%+=-]|\{minor\}|\{type\})*)*$
                         type: string
                     required:
                     - url
@@ -337,12 +337,12 @@ spec:
                   versions:
                     description: |-
                       Versions are what InstallPackages installs. When unset, hosts get the newest patch of
-                      the cluster's minor version, and the distribution's containerd. Hosts that joined
+                      the cluster's minor version, and the newest containerd of its package sources. Hosts that joined
                       already keep theirs.
                     properties:
                       containerd:
                         description: |-
-                          Containerd is the version of containerd, for example `2.2.1`. The host's distribution
+                          Containerd is the version of containerd, for example `2.2.1`. The host's package sources
                           must have it.
                         pattern: ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$
                         type: string

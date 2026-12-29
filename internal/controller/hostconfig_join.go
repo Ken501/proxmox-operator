@@ -255,8 +255,9 @@ func ParseImages(s string) (*v1alpha1.ImageSources, error) {
 	return &p, nil
 }
 
-// defaultPackages is the Kubernetes project's own repository.
-const defaultPackages = "https://pkgs.k8s.io/core:/stable:/{minor}/deb"
+// defaultPackages is the Kubernetes project's own repository. The playbook fills in {type}, as
+// only the host knows it.
+const defaultPackages = "https://pkgs.k8s.io/core:/stable:/{minor}/{type}"
 
 // packages returns the repository that hosts install Kubernetes from, and its key: that of the
 // HostConfig, else that of the operator. They aren't mixed, as a key belongs to its repository.
@@ -275,7 +276,7 @@ func packages(own, fallback *v1alpha1.KubernetesPackages, server *version.Versio
 }
 
 var (
-	packagesURL = regexp.MustCompile(`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/([a-zA-Z0-9._~:%+=-]|\{minor\})*)*$`)
+	packagesURL = regexp.MustCompile(`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/([a-zA-Z0-9._~:%+=-]|\{minor\}|\{type\})*)*$`)
 	packagesKey = regexp.MustCompile(`^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----`)
 )
 

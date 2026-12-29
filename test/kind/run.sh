@@ -10,7 +10,8 @@ cd "$(dirname "$0")/../.."
 CLUSTER=pvekit-e2e
 NODE_IMAGE=${NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.1}
 ANSIBLE_IMAGE=${ANSIBLE_IMAGE:-mirror.gcr.io/alpine/ansible:2.22.1}
-# The distribution of the host, for example mirror.gcr.io/library/debian:trixie
+# The distribution of the host, for example mirror.gcr.io/library/debian:trixie or
+# mirror.gcr.io/rockylinux/rockylinux:10
 HOST_BASE=${HOST_BASE:-mirror.gcr.io/library/ubuntu:24.04}
 IMAGE=proxmox-operator:e2e
 HOST=e2e-host

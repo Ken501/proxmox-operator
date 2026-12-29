@@ -214,14 +214,14 @@ type KubeadmJoin struct {
 
 	// InstallPackages prepares the host first: swap off, kernel modules and sysctls,
 	// containerd, and kubeadm and kubelet of the cluster's minor version from
-	// pkgs.k8s.io or KubernetesPackages. It supports Debian and Ubuntu. Set it to false when the image or a
-	// playbook already provides them.
+	// pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, and Rocky Linux and AlmaLinux
+	// 9 and 10. Set it to false when the image or a playbook already provides them.
 	// +kubebuilder:default=true
 	// +optional
 	InstallPackages *bool `json:"installPackages,omitempty"`
 
 	// Versions are what InstallPackages installs. When unset, hosts get the newest patch of
-	// the cluster's minor version, and the distribution's containerd. Hosts that joined
+	// the cluster's minor version, and the newest containerd of its package sources. Hosts that joined
 	// already keep theirs.
 	// +optional
 	Versions *NodeVersions `json:"versions,omitempty"`
@@ -252,18 +252,18 @@ type KubeadmJoin struct {
 	IgnorePreflightErrors []string `json:"ignorePreflightErrors,omitempty"`
 }
 
-// KubernetesPackages is an apt repository with the packages of Kubernetes.
+// KubernetesPackages is an apt or dnf repository with the packages of Kubernetes.
 // +kubebuilder:validation:XValidation:rule="self.url.startsWith('https://') || has(self.key)",message="a url without https needs the key"
 type KubernetesPackages struct {
 	// URL of the repository, for example `https://mirror.example.com/kubernetes/{minor}/deb`.
-	// `{minor}` stands for the cluster's minor version, such as `v1.36`. The hosts must
-	// trust the server's certificate.
-	// +kubebuilder:validation:Pattern=`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/([a-zA-Z0-9._~:%+=-]|\{minor\})*)*$`
+	// `{minor}` stands for the cluster's minor version, such as `v1.36`, and `{type}` for `deb` or
+	// `rpm`, whichever the host uses. The hosts must trust the server's certificate.
+	// +kubebuilder:validation:Pattern=`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/([a-zA-Z0-9._~:%+=-]|\{minor\}|\{type\})*)*$`
 	// +kubebuilder:validation:MaxLength=500
 	URL string `json:"url"`
 
 	// Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts
-	// get it from `Release.key` in the repository and trust it.
+	// get it from the repository and trust it: `Release.key`, or `repodata/repomd.xml.key` for dnf.
 	// +kubebuilder:validation:Pattern=`^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----`
 	// +kubebuilder:validation:MaxLength=50000
 	// +optional
@@ -363,7 +363,7 @@ type NodeVersions struct {
 	// +optional
 	MinAge *metav1.Duration `json:"minAge,omitempty"`
 
-	// Containerd is the version of containerd, for example `2.2.1`. The host's distribution
+	// Containerd is the version of containerd, for example `2.2.1`. The host's package sources
 	// must have it.
 	// +kubebuilder:validation:Pattern=`^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$`
 	// +optional

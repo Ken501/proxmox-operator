@@ -1,6 +1,13 @@
 - name: Join the Kubernetes cluster
   hosts: all
   gather_facts: true
+  vars:
+    pvekit_rpm: "{{ ansible_facts['os_family'] == 'RedHat' }}"
+    pvekit_repo: "{{ pvekit_packages_url | replace('{type}', 'rpm' if pvekit_rpm else 'deb') }}"
+    # What follows the name of a package for a version, which the distribution adds its own revision to
+    pvekit_containerd_pin: "{{ ('-' if pvekit_rpm else '=') ~ pvekit_containerd_version ~ '-*' if pvekit_containerd_version else '' }}"
+    pvekit_kubernetes_pin: "{{ ('-' if pvekit_rpm else '=') ~ pvekit_kubernetes_version ~ '-*' if pvekit_kubernetes_version else '' }}"
+    pvekit_proxy_environment: "{{ {'http_proxy': pvekit_proxy, 'https_proxy': pvekit_proxy, 'no_proxy': pvekit_no_proxy} if pvekit_proxy else {} }}"
   tasks:
     # kubeadm writes this file when a node joins, so joined hosts are left alone
     - name: Check whether the host already joined
@@ -13,14 +20,20 @@
       block:
         - name: Check the distribution
           ansible.builtin.assert:
-            that: ansible_facts['os_family'] == 'Debian'
-            fail_msg: installPackages supports Debian and Ubuntu; set it to false and install containerd, kubeadm and kubelet with a playbook
+            that: ansible_facts['os_family'] in ['Debian', 'RedHat']
+            fail_msg: installPackages supports Debian, Ubuntu and the Red Hat family; set it to false and install containerd, kubeadm and kubelet with a playbook
 
         - name: Turn swap off
           ansible.builtin.command: swapoff -a
           changed_when: false
 
+        - name: Look for the file with the swap areas
+          ansible.builtin.stat:
+            path: /etc/fstab
+          register: pvekit_fstab
+
         - name: Keep swap off after a reboot
+          when: pvekit_fstab.stat.exists
           ansible.builtin.replace:
             path: /etc/fstab
             regexp: '^([^#\n]\S*\s+\S+\s+swap\s.*)$'
@@ -31,6 +44,40 @@
             dest: /etc/modules-load.d/pvekit-kubernetes.conf
             content: "overlay\nbr_netfilter\n"
             mode: "0644"
+
+        # Since version 10, the Red Hat family has br_netfilter in a package of its own
+        - name: Look for the kernel modules
+          when: pvekit_rpm
+          ansible.builtin.command: modprobe -n -a overlay br_netfilter
+          changed_when: false
+          failed_when: false
+          register: pvekit_modules
+
+        - name: Install the kernel modules
+          when: pvekit_rpm and pvekit_modules.rc != 0
+          environment: "{{ pvekit_proxy_environment }}"
+          block:
+            - name: Look for the modules of the running kernel
+              ansible.builtin.command: dnf -q -y repoquery kernel-modules-extra-{{ ansible_facts['kernel'] }}
+              changed_when: false
+              register: pvekit_modules_package
+
+            - name: Install the modules of the running kernel
+              when: pvekit_modules_package.stdout | length > 0
+              ansible.builtin.dnf:
+                name: kernel-modules-extra-{{ ansible_facts['kernel'] }}
+
+            # The package sources only keep the modules of some kernels
+            - name: Install the newest kernel with its modules
+              when: pvekit_modules_package.stdout | length == 0
+              ansible.builtin.dnf:
+                name: [kernel, kernel-modules-extra]
+                state: latest
+
+            - name: Restart the host with the newest kernel
+              when: pvekit_modules_package.stdout | length == 0
+              ansible.builtin.reboot:
+                reboot_timeout: 900
 
         - name: Load the kernel modules now
           ansible.builtin.command: modprobe -a overlay br_netfilter
@@ -61,7 +108,7 @@
             - /etc/containerd/pvekit-proxy.env
 
         - name: Set the proxy of apt
-          when: pvekit_proxy | length > 0
+          when: pvekit_proxy | length > 0 and not pvekit_rpm
           ansible.builtin.copy:
             dest: /etc/apt/apt.conf.d/95pvekit-proxy
             content: |
@@ -77,17 +124,43 @@
         # One that doesn't work, from the template or an earlier run, would stop apt here
         - name: Remove an old source of the Kubernetes packages
           ansible.builtin.file:
-            path: /etc/apt/sources.list.d/kubernetes.list
+            path: "{{ '/etc/yum.repos.d/kubernetes.repo' if pvekit_rpm else '/etc/apt/sources.list.d/kubernetes.list' }}"
             state: absent
 
         - name: Install containerd
+          when: not pvekit_rpm
           ansible.builtin.apt:
-            name: "{{ pvekit_containerd }}"
+            name: ["containerd{{ pvekit_containerd_pin }}", ca-certificates, gpg]
             update_cache: true
             lock_timeout: 300
             # A template may come with a newer version than the one that was chosen
             allow_downgrade: true
             allow_change_held_packages: true
+
+        # Most of the Red Hat family don't have containerd
+        - name: Install containerd with dnf
+          when: pvekit_rpm
+          environment: "{{ pvekit_proxy_environment }}"
+          block:
+            - name: Look for containerd in the host's package sources
+              ansible.builtin.command: dnf -q -y repoquery --qf "%{name}\n" containerd containerd.io
+              changed_when: false
+              register: pvekit_containerd_found
+
+            - name: Add Docker's repository for containerd
+              when: pvekit_containerd_found.stdout | trim | length == 0
+              ansible.builtin.yum_repository:
+                name: pvekit-containerd
+                description: containerd from Docker
+                baseurl: https://download.docker.com/linux/centos/{{ ansible_facts['distribution_major_version'] }}/$basearch/stable
+                gpgkey: https://download.docker.com/linux/centos/gpg
+                gpgcheck: true
+                includepkgs: containerd.io
+
+            - name: Install containerd
+              ansible.builtin.dnf:
+                name: "{{ 'containerd' if 'containerd' in pvekit_containerd_found.stdout_lines else 'containerd.io' }}{{ pvekit_containerd_pin }}"
+                allow_downgrade: true
 
         - name: Create the containerd configuration directory
           ansible.builtin.file:
@@ -194,45 +267,76 @@
             enabled: true
             daemon_reload: true
 
-        - name: Create the keyring directory
-          ansible.builtin.file:
-            path: /etc/apt/keyrings
-            state: directory
-            mode: "0755"
+        - name: Install Kubernetes with apt
+          when: not pvekit_rpm
+          block:
+            - name: Create the keyring directory
+              ansible.builtin.file:
+                path: /etc/apt/keyrings
+                state: directory
+                mode: "0755"
 
-        - name: Add the given Kubernetes package key
-          when: pvekit_packages_key | length > 0
-          ansible.builtin.copy:
-            dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
-            content: "{{ pvekit_packages_key }}"
-            mode: "0644"
+            - name: Add the given Kubernetes package key
+              when: pvekit_packages_key | length > 0
+              ansible.builtin.copy:
+                dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
+                content: "{{ pvekit_packages_key }}"
+                mode: "0644"
 
-        - name: Get the Kubernetes package key
-          when: pvekit_packages_key | length == 0
-          ansible.builtin.get_url:
-            url: "{{ pvekit_packages_url }}/Release.key"
-            dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
-            mode: "0644"
-          environment: "{{ {'http_proxy': pvekit_proxy, 'https_proxy': pvekit_proxy, 'no_proxy': pvekit_no_proxy} if pvekit_proxy else {} }}"
+            - name: Get the Kubernetes package key
+              when: pvekit_packages_key | length == 0
+              ansible.builtin.get_url:
+                url: "{{ pvekit_repo }}/Release.key"
+                dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
+                mode: "0644"
+              environment: "{{ pvekit_proxy_environment }}"
 
-        - name: Add the Kubernetes packages
-          ansible.builtin.copy:
-            dest: /etc/apt/sources.list.d/kubernetes.list
-            content: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.asc] {{ pvekit_packages_url }}/ /\n"
-            mode: "0644"
+            - name: Add the Kubernetes packages
+              ansible.builtin.copy:
+                dest: /etc/apt/sources.list.d/kubernetes.list
+                content: "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.asc] {{ pvekit_repo }}/ /\n"
+                mode: "0644"
 
-        - name: Install kubeadm and kubelet
-          ansible.builtin.apt:
-            name: "{{ pvekit_kubernetes }}"
-            update_cache: true
-            lock_timeout: 300
-            # A template may come with a newer version than the one that was chosen
-            allow_downgrade: true
-            allow_change_held_packages: true
+            - name: Install kubeadm and kubelet
+              ansible.builtin.apt:
+                name: ["kubeadm{{ pvekit_kubernetes_pin }}", "kubelet{{ pvekit_kubernetes_pin }}"]
+                update_cache: true
+                lock_timeout: 300
+                # A template may come with a newer version than the one that was chosen
+                allow_downgrade: true
+                allow_change_held_packages: true
 
-        - name: Hold their versions
-          ansible.builtin.command: apt-mark hold kubeadm kubelet
-          changed_when: false
+            - name: Hold their versions
+              ansible.builtin.command: apt-mark hold kubeadm kubelet
+              changed_when: false
+
+        - name: Install Kubernetes with dnf
+          when: pvekit_rpm
+          environment: "{{ pvekit_proxy_environment }}"
+          block:
+            - name: Add the given Kubernetes package key
+              when: pvekit_packages_key | length > 0
+              ansible.builtin.copy:
+                dest: /etc/pki/rpm-gpg/RPM-GPG-KEY-pvekit-kubernetes
+                content: "{{ pvekit_packages_key }}"
+                mode: "0644"
+
+            # Excluded packages stay at their version when the host is updated
+            - name: Add the Kubernetes packages
+              ansible.builtin.yum_repository:
+                name: kubernetes
+                description: Kubernetes
+                baseurl: "{{ pvekit_repo }}/"
+                gpgkey: "{{ 'file:///etc/pki/rpm-gpg/RPM-GPG-KEY-pvekit-kubernetes' if pvekit_packages_key else pvekit_repo ~ '/repodata/repomd.xml.key' }}"
+                gpgcheck: true
+                repo_gpgcheck: true
+                exclude: kubeadm kubelet kubectl cri-tools kubernetes-cni
+
+            - name: Install kubeadm and kubelet
+              ansible.builtin.dnf:
+                name: ["kubeadm{{ pvekit_kubernetes_pin }}", "kubelet{{ pvekit_kubernetes_pin }}"]
+                disable_excludes: kubernetes
+                allow_downgrade: true
 
         - name: Start kubelet at boot
           ansible.builtin.systemd_service:

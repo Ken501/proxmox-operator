@@ -87,7 +87,7 @@ func main() {
 	flag.StringVar(&ownSecrets, "own-secrets", "", "Secrets that the operator itself runs with, separated by commas. HostConfigs can't use them.")
 	flag.StringVar(&ansibleImage, "ansible-image", "docker.io/alpine/ansible:2.22.1@sha256:237b8fc11082f96eb3b99d50f3113400abf2dbf43c7c610cc125748a1e229a15", "Ansible image that configures the hosts of HostConfigs.")
 	flag.StringVar(&jobPodJSON, "job-pod", "{}", "Settings of the pods of HostConfig Jobs: a JSON object with imagePullPolicy, imagePullSecrets, resources and allowedImages.")
-	flag.StringVar(&packagesJSON, "kubernetes-packages", "{}", "Where hosts install Kubernetes from when their HostConfig doesn't say: a JSON object with the url of an apt repository and its public key. The default is pkgs.k8s.io.")
+	flag.StringVar(&packagesJSON, "kubernetes-packages", "{}", "Where hosts install Kubernetes from when their HostConfig doesn't say: a JSON object with the url of an apt or dnf repository and its public key. The default is pkgs.k8s.io.")
 	flag.StringVar(&proxyJSON, "proxy", "{}", "HTTP proxy that hosts install packages and pull images through when their HostConfig doesn't say: a JSON object with its url, noProxy and loginSecretRef.")
 	flag.StringVar(&imagesJSON, "images", "{}", "Where containerd on hosts gets images from when their HostConfig doesn't say: a JSON object with the pause image and the mirrors of registries.")
 	flag.StringVar(&scheduling, "job-scheduling", "{}", "Where HostConfig Jobs may run: a JSON object with the nodeSelector and tolerations of their pods.")

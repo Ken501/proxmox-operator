@@ -166,7 +166,7 @@ after the playbooks. See [Joining the cluster](#joining-the-cluster).
 | Field | Default | Meaning |
 |---|---|---|
 | `apiServerEndpoint` | from `kube-public/cluster-info` | `host:port` of the API server the hosts join |
-| `installPackages` | `true` | prepare the host and install containerd, kubeadm and kubelet (Debian and Ubuntu) |
+| `installPackages` | `true` | prepare the host and install containerd, kubeadm and kubelet (on [these distributions](#distributions)) |
 | `versions` | none | [which versions](#versions) `installPackages` installs |
 | `kubernetesPackages` | `pkgs.k8s.io` | [where](#kubernetespackages) `installPackages` gets kubeadm and kubelet from |
 | `images` | the registries | [mirrors](#images) for the images that containerd pulls, and the `pause` image |
@@ -174,10 +174,30 @@ after the playbooks. See [Joining the cluster](#joining-the-cluster).
 | `labels` | none | labels of the nodes |
 | `ignorePreflightErrors` | none | kubeadm preflight checks that only warn |
 
+#### Distributions
+
+`installPackages` supports Debian, Ubuntu, and Rocky Linux and AlmaLinux 9 and 10. Others of the Red Hat family, such as
+Red Hat Enterprise Linux and CentOS Stream, use the same tasks but aren't tested. Fedora isn't supported yet. For everything else, see
+[Other distributions](../guides/join-hosts.md#other-distributions).
+
+On the Red Hat family:
+
+- **containerd** comes from the host's own package sources if they have a package `containerd` or `containerd.io`. Otherwise the
+  operator adds Docker's repository, `download.docker.com`, for this one package. To get it from a server of your own, add that
+  as a package source to the VM template.
+- **Version 10 needs a newer CPU type** than many VMs have: `x86-64-v3` or `host`. Set it with
+  [`vm.cpuType`](vmnodepool.md#cpu-type). AlmaLinux also has images for `x86-64-v2`.
+- **Version 10 may restart once before it joins.** A kernel module that Kubernetes needs is in the package
+  `kernel-modules-extra`. When the package sources no longer have it for the running kernel, the operator installs the newest
+  kernel and restarts the host.
+- **SELinux stays as it is.** containerd doesn't separate containers with it by default.
+- **firewalld** blocks the traffic of pods unless you open the [ports of Kubernetes](https://kubernetes.io/docs/reference/networking/ports-and-protocols/)
+  and of your network add-on. Do that, or turn it off, in the image or a playbook.
+
 #### `versions`
 
-By default, a node gets the newest patch of the cluster's minor version, and the containerd of
-its distribution. Nodes that join months apart then differ by a patch, which Kubernetes supports.
+By default, a node gets the newest patch of the cluster's minor version, and the newest containerd of
+its package sources. Nodes that join months apart then differ by a patch, which Kubernetes supports.
 To choose them yourself:
 
 ```yaml
@@ -191,7 +211,7 @@ kubeadmJoin:
   Otherwise the HostConfig says so (`JoinNotPossible`) and no host joins, so change it when you
   upgrade the cluster to another minor version. `Cluster` always takes the API server's own
   version.
-- `containerd` must be a version that the distribution still offers. Ubuntu and Debian keep only
+- `containerd` must be a version that the host's package sources still offer. Ubuntu and Debian keep only
   a few, so an exact version can stop working after a while. The run then fails at
   `Install containerd`.
 - Only hosts that haven't joined yet get these versions. The VMs of a VMNodePool whose nodes have
@@ -236,24 +256,25 @@ kubectl get hostconfig workers -o jsonpath='{.status.kubernetesVersions}'
 #### `kubernetesPackages`
 
 Hosts get kubeadm and kubelet from the Kubernetes project's server, `pkgs.k8s.io`. If they can't reach it, or may only
-use your own package server, name another apt repository with these packages:
+use your own package server, name another repository with these packages:
 
 ```yaml
 kubeadmJoin:
   kubernetesPackages:
-    url: https://mirror.example.com/kubernetes/{minor}/deb
+    url: https://mirror.example.com/kubernetes/{minor}/{type}
     key: |
       -----BEGIN PGP PUBLIC KEY BLOCK-----
       ...
       -----END PGP PUBLIC KEY BLOCK-----
 ```
 
-- `url` is the directory with the files `Packages` and `InRelease`. `{minor}` stands for the cluster's minor version, such as
+- `url` is the directory with the files `Packages` and `InRelease`, or for the Red Hat family, with `repodata`. `{type}` stands for
+  `deb` or `rpm`, whichever the host uses. You can leave it out if all hosts use the same. `{minor}` stands for the cluster's minor version, such as
   `v1.36`, so that it stays right after an upgrade. Without `{minor}`, change the URL when you upgrade the
   cluster to another minor version.
 - `key` is the public key that the repository is signed with. A mirror that copies `pkgs.k8s.io` unchanged keeps its
   signature, whose key is `https://pkgs.k8s.io/core:/stable:/v1.36/deb/Release.key`. Without `key`, hosts get it from
-  `Release.key` in the repository. They then trust whoever runs that server, so give the key if you can. With `http://` you must.
+  `Release.key` in the repository, or for the Red Hat family, from `repodata/repomd.xml.key`. They then trust whoever runs that server, so give the key if you can. With `http://` you must.
 - The hosts must trust the server's certificate. For a CA of your own, add it to the image, or with
   [`files`](#files) and a playbook, which both run before the host joins.
 - Logins in the URL aren't supported.
@@ -263,8 +284,8 @@ To use it for all HostConfigs, set the Helm value
 [`hostConfigs.kubernetesPackages`](../reference/configuration.md#helm-values). A HostConfig's own setting replaces it as
 a whole. Only hosts that join afterwards use it.
 
-Only the Kubernetes packages come from there. containerd comes from the distribution's servers, as the host's apt is
-configured.
+Only the Kubernetes packages come from there. containerd comes from the package sources that the host has, or on the
+Red Hat family from [Docker's repository](#distributions).
 
 #### `images`
 
@@ -300,8 +321,8 @@ kubeadmJoin:
 To use them for all HostConfigs, set the Helm values under [`hostConfigs.images`](../reference/configuration.md#helm-values). A
 HostConfig's own `images` replaces them as a whole. Only hosts that join afterwards use them.
 
-Without internet access, hosts also need the Kubernetes packages from [`kubernetesPackages`](#kubernetespackages), and an apt
-mirror for the distribution's own packages, which you set in the VM template.
+Without internet access, hosts also need the Kubernetes packages from [`kubernetesPackages`](#kubernetespackages), and a
+mirror for the distribution's own packages, which you set in the VM template. On the Red Hat family, it also needs containerd.
 
 #### `proxy`
 
@@ -318,6 +339,8 @@ kubeadmJoin:
 
 - apt, the download of the package key and containerd use it, for `http` and `https`. The settings stay on the host, so that later
   updates and image pulls work too.
+- On the Red Hat family, dnf only uses it while the host joins, because it has no exceptions like `noProxy`. For later updates,
+  set `proxy` in the image's `/etc/dnf/dnf.conf`.
 - `noProxy` are names, domains, IP addresses and networks that hosts reach directly. The API server and the host itself always are.
   apt only knows names and IPv4 addresses, so list a package mirror by its name.
 - `loginSecretRef` is a Secret in the operator's namespace with the keys `username` and `password`. On the hosts, only

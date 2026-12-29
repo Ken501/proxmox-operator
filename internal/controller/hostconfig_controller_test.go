@@ -562,7 +562,7 @@ func TestHostConfigJoinsNodePool(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`"apiServerEndpoint":"k8s.example.com:6443"`, hashes[0], `"pvekit_packages_url":"https://pkgs.k8s.io/core:/stable:/v1.36/deb"`, `"pvekit_packages_key":""`,
+		`"apiServerEndpoint":"k8s.example.com:6443"`, hashes[0], `"pvekit_packages_url":"https://pkgs.k8s.io/core:/stable:/v1.36/{type}"`, `"pvekit_packages_key":""`,
 		`"pvekit_node_labels":"tier=batch"`, `"effect":"NoSchedule"`,
 		string(token.Data["token-id"]) + "." + string(token.Data["token-secret"]),
 	} {
