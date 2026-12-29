@@ -984,7 +984,7 @@ _Appears in:_
 | `cores` _integer_ | Cores is the number of CPU cores. | 2 | Maximum: 512 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 | `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is the VM's memory, a whole number of MiB (for example `4Gi` or<br />`3072Mi`). |  |  |
 | `diskSize` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | DiskSize grows the template's boot disk to this size. Disks are never shrunk;<br />when unset or smaller than the template's disk, the disk keeps its size. |  | Optional: \{\} <br /> |
-| `cpuType` _string_ | CPUType is the Proxmox CPU type, for example `host` or `x86-64-v2-AES`. When<br />unset, the template's CPU type is kept. |  | MinLength: 1 <br />Optional: \{\} <br /> |
+| `cpuType` _string_ | CPUType is the Proxmox CPU type, for example `host` or `x86-64-v2-AES`. When<br />unset, the template's CPU type is kept. If that has none either, Proxmox uses<br />a basic model that much of today's software doesn't run on. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 | `startOnBoot` _boolean_ | StartOnBoot starts the VM when its Proxmox node boots. | true | Optional: \{\} <br /> |
 
 
@@ -1059,6 +1059,7 @@ _Appears in:_
 | `image` _[TemplateImage](#templateimage)_ | Image is the cloud image. Another checksum builds a new template, which replaces<br />the old one once it's done. |  |  |
 | `storage` _string_ | Storage is the Proxmox storage for the template's disk. It must allow the `images`<br />content type. It can't be changed: create another VMTemplate instead. |  | MaxLength: 100 <br />Pattern: `^[a-zA-Z][a-zA-Z0-9_.-]*[a-zA-Z0-9]$` <br /> |
 | `imageStorage` _string_ | ImageStorage is the Proxmox storage that nodes download the image to. It must allow<br />the `import` content type. The image is deleted once the templates are built, if the<br />token may delete on the storage. |  | MaxLength: 100 <br />Pattern: `^[a-zA-Z][a-zA-Z0-9_.-]*[a-zA-Z0-9]$` <br /> |
+| `cpuType` _string_ | CPUType is the Proxmox CPU type of the template, for example `x86-64-v2-AES` or `host`. VMs get<br />it unless their VMNodePool sets another. It counts for templates built from now on. When<br />unset, Proxmox uses a basic model that much of today's software doesn't run on. |  | MaxLength: 100 <br />MinLength: 1 <br />Optional: \{\} <br /> |
 | `nodes` _string array_ | Nodes are the Proxmox nodes that get a template. When unset, one node does if Storage is<br />shared, and every node that has Storage does if it isn't. |  | MaxItems: 64 <br />MinItems: 1 <br />items:MaxLength: 63 <br />items:MinLength: 1 <br />Optional: \{\} <br /> |
 
 

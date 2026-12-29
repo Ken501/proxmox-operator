@@ -482,7 +482,7 @@ func (p *templatePass) importImage(ctx context.Context, t *v1alpha1.BuiltTemplat
 		VMID: vmid, Name: p.vmt.Name, Pool: p.Pool, Tags: templateTag,
 		Description: fmt.Sprintf("Managed by proxmox-operator. Don't edit or delete this template by hand: change or delete the VMTemplate.\n\n%s: %s\n%s: %s\n%s: %s\n",
 			descCluster, p.ClusterID, descVMTemplate, p.vmt.Name, descImage, t.Checksum),
-		Storage: p.vmt.Spec.Storage, Image: p.vmt.Spec.ImageStorage + ":import/" + p.imageFile(t),
+		Storage: p.vmt.Spec.Storage, Image: p.vmt.Spec.ImageStorage + ":import/" + p.imageFile(t), CPUType: p.vmt.Spec.CPUType,
 	})
 	return p.started(ctx, t, "importing the image", upid, err)
 }

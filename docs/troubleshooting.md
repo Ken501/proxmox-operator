@@ -112,6 +112,12 @@ Proxmox and check, in this order:
 5. **May the token ask it?** The VM's message in the VMNodePool's status says if a
    privilege is missing.
 
+## A program stops with `Illegal instruction`
+
+Its VM probably has Proxmox's basic CPU model. The message can also name a missing feature, such as SSE4.2 or AVX. Check it on the
+node: `grep -m1 "model name" /proc/cpuinfo` then says `Common KVM processor`. Set a
+[CPU type](concepts/vmnodepool.md#cpu-type) in the VMNodePool, and replace its VMs.
+
 ## VMs get the same address
 
 The template has a machine ID that every clone shares, and many systems identify themselves to DHCP with it. Cloud

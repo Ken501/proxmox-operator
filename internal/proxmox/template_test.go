@@ -13,7 +13,7 @@ func TestTemplateFromImage(t *testing.T) {
 	if upid, err := c.DownloadImage(ctx, "pve1", "images", Download{URL: "https://images.example.com/a.img", Filename: "a.qcow2", Algorithm: "sha256", Checksum: "ab12"}); err != nil || upid == "" {
 		t.Errorf("DownloadImage = %q, %v", upid, err)
 	}
-	if upid, err := c.CreateVMFromImage(ctx, "pve1", ImageOptions{VMID: 9000, Name: "ubuntu", Pool: "operator", Storage: "local-lvm", Image: "images:import/a.qcow2"}); err != nil || upid == "" {
+	if upid, err := c.CreateVMFromImage(ctx, "pve1", ImageOptions{VMID: 9000, Name: "ubuntu", Pool: "operator", Storage: "local-lvm", Image: "images:import/a.qcow2", CPUType: "host"}); err != nil || upid == "" {
 		t.Errorf("CreateVMFromImage = %q, %v", upid, err)
 	}
 	if upid, err := c.ConvertToTemplate(ctx, "pve1", 9000); err != nil || upid == "" {
@@ -27,7 +27,7 @@ func TestTemplateFromImage(t *testing.T) {
 		params map[string]string
 	}{
 		{"/api2/json/nodes/pve1/storage/images/download-url", map[string]string{"content": "import", "checksum": "ab12", "checksum-algorithm": "sha256", "verify-certificates": "1"}},
-		{"/api2/json/nodes/pve1/qemu", map[string]string{"vmid": "9000", "pool": "operator", "scsi0": "local-lvm:0,import-from=images:import/a.qcow2,discard=on,iothread=1"}},
+		{"/api2/json/nodes/pve1/qemu", map[string]string{"vmid": "9000", "pool": "operator", "cpu": "host", "scsi0": "local-lvm:0,import-from=images:import/a.qcow2,discard=on,iothread=1"}},
 		{"/api2/json/nodes/pve1/qemu/9000/template", nil},
 	} {
 		got := (*reqs)[i]

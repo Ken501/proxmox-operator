@@ -374,7 +374,8 @@ spec:
                   cpuType:
                     description: |-
                       CPUType is the Proxmox CPU type, for example `host` or `x86-64-v2-AES`. When
-                      unset, the template's CPU type is kept.
+                      unset, the template's CPU type is kept. If that has none either, Proxmox uses
+                      a basic model that much of today's software doesn't run on.
                     minLength: 1
                     type: string
                   diskSize:

@@ -159,7 +159,8 @@ type VMSpec struct {
 	DiskSize *resource.Quantity `json:"diskSize,omitempty"`
 
 	// CPUType is the Proxmox CPU type, for example `host` or `x86-64-v2-AES`. When
-	// unset, the template's CPU type is kept.
+	// unset, the template's CPU type is kept. If that has none either, Proxmox uses
+	// a basic model that much of today's software doesn't run on.
 	// +kubebuilder:validation:MinLength=1
 	// +optional
 	CPUType string `json:"cpuType,omitempty"`

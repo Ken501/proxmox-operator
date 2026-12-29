@@ -613,7 +613,7 @@ func (f *fakeProxmox) CreateVMFromImage(_ context.Context, node string, o proxmo
 		return "", &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: fmt.Sprintf("VM %d already exists", o.VMID)}
 	}
 	f.vms[o.VMID] = &fakeVM{vmid: o.VMID, node: node, pool: o.Pool, cfg: proxmox.VMConfig{
-		"name": o.Name, "description": o.Description, "tags": o.Tags, "scsi0": fmt.Sprintf("%s:vm-%d-disk-0,size=3584M", o.Storage, o.VMID), "agent": "enabled=1",
+		"name": o.Name, "description": o.Description, "tags": o.Tags, "scsi0": fmt.Sprintf("%s:vm-%d-disk-0,size=3584M", o.Storage, o.VMID), "agent": "enabled=1", "cpu": o.CPUType,
 	}}
 	return f.task("qmcreate", node), nil
 }
