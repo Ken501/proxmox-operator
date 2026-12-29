@@ -216,6 +216,23 @@ _Appears in:_
 | `Outdated` | DisruptionOutdated is the replacement of outdated VMs.<br /> |
 
 
+#### Failover
+
+
+
+Failover says when the VMs of a Proxmox node that is offline are replaced.
+
+
+
+_Appears in:_
+- [VMNodePoolSpec](#vmnodepoolspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `after` _string_ | After is how long a VM's Proxmox node must be offline, and its Kubernetes node not Ready, before<br />the VM is replaced. At least `1m`. | 10m | MaxLength: 20 <br />Pattern: `^([0-9]\{1,6\}(s\|m\|h))+$` <br />Optional: \{\} <br /> |
+| `maxNodes` _integer_ | MaxNodes is how many Proxmox nodes with VMs of the pool may be offline for their VMs to be<br />replaced. With more, the cause is probably the network, and the operator waits. | 1 | Maximum: 1000 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+
+
 #### Host
 
 
@@ -622,10 +639,11 @@ _Appears in:_
 
 _Underlying type:_ _string_
 
-OutdatedReason is what a VM was built from that has changed since.
+OutdatedReason is what a VM was built from that has changed since, or why else it is to be
+replaced.
 
 _Validation:_
-- Enum: [Configuration Template Versions]
+- Enum: [Configuration Template Versions Requested]
 
 _Appears in:_
 - [VMStatus](#vmstatus)
@@ -635,6 +653,7 @@ _Appears in:_
 | `Configuration` | OutdatedConfiguration means the VMNodePool's `vm` or the CloudInitConfig changed.<br /> |
 | `Template` | OutdatedTemplate means new VMs are cloned from another template.<br /> |
 | `Versions` | OutdatedVersions means the Kubernetes node has other versions than the HostConfig's<br />`kubeadmJoin.versions`.<br /> |
+| `Requested` | OutdatedRequested means the VMNodePool's annotation `pvekit.dev/replace` names the VM.<br /> |
 
 
 #### Placement
@@ -797,6 +816,23 @@ _Appears in:_
 | `registry` _string_ | Registry as it is in the images' names, for example `registry.k8s.io` or `docker.io`. `*` is<br />every registry without a mirror of its own. |  | MaxLength: 253 <br />Pattern: `^(\*\|[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]\{1,5\})?)$` <br /> |
 | `url` _string_ | URL of the mirror, for example `https://mirror.example.com`. With a path, it is the complete<br />address of the registry's API, for example `https://mirror.example.com/v2/k8s`. |  | MaxLength: 500 <br />Pattern: `^https?://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?(/[a-zA-Z0-9._~-]+)*/?$` <br /> |
 | `ca` _string_ | CA is the certificate (PEM) of the authority that signed the mirror's certificate, when the hosts<br />don't trust it already. |  | MaxLength: 50000 <br />Pattern: `^\s*-----BEGIN CERTIFICATE-----` <br />Optional: \{\} <br /> |
+
+
+#### Repair
+
+
+
+Repair says when unhealthy VMs are repaired.
+
+
+
+_Appears in:_
+- [VMNodePoolSpec](#vmnodepoolspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `after` _string_ | After is how long a VM must be unhealthy before it is restarted, and how long that may<br />take to help before the VM is replaced. At least `1m`. | 10m | MaxLength: 20 <br />Pattern: `^([0-9]\{1,6\}(s\|m\|h))+$` <br />Optional: \{\} <br /> |
+| `maxUnhealthy` _string_ | MaxUnhealthy is how many VMs may be unhealthy at the same time for one to be repaired: a<br />number, or a percentage of the pool's VMs, rounded up. With more, the cause is probably<br />something else, such as the network, and the operator repairs none. | 40% | Pattern: `^([0-9]\{1,5\}\|[0-9]\{1,2\}%\|100%)$` <br />Optional: \{\} <br /> |
 
 
 #### SSHKeyReference
@@ -986,6 +1022,8 @@ _Appears in:_
 | `placement` _[Placement](#placement)_ | Placement chooses the Proxmox nodes the VMs run on. |  | Optional: \{\} <br /> |
 | `kubernetes` _[KubernetesNode](#kubernetesnode)_ | Kubernetes sets the labels and taints of the nodes the VMs register as. It<br />only applies when the CloudInitConfig joins VMs to Kubernetes. |  | Optional: \{\} <br /> |
 | `disruption` _[Disruption](#disruption)_ | Disruption controls when the operator removes VMs that aren't needed, and what happens to<br />outdated ones. | \{  \} | Optional: \{\} <br /> |
+| `repair` _[Repair](#repair)_ | Repair restarts VMs that stay unhealthy, and replaces them when that doesn't help. A VM is<br />unhealthy while its Kubernetes node isn't Ready, or when it failed and has no node. Without<br />this field, the operator only reports them. |  | Optional: \{\} <br /> |
+| `failover` _[Failover](#failover)_ | Failover replaces the VMs of a Proxmox node that is offline with new ones on other nodes. The old<br />VMs are deleted when their node is back. Without this field, the pool waits for the node. |  | Optional: \{\} <br /> |
 
 
 #### VMNodePoolStatus
@@ -1013,7 +1051,7 @@ _Appears in:_
 | `sizeOffers` _[NodeOffer](#nodeoffer) array_ | SizeOffers are the same for the VMs of Scaling's Sizes. |  | Optional: \{\} <br /> |
 | `createFailures` _[CreateFailures](#createfailures)_ | CreateFailures exists with Scaling, from a VM that couldn't be created until one is<br />Ready or the spec changes. |  | Optional: \{\} <br /> |
 | `vms` _[VMStatus](#vmstatus) array_ | VMs are the pool's VMs. |  | Optional: \{\} <br /> |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does, `OutOfRoom` that no Proxmox node can take another VM, and<br />`ReplacingOutdated` how far the replacement of outdated VMs is. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does, `OutOfRoom` that no Proxmox node can take another VM,<br />`ReplacingOutdated` how far the replacement of outdated VMs is, and `RepairingVMs`<br />what is done about unhealthy ones. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
 
 
@@ -1107,7 +1145,10 @@ _Appears in:_
 | `drainStartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | DrainStartedAt is when the operator began to drain the VM's Kubernetes node. |  | Optional: \{\} <br /> |
 | `emptySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | EmptySince is since when the VM's Kubernetes node has run nothing but DaemonSet pods,<br />in pools whose empty nodes are removed. |  | Optional: \{\} <br /> |
 | `underusedSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnderusedSince is since when all pods on the VM's Kubernetes node have had room on other<br />nodes, in pools whose underused nodes are removed. |  | Optional: \{\} <br /> |
-| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. Disruption.Outdated says what happens to it. |  | Enum: [Configuration Template Versions] <br />Optional: \{\} <br /> |
+| `lostSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | LostSince is since when the VM's Proxmox node has been offline and its Kubernetes node not<br />Ready, in pools with Failover. |  | Optional: \{\} <br /> |
+| `unhealthySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnhealthySince is since when the VM has been unhealthy, in pools with Repair. |  | Optional: \{\} <br /> |
+| `restartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | RestartedAt is when the operator last restarted the VM because it was unhealthy. It is<br />forgotten when the VM has been well an hour later. |  | Optional: \{\} <br /> |
+| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. Disruption.Outdated says what happens to it.<br />A VM that is `Requested` is replaced in any case. |  | Enum: [Configuration Template Versions Requested] <br />Optional: \{\} <br /> |
 | `message` _string_ | Message explains the phase, for example why the VM failed. |  | Optional: \{\} <br /> |
 
 
