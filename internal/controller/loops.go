@@ -52,6 +52,17 @@ func (p *pass) triedFor(pods []*corev1.Pod, another bool) {
 	}
 }
 
+// rememberTry remembers the pods that this pass adds VMs for, once the status has their number.
+// If it can't be stored, for example because the node pool changed meanwhile, no VM is created,
+// and the next pass has to add them.
+func (p *pass) rememberTry() {
+	// Without room there was no try: another pool may add a VM for these pods at once.
+	if p.roomless == "" && len(p.tryPods) > 0 {
+		p.triedFor(p.tryPods, p.tryAgain)
+	}
+	p.tryPods = nil
+}
+
 // withoutTried returns the pods for which a VM may be added now. The others go to left.
 func (p *pass) withoutTried(pods []*corev1.Pod, groups fit.Groups, left map[*corev1.Pod]string) []*corev1.Pod {
 	p.mu.Lock()
