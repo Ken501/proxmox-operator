@@ -313,6 +313,32 @@ spec:
                     maxProperties: 100
                     type: object
                 type: object
+              repair:
+                description: |-
+                  Repair restarts VMs that stay unhealthy, and replaces them when that doesn't help. A VM is
+                  unhealthy while its Kubernetes node isn't Ready, or when it failed and has no node. Without
+                  this field, the operator only reports them.
+                properties:
+                  after:
+                    default: 10m
+                    description: |-
+                      After is how long a VM must be unhealthy before it is restarted, and how long that may
+                      take to help before the VM is replaced. At least `1m`.
+                    maxLength: 20
+                    pattern: ^([0-9]{1,6}(s|m|h))+$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be at least 1m
+                      rule: duration(self) >= duration('1m')
+                  maxUnhealthy:
+                    default: 40%
+                    description: |-
+                      MaxUnhealthy is how many VMs may be unhealthy at the same time for one to be repaired: a
+                      number, or a percentage of the pool's VMs, rounded up. With more, the cause is probably
+                      something else, such as the network, and the operator repairs none.
+                    pattern: ^([0-9]{1,5}|[0-9]{1,2}%|100%)$
+                    type: string
+                type: object
               replicas:
                 default: 0
                 description: |-
@@ -457,8 +483,9 @@ spec:
                 description: |-
                   Conditions describe the pool's state. `Ready` is true when every VM is Ready
                   and the pool has all the VMs it should have. `ScalingForPendingPods` says what
-                  Scaling does, `OutOfRoom` that no Proxmox node can take another VM, and
-                  `ReplacingOutdated` how far the replacement of outdated VMs is.
+                  Scaling does, `OutOfRoom` that no Proxmox node can take another VM,
+                  `ReplacingOutdated` how far the replacement of outdated VMs is, and `RepairingVMs`
+                  what is done about unhealthy ones.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
@@ -823,6 +850,12 @@ spec:
                       - Deleting
                       - Failed
                       type: string
+                    restartedAt:
+                      description: |-
+                        RestartedAt is when the operator last restarted the VM because it was unhealthy. It is
+                        forgotten when the VM has been well an hour later.
+                      format: date-time
+                      type: string
                     startedAt:
                       description: StartedAt is when the operator last started the
                         VM.
@@ -837,6 +870,11 @@ spec:
                       description: |-
                         UnderusedSince is since when all pods on the VM's Kubernetes node have had room on other
                         nodes, in pools whose underused nodes are removed.
+                      format: date-time
+                      type: string
+                    unhealthySince:
+                      description: UnhealthySince is since when the VM has been unhealthy,
+                        in pools with Repair.
                       format: date-time
                       type: string
                     vmid:

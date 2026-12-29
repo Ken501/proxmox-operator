@@ -23,6 +23,10 @@ const (
 	// ConditionReplacing is set on VMNodePools whose outdated VMs are replaced: True while the
 	// operator is at it, and otherwise the message says what it waits for.
 	ConditionReplacing = "ReplacingOutdated"
+
+	// ConditionRepairing is set on VMNodePools whose unhealthy VMs are repaired: True while the
+	// operator restarts or replaces one, and otherwise the message says what it waits for.
+	ConditionRepairing = "RepairingVMs"
 )
 
 // Condition reasons.
@@ -68,6 +72,8 @@ const (
 	ReasonReplacing               = "Replacing"
 	ReasonWaiting                 = "Waiting"
 	ReasonUpToDate                = "UpToDate"
+	ReasonRepairing               = "Repairing"
+	ReasonHealthy                 = "Healthy"
 )
 
 // Finalizer keeps a VMNodePool until its VMs are deleted.

@@ -220,6 +220,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 	p.sync(ctx)
 	p.markOutdated(ctx) // before anything is decided by it
 	p.demand(ctx)
+	p.repair(ctx)
 	p.replaceOutdated(ctx)
 	p.scale(ctx)
 	p.afterScaling(ctx)
