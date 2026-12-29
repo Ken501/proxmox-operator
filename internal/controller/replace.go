@@ -110,8 +110,8 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 	if len(active) > wanted(np) {
 		return waiting("%d outdated VM(s) stay for now: the pool has more VMs than it should", outdated)
 	}
-	if len(active) < len(vms) {
-		return working("%d outdated VM(s) left; waiting until %d VM(s) are deleted", outdated, len(vms)-len(active))
+	if n := p.leavingVMs(); n > 0 {
+		return working("%d outdated VM(s) left; waiting until %d VM(s) are deleted", outdated, n)
 	}
 
 	var nodes corev1.NodeList

@@ -27,7 +27,7 @@ var (
 	}, []string{"vmnodepool"})
 	vmRepairs = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "proxmox_operator_vm_repairs_total",
-		Help: "Unhealthy VMs that were repaired, by action: restart or replace.",
+		Help: "Unhealthy VMs that were repaired, by action: restart, replace, or failover for VMs of an offline Proxmox node.",
 	}, []string{"vmnodepool", "action"})
 	hostRuns = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "proxmox_operator_host_runs_total",

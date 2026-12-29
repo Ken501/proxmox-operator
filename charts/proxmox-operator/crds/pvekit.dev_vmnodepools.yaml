@@ -179,6 +179,32 @@ spec:
                     - Replace
                     type: string
                 type: object
+              failover:
+                description: |-
+                  Failover replaces the VMs of a Proxmox node that is offline with new ones on other nodes. The old
+                  VMs are deleted when their node is back. Without this field, the pool waits for the node.
+                properties:
+                  after:
+                    default: 10m
+                    description: |-
+                      After is how long a VM's Proxmox node must be offline, and its Kubernetes node not Ready, before
+                      the VM is replaced. At least `1m`.
+                    maxLength: 20
+                    pattern: ^([0-9]{1,6}(s|m|h))+$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: must be at least 1m
+                      rule: duration(self) >= duration('1m')
+                  maxNodes:
+                    default: 1
+                    description: |-
+                      MaxNodes is how many Proxmox nodes with VMs of the pool may be offline for their VMs to be
+                      replaced. With more, the cause is probably the network, and the operator waits.
+                    format: int32
+                    maximum: 1000
+                    minimum: 1
+                    type: integer
+                type: object
               kubernetes:
                 description: |-
                   Kubernetes sets the labels and taints of the nodes the VMs register as. It
@@ -801,6 +827,12 @@ spec:
                       description: |-
                         InitialName is the name the VM was created with, when it got another one at its first
                         boot, see VMNameTemplate. Its cloud-init ISO is named after it.
+                      type: string
+                    lostSince:
+                      description: |-
+                        LostSince is since when the VM's Proxmox node has been offline and its Kubernetes node not
+                        Ready, in pools with Failover.
+                      format: date-time
                       type: string
                     memory:
                       anyOf:

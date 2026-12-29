@@ -216,6 +216,23 @@ _Appears in:_
 | `Outdated` | DisruptionOutdated is the replacement of outdated VMs.<br /> |
 
 
+#### Failover
+
+
+
+Failover says when the VMs of a Proxmox node that is offline are replaced.
+
+
+
+_Appears in:_
+- [VMNodePoolSpec](#vmnodepoolspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `after` _string_ | After is how long a VM's Proxmox node must be offline, and its Kubernetes node not Ready, before<br />the VM is replaced. At least `1m`. | 10m | MaxLength: 20 <br />Pattern: `^([0-9]\{1,6\}(s\|m\|h))+$` <br />Optional: \{\} <br /> |
+| `maxNodes` _integer_ | MaxNodes is how many Proxmox nodes with VMs of the pool may be offline for their VMs to be<br />replaced. With more, the cause is probably the network, and the operator waits. | 1 | Maximum: 1000 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+
+
 #### Host
 
 
@@ -915,6 +932,7 @@ _Appears in:_
 | `kubernetes` _[KubernetesNode](#kubernetesnode)_ | Kubernetes sets the labels and taints of the nodes the VMs register as. It<br />only applies when the CloudInitConfig joins VMs to Kubernetes. |  | Optional: \{\} <br /> |
 | `disruption` _[Disruption](#disruption)_ | Disruption controls when the operator removes VMs that aren't needed, and what happens to<br />outdated ones. | \{  \} | Optional: \{\} <br /> |
 | `repair` _[Repair](#repair)_ | Repair restarts VMs that stay unhealthy, and replaces them when that doesn't help. A VM is<br />unhealthy while its Kubernetes node isn't Ready, or when it failed and has no node. Without<br />this field, the operator only reports them. |  | Optional: \{\} <br /> |
+| `failover` _[Failover](#failover)_ | Failover replaces the VMs of a Proxmox node that is offline with new ones on other nodes. The old<br />VMs are deleted when their node is back. Without this field, the pool waits for the node. |  | Optional: \{\} <br /> |
 
 
 #### VMNodePoolStatus
@@ -1036,6 +1054,7 @@ _Appears in:_
 | `drainStartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | DrainStartedAt is when the operator began to drain the VM's Kubernetes node. |  | Optional: \{\} <br /> |
 | `emptySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | EmptySince is since when the VM's Kubernetes node has run nothing but DaemonSet pods,<br />in pools whose empty nodes are removed. |  | Optional: \{\} <br /> |
 | `underusedSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnderusedSince is since when all pods on the VM's Kubernetes node have had room on other<br />nodes, in pools whose underused nodes are removed. |  | Optional: \{\} <br /> |
+| `lostSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | LostSince is since when the VM's Proxmox node has been offline and its Kubernetes node not<br />Ready, in pools with Failover. |  | Optional: \{\} <br /> |
 | `unhealthySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnhealthySince is since when the VM has been unhealthy, in pools with Repair. |  | Optional: \{\} <br /> |
 | `restartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | RestartedAt is when the operator last restarted the VM because it was unhealthy. It is<br />forgotten when the VM has been well an hour later. |  | Optional: \{\} <br /> |
 | `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. Disruption.Outdated says what happens to it. |  | Enum: [Configuration Template Versions] <br />Optional: \{\} <br /> |
