@@ -171,3 +171,23 @@ func TestPoolCaresForVersions(t *testing.T) {
 		t.Error("no pass for another version")
 	}
 }
+
+// Listing the nodes is allowed with the chart's defaults, without scaling for pending pods.
+func TestVersionsWithChartPermissions(t *testing.T) {
+	const name = "versions-rights"
+	create(t, versionedConfig(name, &v1alpha1.NodeVersions{Kubernetes: "1.36.1"}))
+	s := startReplacing(t, name, 1, func(spec *v1alpha1.VMNodePoolSpec) { spec.Disruption.Outdated = v1alpha1.OutdatedKeep })
+	c := operatorClient(t, name)
+	s.r.Client, s.r.Reader = c, c
+	np := getNodePool(t, name)
+	np.Status.VMs[0].Outdated, np.Status.OutdatedVMs = nil, 0
+	np.Status.NodeVersions = &v1alpha1.PoolNodeVersions{Kubernetes: "1.36.1", Since: metav1.NewTime(s.now.Add(time.Second))}
+	if err := k8sClient.Status().Update(context.Background(), &np); err != nil {
+		t.Fatal(err)
+	}
+	s.kubelet = "1.36.0"
+	s.pass()
+	if np := getNodePool(t, name); np.Status.OutdatedVMs != 1 {
+		t.Errorf("status = %+v, want its VM outdated", np.Status)
+	}
+}
