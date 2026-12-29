@@ -594,6 +594,26 @@ spec:
                 - cores
                 - memory
                 type: object
+              nodeVersions:
+                description: |-
+                  NodeVersions are the versions that new Kubernetes nodes of the pool get, when the
+                  HostConfig sets them.
+                properties:
+                  containerd:
+                    description: Containerd is the version of containerd.
+                    type: string
+                  kubernetes:
+                    description: Kubernetes is the version of kubeadm and kubelet.
+                    type: string
+                  since:
+                    description: |-
+                      Since is when the operator first saw these. Only VMs that are older can be outdated
+                      because of them.
+                    format: date-time
+                    type: string
+                required:
+                - since
+                type: object
               observedGeneration:
                 description: ObservedGeneration is the generation the status was computed
                   for.
@@ -789,6 +809,7 @@ spec:
                         enum:
                         - Configuration
                         - Template
+                        - Versions
                         type: string
                       type: array
                       x-kubernetes-list-type: set

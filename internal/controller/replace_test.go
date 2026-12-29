@@ -21,16 +21,17 @@ import (
 
 // replacing is a node pool of n VMs with a Kubernetes node each, and the world around it.
 type replacing struct {
-	t      *testing.T
-	name   string
-	n      int
-	pve    *fakeProxmox
-	r      *VMNodePoolReconciler
-	now    time.Time
-	joins  bool     // new VMs get a node
-	first  []string // names: Proxmox gives VMIDs again
-	most   int      // VMs at the same time
-	fewest int      // VMs that can take pods
+	t       *testing.T
+	name    string
+	n       int
+	pve     *fakeProxmox
+	r       *VMNodePoolReconciler
+	now     time.Time
+	joins   bool     // new VMs get a node
+	first   []string // names: Proxmox gives VMIDs again
+	most    int      // VMs at the same time
+	fewest  int      // VMs that can take pods
+	kubelet string   // the version that new nodes have
 }
 
 // withoutNodes is the pool whose VMs don't join Kubernetes.
@@ -40,7 +41,7 @@ func startReplacing(t *testing.T, name string, n int32, mutate func(*v1alpha1.VM
 	t.Helper()
 	pve := newFakeProxmox()
 	pve.instantClone = true
-	s := &replacing{t: t, name: name, n: int(n), pve: pve, r: newNodePoolReconciler(pve), now: time.Now().Truncate(time.Second), joins: name != withoutNodes}
+	s := &replacing{t: t, name: name, n: int(n), pve: pve, r: newNodePoolReconciler(pve), now: time.Now().Truncate(time.Second), joins: name != withoutNodes, kubelet: "1.36.0"}
 	s.r.Now = func() time.Time { return s.now }
 	s.r.DrainTimeout, s.r.ResyncPeriod = DefaultDrainTimeout, 10*time.Minute
 	cic := readyConfig(t, pve, name+"-config", nil)
@@ -81,6 +82,7 @@ func (s *replacing) pass() {
 		if err := k8sClient.Update(context.Background(), node); err != nil {
 			s.t.Fatal(err)
 		}
+		node.Status.NodeInfo.KubeletVersion = "v" + s.kubelet
 		room := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("2Gi"), corev1.ResourcePods: resource.MustParse("110")}
 		node.Status.Allocatable, node.Status.Capacity = room, room
 		node.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(s.now)}}

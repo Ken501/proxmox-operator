@@ -567,7 +567,7 @@ _Underlying type:_ _string_
 OutdatedReason is what a VM was built from that has changed since.
 
 _Validation:_
-- Enum: [Configuration Template]
+- Enum: [Configuration Template Versions]
 
 _Appears in:_
 - [VMStatus](#vmstatus)
@@ -576,6 +576,7 @@ _Appears in:_
 | --- | --- |
 | `Configuration` | OutdatedConfiguration means the VMNodePool's `vm` or the CloudInitConfig changed.<br /> |
 | `Template` | OutdatedTemplate means new VMs are cloned from another template.<br /> |
+| `Versions` | OutdatedVersions means the Kubernetes node has other versions than the HostConfig's<br />`kubeadmJoin.versions`.<br /> |
 
 
 #### Placement
@@ -651,6 +652,24 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `inline` _string_ | Inline is the playbook's YAML. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 | `configMapRef` _[KeyReference](#keyreference)_ | ConfigMapRef selects a ConfigMap key that holds the playbook's YAML. A change to<br />it configures the hosts again, within the operator's resync period. |  | Optional: \{\} <br /> |
+
+
+#### PoolNodeVersions
+
+
+
+PoolNodeVersions are the versions new Kubernetes nodes of a pool get.
+
+
+
+_Appears in:_
+- [VMNodePoolStatus](#vmnodepoolstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `kubernetes` _string_ | Kubernetes is the version of kubeadm and kubelet. |  | Optional: \{\} <br /> |
+| `containerd` _string_ | Containerd is the version of containerd. |  | Optional: \{\} <br /> |
+| `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | Since is when the operator first saw these. Only VMs that are older can be outdated<br />because of them. |  |  |
 
 
 #### PoolResources
@@ -875,6 +894,7 @@ _Appears in:_
 | `replicas` _integer_ | Replicas is the number of VMs in the pool, in any phase. |  | Optional: \{\} <br /> |
 | `readyReplicas` _integer_ | ReadyReplicas is the number of VMs in the Ready phase. |  | Optional: \{\} <br /> |
 | `outdatedVMs` _integer_ | OutdatedVMs is the number of VMs that were built from an older configuration or template. |  | Optional: \{\} <br /> |
+| `nodeVersions` _[PoolNodeVersions](#poolnodeversions)_ | NodeVersions are the versions that new Kubernetes nodes of the pool get, when the<br />HostConfig sets them. |  | Optional: \{\} <br /> |
 | `extraVMs` _integer_ | ExtraVMs is 1 while the pool has, or gets, one VM more to replace an outdated one. |  | Optional: \{\} <br /> |
 | `desiredReplicas` _integer_ | DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or<br />more when pending pods needed them. |  | Optional: \{\} <br /> |
 | `plannedVMs` _[PlannedVMs](#plannedvms) array_ | PlannedVMs are the VMs to create for pending pods, when Scaling has Sizes. |  | Optional: \{\} <br /> |
@@ -976,7 +996,7 @@ _Appears in:_
 | `drainStartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | DrainStartedAt is when the operator began to drain the VM's Kubernetes node. |  | Optional: \{\} <br /> |
 | `emptySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | EmptySince is since when the VM's Kubernetes node has run nothing but DaemonSet pods,<br />in pools whose empty nodes are removed. |  | Optional: \{\} <br /> |
 | `underusedSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnderusedSince is since when all pods on the VM's Kubernetes node have had room on other<br />nodes, in pools whose underused nodes are removed. |  | Optional: \{\} <br /> |
-| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. Disruption.Outdated says what happens to it. |  | Enum: [Configuration Template] <br />Optional: \{\} <br /> |
+| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. Disruption.Outdated says what happens to it. |  | Enum: [Configuration Template Versions] <br />Optional: \{\} <br /> |
 | `message` _string_ | Message explains the phase, for example why the VM failed. |  | Optional: \{\} <br /> |
 
 

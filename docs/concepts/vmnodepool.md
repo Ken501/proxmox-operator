@@ -342,10 +342,16 @@ workers   ubuntu   3          3     3       2          12d
 |---|---|
 | `Configuration` | `vm` or the sizes of the VMNodePool; or the template's name or VMID, the storage, network, user, SSH keys, `userData` or `installGuestAgent` of the CloudInitConfig |
 | `Template` | the template it was cloned from is gone, has another name now, or was built again by a [VMTemplate](vmtemplate.md) |
+| `Versions` | its Kubernetes node has another version of Kubernetes or containerd than [`kubeadmJoin.versions`](hostconfig.md#versions) of the HostConfig sets |
 
 - **Not counted:** `replicas`, `placement`, names, labels, taints, Proxmox tags and the ISO
   storage. They don't make another VM.
 - **Not noticed:** a template that you changed in place, with the same name and VMID.
+- **Versions:** without `kubeadmJoin.versions`, no node is outdated by its versions. With
+  `kubernetes: Cluster`, nodes only become outdated when the API server's version has stayed the
+  same for 10 minutes, because it changes back and forth while a control plane is upgraded.
+  `status.nodeVersions` has the versions that new nodes get, and since when. Newer VMs aren't
+  outdated by them, so a node that comes up with another version isn't replaced over and over.
 - **Not known:** VMs of operator versions that didn't record it yet.
 
 ##### Replacing them

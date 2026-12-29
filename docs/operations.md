@@ -300,7 +300,9 @@ Before you upgrade Kubernetes, check that the operator is
 To upgrade Kubernetes on joined nodes, follow the
 [kubeadm guide](https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/upgrading-linux-nodes/).
 The operator installs the control plane's minor version on new nodes, and never upgrades a
-node that joined.
+node that joined. It can replace the VMs of a VMNodePool instead, one at a time: set
+[`kubeadmJoin.versions.kubernetes: Cluster`](concepts/hostconfig.md#versions) and
+[`disruption.outdated: Replace`](concepts/vmnodepool.md#replacing-them).
 
 ## Rotating credentials
 

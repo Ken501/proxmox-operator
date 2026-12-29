@@ -188,8 +188,11 @@ kubeadmJoin:
 - `containerd` must be a version that the distribution still offers. Ubuntu and Debian keep only
   a few, so an exact version can stop working after a while. The run then fails at
   `Install containerd`.
-- Only hosts that haven't joined yet get these versions. To move existing nodes to them, replace
-  their VMs. As with every change of a HostConfig, your playbooks run again on all hosts.
+- Only hosts that haven't joined yet get these versions. The VMs of a VMNodePool whose nodes have
+  others are [outdated](vmnodepool.md#outdated-vms), and with `disruption.outdated: Replace`, the
+  operator [replaces them](vmnodepool.md#replacing-them) one at a time. So with
+  `kubernetes: Cluster`, the nodes follow the control plane after you have upgraded it.
+- As with every change of a HostConfig, your playbooks run again on all hosts.
 
 ### `timeout`
 

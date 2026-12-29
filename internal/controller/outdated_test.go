@@ -36,6 +36,8 @@ func TestMarkOutdated(t *testing.T) {
 		Storage: "disks", ImageStorage: "images",
 	}}
 	create(t, vmt)
+	const pool = "outdated-marks"
+	create(t, versionedConfig(pool, &v1alpha1.NodeVersions{Kubernetes: "1.36.1"}))
 	templates := func(list ...v1alpha1.BuiltTemplate) {
 		t.Helper()
 		vmt.Status.Templates = list
@@ -99,17 +101,19 @@ func TestMarkOutdated(t *testing.T) {
 		}},
 		{name: "configuration isn't ready", change: func(p *pass) { p.cic = nil }, before: []v1alpha1.OutdatedReason{template}, want: []v1alpha1.OutdatedReason{template}},
 		{name: "VM can't be read", change: func(p *pass) { p.vms = map[int]*observedVM{2: {}} }, before: []v1alpha1.OutdatedReason{template}, want: []v1alpha1.OutdatedReason{template}},
+		{name: "another version, and its node can't be found", change: func(*pass) {}, before: []v1alpha1.OutdatedReason{v1alpha1.OutdatedVersions}, want: []v1alpha1.OutdatedReason{v1alpha1.OutdatedVersions}},
 		{name: "key can't be read", change: func(p *pass) { p.Namespace, p.Reader = "outdated-none", noReader{k8sClient} }, before: []v1alpha1.OutdatedReason{template}, want: []v1alpha1.OutdatedReason{template}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			templates()
 			np, cic := hashInput()
+			np.Name = pool
 			np.Status.VMs = []v1alpha1.VMStatus{
 				{Name: "a", VMID: 1, Phase: v1alpha1.VMPhaseReady, CreatedAt: &created, Outdated: tc.before},
 				{Name: "b", VMID: 3, Phase: v1alpha1.VMPhaseDeleting, Outdated: []v1alpha1.OutdatedReason{configuration}},
 			}
 			p := &pass{
-				VMNodePoolReconciler: &VMNodePoolReconciler{Client: k8sClient, Reader: k8sClient, Namespace: ns.Name, Version: "v1"},
+				VMNodePoolReconciler: &VMNodePoolReconciler{Client: k8sClient, Reader: k8sClient, Namespace: ns.Name, Version: "v1", ServerVersion: func() (string, error) { return "v1.36.1", nil }},
 				nodePool:             np, cic: cic, templateNames: map[int32]string{tpl: "ubuntu"},
 				nodes:  []proxmox.Resource{{Node: "pve1", Status: "online"}, {Node: "pve2", Status: "offline"}},
 				guests: []proxmox.Resource{guest(tpl, "ubuntu", "pve1", 1)},
