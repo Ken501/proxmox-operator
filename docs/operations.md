@@ -288,11 +288,11 @@ The operator doesn't back up the VMs' disks.
 See [Upgrading](getting-started/installation.md#upgrading). Read the release notes first,
 and apply the CRDs before the chart. An upgrade doesn't restart or change VMs.
 
-To update the *VMs*, for example to a newer template, change the CloudInitConfig and
-replace them: scale the VMNodePool up, move the work, and scale down. Scaling down removes
-the newest VMs first, so for a full replacement create a second VMNodePool and delete the
-first. `kubectl get vmnodepools -o wide` shows how many VMs are still
-[outdated](concepts/vmnodepool.md#outdated-vms).
+To update the *VMs*, for example to a newer template, change the CloudInitConfig.
+`kubectl get vmnodepools -o wide` shows how many VMs are then
+[outdated](concepts/vmnodepool.md#outdated-vms). With `disruption.outdated: Replace`, the operator
+[replaces them](concepts/vmnodepool.md#replacing-them) one at a time. To do it by hand, create a
+second VMNodePool and delete the first.
 
 Before you upgrade Kubernetes, check that the operator is
 [tested with the new version](getting-started/installation.md#kubernetes-versions).

@@ -173,6 +173,7 @@ _Appears in:_
 | `consolidationPolicy` _[ConsolidationPolicy](#consolidationpolicy)_ | ConsolidationPolicy is which nodes the operator removes: only those that run nothing, or<br />also those whose pods all have room on other nodes. It then evicts these pods, one node<br />of the pool at a time. | WhenEmpty | Enum: [WhenEmpty WhenEmptyOrUnderutilized] <br />Optional: \{\} <br /> |
 | `deleteEmptyDirData` _boolean_ | DeleteEmptyDirData also lets pods with emptyDir volumes be moved off underused nodes. What<br />is in these volumes is lost then. Without it, such a pod keeps its node. |  | Optional: \{\} <br /> |
 | `consolidateAfter` _string_ | ConsolidateAfter is how long a node must run nothing but DaemonSet pods before<br />the operator deletes its VM. It applies to pools with Scaling.PendingPods, which never<br />shrink below Replicas this way. `Never` turns it off. | 5m | Pattern: `^(([0-9]+(s\|m\|h))+\|Never)$` <br />Optional: \{\} <br /> |
+| `outdated` _[OutdatedPolicy](#outdatedpolicy)_ | Outdated is what happens to VMs that were built from an older configuration or template:<br />`Keep` leaves them, `Replace` replaces them one at a time. For that, the pool gets one VM<br />more for a while, which Limits must allow. | Keep | Enum: [Keep Replace] <br />Optional: \{\} <br /> |
 | `budgets` _[DisruptionBudget](#disruptionbudget) array_ | Budgets limit how many VMs the operator may remove at the same time, and when. Of those<br />that hold at the moment, the strictest counts. Without any, there is no limit. They don't<br />apply to what you ask for yourself, such as fewer Replicas. |  | MaxItems: 20 <br />Optional: \{\} <br /> |
 
 
@@ -193,7 +194,7 @@ _Appears in:_
 | `schedule` _string_ | Schedule is when the budget begins to hold, as in a CronJob: `0 8 * * mon-fri`, or<br />`@daily`. Without it, the budget always holds. |  | MaxLength: 100 <br />MinLength: 1 <br />Optional: \{\} <br /> |
 | `duration` _string_ | Duration is how long the budget holds from then on, in hours and minutes: `10h`, `1h30m`. |  | MinLength: 2 <br />Pattern: `^([0-9]\{1,4\}h)?([0-9]\{1,5\}m)?$` <br />Optional: \{\} <br /> |
 | `timeZone` _string_ | TimeZone of the schedule, for example `Europe/Madrid`. Default: UTC. |  | MaxLength: 64 <br />MinLength: 1 <br />Optional: \{\} <br /> |
-| `reasons` _[DisruptionReason](#disruptionreason) array_ | Reasons the budget is about. Default: all. |  | Enum: [Empty Underutilized] <br />MaxItems: 5 <br />Optional: \{\} <br /> |
+| `reasons` _[DisruptionReason](#disruptionreason) array_ | Reasons the budget is about. Default: all. |  | Enum: [Empty Underutilized Outdated] <br />MaxItems: 5 <br />Optional: \{\} <br /> |
 
 
 #### DisruptionReason
@@ -203,7 +204,7 @@ _Underlying type:_ _string_
 DisruptionReason is why the operator removes a VM by itself.
 
 _Validation:_
-- Enum: [Empty Underutilized]
+- Enum: [Empty Underutilized Outdated]
 
 _Appears in:_
 - [DisruptionBudget](#disruptionbudget)
@@ -212,6 +213,7 @@ _Appears in:_
 | --- | --- |
 | `Empty` | DisruptionEmpty is the removal of nodes that run nothing.<br /> |
 | `Underutilized` | DisruptionUnderutilized is the removal of nodes whose pods have room on other nodes.<br /> |
+| `Outdated` | DisruptionOutdated is the replacement of outdated VMs.<br /> |
 
 
 #### Host
@@ -520,6 +522,24 @@ _Validation:_
 _Appears in:_
 - [Placement](#placement)
 
+
+
+#### OutdatedPolicy
+
+_Underlying type:_ _string_
+
+OutdatedPolicy is what happens to outdated VMs.
+
+_Validation:_
+- Enum: [Keep Replace]
+
+_Appears in:_
+- [Disruption](#disruption)
+
+| Field | Description |
+| --- | --- |
+| `Keep` | OutdatedKeep leaves outdated VMs as they are.<br /> |
+| `Replace` | OutdatedReplace replaces them.<br /> |
 
 
 #### OutdatedReason
@@ -837,6 +857,7 @@ _Appears in:_
 | `replicas` _integer_ | Replicas is the number of VMs in the pool, in any phase. |  | Optional: \{\} <br /> |
 | `readyReplicas` _integer_ | ReadyReplicas is the number of VMs in the Ready phase. |  | Optional: \{\} <br /> |
 | `outdatedVMs` _integer_ | OutdatedVMs is the number of VMs that were built from an older configuration or template. |  | Optional: \{\} <br /> |
+| `extraVMs` _integer_ | ExtraVMs is 1 while the pool has, or gets, one VM more to replace an outdated one. |  | Optional: \{\} <br /> |
 | `desiredReplicas` _integer_ | DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or<br />more when pending pods needed them. |  | Optional: \{\} <br /> |
 | `plannedVMs` _[PlannedVMs](#plannedvms) array_ | PlannedVMs are the VMs to create for pending pods, when Scaling has Sizes. |  | Optional: \{\} <br /> |
 | `resources` _[PoolResources](#poolresources)_ | Resources are the resources the pool's VMs have in total; Limits are checked<br />against them. |  | Optional: \{\} <br /> |
@@ -844,7 +865,7 @@ _Appears in:_
 | `sizeOffers` _[NodeOffer](#nodeoffer) array_ | SizeOffers are the same for the VMs of Scaling's Sizes. |  | Optional: \{\} <br /> |
 | `createFailures` _[CreateFailures](#createfailures)_ | CreateFailures exists with Scaling, from a VM that couldn't be created until one is<br />Ready or the spec changes. |  | Optional: \{\} <br /> |
 | `vms` _[VMStatus](#vmstatus) array_ | VMs are the pool's VMs. |  | Optional: \{\} <br /> |
-| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does, and `OutOfRoom` that no Proxmox node can take another VM. |  | Optional: \{\} <br /> |
+| `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the pool's state. `Ready` is true when every VM is Ready<br />and the pool has all the VMs it should have. `ScalingForPendingPods` says what<br />Scaling does, `OutOfRoom` that no Proxmox node can take another VM, and<br />`ReplacingOutdated` how far the replacement of outdated VMs is. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |
 
 
@@ -937,7 +958,7 @@ _Appears in:_
 | `drainStartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | DrainStartedAt is when the operator began to drain the VM's Kubernetes node. |  | Optional: \{\} <br /> |
 | `emptySince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | EmptySince is since when the VM's Kubernetes node has run nothing but DaemonSet pods,<br />in pools whose empty nodes are removed. |  | Optional: \{\} <br /> |
 | `underusedSince` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | UnderusedSince is since when all pods on the VM's Kubernetes node have had room on other<br />nodes, in pools whose underused nodes are removed. |  | Optional: \{\} <br /> |
-| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. The operator leaves such VMs as they are. |  | Enum: [Configuration Template] <br />Optional: \{\} <br /> |
+| `outdated` _[OutdatedReason](#outdatedreason) array_ | Outdated is what has changed since the VM was built. A new VM would be another one: its<br />`Configuration` or its `Template` differs. Disruption.Outdated says what happens to it. |  | Enum: [Configuration Template] <br />Optional: \{\} <br /> |
 | `message` _string_ | Message explains the phase, for example why the VM failed. |  | Optional: \{\} <br /> |
 
 

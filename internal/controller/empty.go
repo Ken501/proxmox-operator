@@ -63,6 +63,9 @@ func (p *pass) recheckIn(d time.Duration) {
 // below its replicas.
 func (p *pass) removeEmpty(ctx context.Context) {
 	np := p.nodePool
+	if np.Status.ExtraVMs > 0 {
+		return // the new VM of a replacement is empty at first
+	}
 	after, on := consolidateAfter(np)
 	spare := target(np) - int(ptrValue(np.Spec.Replicas))
 	if !on || p.DrainTimeout <= 0 || p.waiting || spare <= 0 {

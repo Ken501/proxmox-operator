@@ -348,8 +348,45 @@ workers   ubuntu   3          3     3       2          12d
 - **Not noticed:** a template that you changed in place, with the same name and VMID.
 - **Not known:** VMs of operator versions that didn't record it yet.
 
-The operator doesn't replace outdated VMs by itself. [Upgrades](../operations.md#upgrades)
-describes how to do it with a second VMNodePool.
+##### Replacing them
+
+By default, outdated VMs stay. With `disruption.outdated: Replace`, the operator replaces them, one
+at a time:
+
+1. It creates one VM more than the pool should have, and waits until its Kubernetes node has been
+   Ready for a minute.
+2. It cordons the node of the oldest outdated VM and evicts its pods.
+3. When the pods are gone, it deletes the VM and goes on with the next one.
+
+To do that only at night, close the day with a budget:
+
+```yaml
+disruption:
+  outdated: Replace
+  budgets:
+    - nodes: "0"
+      reasons: [Outdated]
+      schedule: "0 6 * * *"        # from 6:00 to 22:00, none is replaced
+      duration: 16h
+      timeZone: Europe/Madrid
+```
+
+- **A configuration that doesn't work costs one VM, not the pool.** While a new VM isn't Ready, no
+  old one goes.
+- **`limits` must allow one VM more.** Otherwise nothing is replaced.
+- **These nodes stay:** those that are cordoned by somebody else or have a pod that can't leave,
+  for the same reasons as [underused nodes](#underused-nodes): the annotation
+  `pvekit.dev/do-not-disrupt`, a PodDisruptionBudget, data on the node, or no room elsewhere. Pods
+  with rules about other pods are moved here, though.
+- **Pods aren't forced.** If they haven't left within `drainTimeout`, the node takes pods again,
+  and the operator tries again later, after a longer pause each time.
+- **With `vmNames`,** the old VM goes first, because the new one gets its name. The pool has one VM
+  less meanwhile.
+- **With `scaling.pendingPods`,** pods that wait for a VM come first, and an outdated node that is
+  empty goes without a new VM.
+- **When `replicas` is lowered,** outdated VMs go first.
+
+The condition `ReplacingOutdated` says how far it is, and what it waits for.
 
 #### Everything known about a VM
 
@@ -416,8 +453,11 @@ that off. Durations combine `h`, `m` and `s`: `1h30m`, `90s`.
 | `WhenEmpty` (default) | nodes that run nothing |
 | `WhenEmptyOrUnderutilized` | also nodes whose pods all have room on other nodes; see [Underused nodes](#underused-nodes) |
 
+`outdated` is what happens to VMs that were built from an older configuration or template: `Keep`
+(default) or `Replace`; see [Outdated VMs](#outdated-vms).
+
 `deleteEmptyDirData` (default `false`) also lets pods with `emptyDir` volumes be moved off underused
-nodes. What is in these volumes is lost then. Many programs keep only temporary files there, but
+and outdated nodes. What is in these volumes is lost then. Many programs keep only temporary files there, but
 check yours first.
 
 `budgets` limit how many VMs the operator may take away at the same time, and when:
@@ -439,10 +479,10 @@ disruption:
 | `schedule` | always | when the budget begins to hold, as in a CronJob: minute, hour, day, month, weekday |
 | `duration` | | how long it holds from then on, in hours and minutes; required with `schedule` |
 | `timeZone` | `UTC` | the time zone of the schedule, with its daylight saving time |
-| `reasons` | all | what the budget is about: `Empty` or `Underutilized` nodes |
+| `reasons` | all | what the budget is about: `Empty`, `Underutilized` or `Outdated` nodes |
 
 - Of the budgets that hold at the moment, the strictest counts. Without any, all empty nodes may
-  go at once.
+  go at once. Underused and outdated ones always go one at a time.
 - To allow removals only at night, let a budget with `nodes: "0"` hold during the day.
 - A node that waits to be removed when a budget begins to hold is used again. A VM that is
   being deleted already goes.
@@ -744,6 +784,8 @@ A VM stopped by hand is started again. A VM deleted by hand in Proxmox is replac
 | `ScalingDown` | Normal | a VM was picked for deletion |
 | `Consolidating` | Normal | the pods of an underused node are being moved to others |
 | `ConsolidationStopped` | Normal | such a node stays after all; the message says why |
+| `ReplacingOutdated` | Normal | a step of replacing an outdated VM: a new one is created, the pods are being moved, or the VM is deleted |
+| `ReplacingStopped` | Normal | an outdated node stays for now; the message says why |
 | `Draining` | Normal | the pods of a VM's Kubernetes node are being evicted |
 | `Deleted` | Normal | a VM is gone |
 | `NodeDeleted` | Normal | the Kubernetes node of a VM that is gone was deleted |
@@ -833,9 +875,15 @@ the pool's totals, which `limits` are checked against.
 | `ScalingForPendingPods` | False | `NotJoined` | no HostConfig joins the pool's VMs to Kubernetes, or it is paused |
 | `ScalingForPendingPods` | Unknown | `ReadError` | pods or nodes couldn't be read; tried again |
 | `OutOfRoom` | True | `NoRoom` | no Proxmox node can take another VM of the pool; the message says why for each |
+| `ReplacingOutdated` | True | `Replacing` | an outdated VM is being replaced; the message says how many are left |
+| `ReplacingOutdated` | False | `Waiting` | outdated VMs stay for now; the message says why |
+| `ReplacingOutdated` | False | `UpToDate` | no VM is outdated |
+| `ReplacingOutdated` | False | `NotAllowed` | draining nodes is turned off in the Helm values |
+| `ReplacingOutdated` | Unknown | `ReadError` | nodes or pods couldn't be read |
 | `OutOfRoom` | True | `PodsElsewhere` | there is room again, and the pods that wait get VMs of the pools in the message |
 
-`ScalingForPendingPods` only exists with `scaling.pendingPods`, and `OutOfRoom` only while it is true.
+`ScalingForPendingPods` only exists with `scaling.pendingPods`, `ReplacingOutdated` only with
+`disruption.outdated: Replace`, and `OutOfRoom` only while it is true.
 
 A message names the first ten VMs at most and says how many more there are. `status.vms` has
 the `message` of each VM.

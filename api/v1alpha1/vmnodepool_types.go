@@ -266,6 +266,13 @@ type Disruption struct {
 	// +optional
 	ConsolidateAfter string `json:"consolidateAfter,omitempty"`
 
+	// Outdated is what happens to VMs that were built from an older configuration or template:
+	// `Keep` leaves them, `Replace` replaces them one at a time. For that, the pool gets one VM
+	// more for a while, which Limits must allow.
+	// +kubebuilder:default=Keep
+	// +optional
+	Outdated OutdatedPolicy `json:"outdated,omitempty"`
+
 	// Budgets limit how many VMs the operator may remove at the same time, and when. Of those
 	// that hold at the moment, the strictest counts. Without any, there is no limit. They don't
 	// apply to what you ask for yourself, such as fewer Replicas.
@@ -286,8 +293,19 @@ const (
 	WhenEmptyOrUnderutilized ConsolidationPolicy = "WhenEmptyOrUnderutilized"
 )
 
+// OutdatedPolicy is what happens to outdated VMs.
+// +kubebuilder:validation:Enum=Keep;Replace
+type OutdatedPolicy string
+
+const (
+	// OutdatedKeep leaves outdated VMs as they are.
+	OutdatedKeep OutdatedPolicy = "Keep"
+	// OutdatedReplace replaces them.
+	OutdatedReplace OutdatedPolicy = "Replace"
+)
+
 // DisruptionReason is why the operator removes a VM by itself.
-// +kubebuilder:validation:Enum=Empty;Underutilized
+// +kubebuilder:validation:Enum=Empty;Underutilized;Outdated
 type DisruptionReason string
 
 const (
@@ -295,6 +313,8 @@ const (
 	DisruptionEmpty DisruptionReason = "Empty"
 	// DisruptionUnderutilized is the removal of nodes whose pods have room on other nodes.
 	DisruptionUnderutilized DisruptionReason = "Underutilized"
+	// DisruptionOutdated is the replacement of outdated VMs.
+	DisruptionOutdated DisruptionReason = "Outdated"
 )
 
 // DisruptionBudget limits how many VMs may be on their way out at the same time.
@@ -438,7 +458,7 @@ type VMStatus struct {
 	UnderusedSince *metav1.Time `json:"underusedSince,omitempty"`
 
 	// Outdated is what has changed since the VM was built. A new VM would be another one: its
-	// `Configuration` or its `Template` differs. The operator leaves such VMs as they are.
+	// `Configuration` or its `Template` differs. Disruption.Outdated says what happens to it.
 	// +listType=set
 	// +optional
 	Outdated []OutdatedReason `json:"outdated,omitempty"`
@@ -502,6 +522,10 @@ type VMNodePoolStatus struct {
 	// +optional
 	OutdatedVMs int32 `json:"outdatedVMs,omitempty"`
 
+	// ExtraVMs is 1 while the pool has, or gets, one VM more to replace an outdated one.
+	// +optional
+	ExtraVMs int32 `json:"extraVMs,omitempty"`
+
 	// DesiredReplicas is the number of VMs the pool should have with Scaling: Replicas, or
 	// more when pending pods needed them.
 	// +optional
@@ -540,7 +564,8 @@ type VMNodePoolStatus struct {
 
 	// Conditions describe the pool's state. `Ready` is true when every VM is Ready
 	// and the pool has all the VMs it should have. `ScalingForPendingPods` says what
-	// Scaling does, and `OutOfRoom` that no Proxmox node can take another VM.
+	// Scaling does, `OutOfRoom` that no Proxmox node can take another VM, and
+	// `ReplacingOutdated` how far the replacement of outdated VMs is.
 	// +listType=map
 	// +listMapKey=type
 	// +optional

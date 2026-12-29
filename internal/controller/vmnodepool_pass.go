@@ -380,7 +380,7 @@ func (p *pass) scale(ctx context.Context) {
 		}
 		return
 	}
-	desired := target(p.nodePool)
+	desired := wanted(p.nodePool)
 	active := activeVMs(vms)
 
 	if extra := len(active) - desired; extra > 0 {
@@ -408,6 +408,12 @@ func (p *pass) scale(ctx context.Context) {
 			if d := rank(vms[a]) - rank(vms[b]); d != 0 {
 				return d
 			}
+			if x, y := len(vms[a].Outdated) > 0, len(vms[b].Outdated) > 0; x != y {
+				if x {
+					return -1
+				}
+				return 1
+			}
 			if p.nodePool.Spec.Placement.Strategy == v1alpha1.PlacementPack { // empty the Proxmox node with the fewest
 				if d := cmp.Or(perNode[vms[a].Node]-perNode[vms[b].Node], strings.Compare(vms[a].Node, vms[b].Node)); d != 0 {
 					return d
@@ -431,6 +437,11 @@ func (p *pass) scale(ctx context.Context) {
 	if missing <= 0 || p.cic == nil || p.problem != nil {
 		return
 	}
+	if p.freesName() {
+		p.busy = true
+		return
+	}
+	defer p.withoutExtra()
 	if b, ok := p.backoff(); ok {
 		p.limit = fmt.Sprintf("waiting until %s to create VMs after a failure", b.until.Format(time.RFC3339))
 		p.retryAt = b.until
@@ -463,7 +474,11 @@ func (p *pass) scale(ctx context.Context) {
 		return
 	}
 	for ; missing > 0 && starting < maxNew; missing-- {
+		isExtra := len(activeVMs(p.nodePool.Status.VMs)) >= target(p.nodePool)
 		size, ok := p.nextSize()
+		if isExtra {
+			size, ok = p.extraSize(), true
+		}
 		if !ok {
 			break // the next pass says which
 		}
@@ -505,7 +520,11 @@ func (p *pass) scale(ctx context.Context) {
 			Message:   fmt.Sprintf("cloning template %d from %s", tpl.VMID, tpl.Node),
 		})
 		p.newVMs[name] = tpl
-		p.takePlanned(size)
+		if isExtra {
+			p.event(ctx, &p.nodePool.Status.VMs[len(p.nodePool.Status.VMs)-1], normal, "ReplacingOutdated", "creating VM %s (VMID %d) to replace an outdated one", name, vmid)
+		} else {
+			p.takePlanned(size)
+		}
 		if pattern != "" {
 			p.patterns[name] = pattern
 		}
@@ -1281,7 +1300,7 @@ func (p *pass) readyCondition() metav1.Condition {
 	if p.deleting {
 		return notReady(v1alpha1.ReasonDeleting, "deleting %d VM(s)", len(vms))
 	}
-	desired := target(p.nodePool)
+	desired := wanted(p.nodePool)
 	active := activeVMs(vms)
 	ready, deletingCount := 0, len(vms)-len(active)
 	var failed, waiting, offline []string

@@ -1,0 +1,539 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+)
+
+// replacing is a node pool of n VMs with a Kubernetes node each, and the world around it.
+type replacing struct {
+	t      *testing.T
+	name   string
+	n      int
+	pve    *fakeProxmox
+	r      *VMNodePoolReconciler
+	now    time.Time
+	joins  bool     // new VMs get a node
+	first  []string // names: Proxmox gives VMIDs again
+	most   int      // VMs at the same time
+	fewest int      // VMs that can take pods
+}
+
+// withoutNodes is the pool whose VMs don't join Kubernetes.
+const withoutNodes = "replace-nonodes"
+
+func startReplacing(t *testing.T, name string, n int32, mutate func(*v1alpha1.VMNodePoolSpec)) *replacing {
+	t.Helper()
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	s := &replacing{t: t, name: name, n: int(n), pve: pve, r: newNodePoolReconciler(pve), now: time.Now().Truncate(time.Second), joins: name != withoutNodes}
+	s.r.Now = func() time.Time { return s.now }
+	s.r.DrainTimeout, s.r.ResyncPeriod = DefaultDrainTimeout, 10*time.Minute
+	cic := readyConfig(t, pve, name+"-config", nil)
+	np := validVMNodePool(name, cic.Name)
+	np.Spec.Replicas = ptr(n)
+	np.Spec.Disruption.Outdated = v1alpha1.OutdatedReplace
+	if mutate != nil {
+		mutate(&np.Spec)
+	}
+	create(t, np)
+	for range 8 {
+		s.pass()
+	}
+	for _, e := range getNodePool(t, name).Status.VMs {
+		s.first = append(s.first, e.Name)
+	}
+	if len(s.first) != s.n || s.usable() != s.n {
+		t.Fatalf("%d VMs, %d usable, want %d", len(s.first), s.usable(), s.n)
+	}
+	s.most, s.fewest = s.n, s.n
+	return s
+}
+
+// pass is half a minute: a pass of the operator, and what kubelets do.
+func (s *replacing) pass() {
+	s.t.Helper()
+	s.now = s.now.Add(30 * time.Second)
+	mustReconcile(s.t, s.r, s.name)
+	stopPods(s.t, s.name+"-")
+	np := getNodePool(s.t, s.name)
+	for _, e := range np.Status.VMs {
+		if !s.joins || e.Phase != v1alpha1.VMPhaseReady || !nodeGone(s.t, e.Name) {
+			continue
+		}
+		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: e.Name, Labels: map[string]string{nodePoolLabel: s.name}}}
+		create(s.t, node)
+		node.Spec.Taints = nil // which a cluster does once the node is Ready
+		if err := k8sClient.Update(context.Background(), node); err != nil {
+			s.t.Fatal(err)
+		}
+		room := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("2Gi"), corev1.ResourcePods: resource.MustParse("110")}
+		node.Status.Allocatable, node.Status.Capacity = room, room
+		node.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(s.now)}}
+		if err := k8sClient.Status().Update(context.Background(), node); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	s.most, s.fewest = max(s.most, len(np.Status.VMs)), min(s.fewest, s.usable())
+}
+
+// usable returns how many VMs are Ready with a node that takes pods, or without one.
+func (s *replacing) usable() (n int) {
+	s.t.Helper()
+	for _, e := range getNodePool(s.t, s.name).Status.VMs {
+		var node corev1.Node
+		err := k8sClient.Get(context.Background(), client.ObjectKey{Name: e.Name}, &node)
+		if e.Phase == v1alpha1.VMPhaseReady && (err != nil && !s.joins || err == nil && !node.Spec.Unschedulable) {
+			n++
+		}
+	}
+	return n
+}
+
+// change makes all VMs outdated.
+func (s *replacing) change() {
+	s.t.Helper()
+	np := getNodePool(s.t, s.name)
+	np.Spec.VM.CPUType = "x86-64-v3"
+	if err := k8sClient.Update(context.Background(), &np); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// left returns how many of the first VMs are still there.
+func (s *replacing) left() (n int) {
+	for _, e := range getNodePool(s.t, s.name).Status.VMs {
+		if slices.Contains(s.first, e.Name) {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *replacing) says() string {
+	c := meta.FindStatusCondition(getNodePool(s.t, s.name).Status.Conditions, v1alpha1.ConditionReplacing)
+	if c == nil {
+		return ""
+	}
+	return string(c.Status) + " " + c.Reason + ": " + c.Message
+}
+
+func (s *replacing) passes(n int) {
+	s.t.Helper()
+	for range n {
+		s.pass()
+	}
+}
+
+func (s *replacing) until(what string, done func() bool) {
+	s.t.Helper()
+	for range 80 {
+		if done() {
+			return
+		}
+		s.pass()
+	}
+	s.t.Fatalf("not %s after 40 minutes; the condition: %s; status: %+v", what, s.says(), getNodePool(s.t, s.name).Status)
+}
+
+func (s *replacing) finished() bool {
+	np := getNodePool(s.t, s.name)
+	return s.left() == 0 && len(np.Status.VMs) == s.n && np.Status.ExtraVMs == 0 && np.Status.OutdatedVMs == 0
+}
+
+// All VMs are replaced, one after the other, and there are never fewer than the pool should have.
+func TestReplaceOutdated(t *testing.T) {
+	s := startReplacing(t, "replace", 3, nil)
+	for i, e := range getNodePool(t, s.name).Status.VMs {
+		podOn(t, e.Name, s.name+"-"+string(rune('a'+i)), owned("500m", nil))
+	}
+	s.passes(3)
+	if s.left() != 3 || s.most != 3 || !strings.HasPrefix(s.says(), "False UpToDate") {
+		t.Fatalf("%d of the first VMs, at most %d, %s; want nothing to happen", s.left(), s.most, s.says())
+	}
+	s.change()
+	s.until("replaced", s.finished)
+	s.passes(3)
+	if s.most != 4 || s.fewest < 3 || !s.finished() {
+		t.Errorf("at most %d VMs, at least %d usable, want 4 and 3; %s", s.most, s.fewest, s.says())
+	}
+}
+
+// Whatever keeps the new VM from working, all old ones stay.
+func TestReplaceOutdatedStops(t *testing.T) {
+	for name, tt := range map[string]struct {
+		breaks func(s *replacing)
+		spec   func(*v1alpha1.VMNodePoolSpec)
+		most   int
+		says   string
+		fixed  func(s *replacing)
+	}{
+		"never-joins": {breaks: func(s *replacing) { s.joins = false }, most: 3, says: "isn't Ready", fixed: func(s *replacing) { s.joins = true }},
+		"never-boots": {breaks: func(s *replacing) { s.pve.agentErr = errors.New("no agent") }, most: 3, says: "isn't Ready", fixed: func(s *replacing) { s.pve.agentErr = nil }},
+		"clone-fails": {breaks: func(s *replacing) { s.pve.cloneErr = errors.New("no space") }, most: 3, says: "outdated VM(s)", fixed: func(s *replacing) { s.pve.cloneErr = nil }},
+		"limit":       {spec: func(s *v1alpha1.VMNodePoolSpec) { s.Limits = &v1alpha1.Limits{MaxVMs: ptr(int32(2))} }, most: 2, says: "limits.maxVMs 2 reached"},
+		"budget":      {spec: func(s *v1alpha1.VMNodePoolSpec) { s.Disruption.Budgets = []v1alpha1.DisruptionBudget{{Nodes: "0"}} }, most: 2, says: "disruption.budgets"},
+		"other-budget": {spec: func(s *v1alpha1.VMNodePoolSpec) {
+			s.Disruption.Budgets = []v1alpha1.DisruptionBudget{{Nodes: "0", Reasons: []v1alpha1.DisruptionReason{v1alpha1.DisruptionOutdated}}}
+		}, most: 2, says: "disruption.budgets"},
+		"keep":    {spec: func(s *v1alpha1.VMNodePoolSpec) { s.Disruption.Outdated = v1alpha1.OutdatedKeep }, most: 2},
+		"default": {spec: func(s *v1alpha1.VMNodePoolSpec) { s.Disruption.Outdated = "" }, most: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := startReplacing(t, "replace-"+name, 2, tt.spec)
+			if tt.breaks != nil {
+				s.pve.mu.Lock()
+				tt.breaks(s)
+				s.pve.mu.Unlock()
+			}
+			s.change()
+			for range 30 {
+				s.now = s.now.Add(30 * time.Second)
+				_ = reconcileOnce(t, s.r, s.name) // it may report the failure
+				if s.left() != 2 {
+					t.Fatalf("only %d old VMs left; %s", s.left(), s.says())
+				}
+				s.most = max(s.most, len(getNodePool(t, s.name).Status.VMs))
+			}
+			if s.most > tt.most || !strings.Contains(s.says(), tt.says) || tt.says == "" && s.says() != "" {
+				t.Errorf("at most %d VMs, want %d; says %q, want %q", s.most, tt.most, s.says(), tt.says)
+			}
+			if tt.fixed != nil {
+				s.pve.mu.Lock()
+				tt.fixed(s)
+				s.pve.mu.Unlock()
+				s.until("replaced", s.finished)
+			}
+		})
+	}
+}
+
+// Pods that must not be moved keep their node; the others are replaced.
+func TestReplaceOutdatedPodsStay(t *testing.T) {
+	for name, tt := range map[string]struct {
+		pod  func(*corev1.Pod)
+		says string
+	}{
+		"bare":    {requesting("100m"), "nothing would create it again"},
+		"protect": {owned("100m", func(p *corev1.Pod) { p.Annotations = map[string]string{v1alpha1.DoNotDisruptAnnotation: "true"} }), v1alpha1.DoNotDisruptAnnotation},
+		"data": {owned("100m", func(p *corev1.Pod) {
+			p.Spec.Volumes = []corev1.Volume{{Name: "scratch", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+		}), "volume scratch is on the node"},
+		"big": {owned("3", nil), "no room on another node"},
+		"pdb": {owned("100m", nil), "a PodDisruptionBudget holds"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := startReplacing(t, "replace-pod-"+name, 2, nil)
+			keeps := getNodePool(t, s.name).Status.VMs[0]
+			pod := podOn(t, keeps.Name, s.name+"-a", tt.pod)
+			if name == "pdb" {
+				pod.Status.Phase = corev1.PodRunning // one that isn't Ready may go in spite of a budget
+				pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+				if err := k8sClient.Status().Update(context.Background(), pod); err != nil {
+					t.Fatal(err)
+				}
+				zero := intstr.FromInt32(0)
+				pdb := &policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: s.name}, Spec: policyv1.PodDisruptionBudgetSpec{MaxUnavailable: &zero, Selector: &metav1.LabelSelector{MatchLabels: pod.Labels}}}
+				create(t, pdb)
+				pdb.Status.ObservedGeneration = pdb.Generation
+				if err := k8sClient.Status().Update(context.Background(), pdb); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.change()
+			s.until("half replaced", func() bool { return s.left() == 1 })
+			s.passes(20)
+			np := getNodePool(t, s.name)
+			if !slices.ContainsFunc(np.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == keeps.Name && e.Phase == v1alpha1.VMPhaseReady }) {
+				t.Errorf("the VM with the pod is gone: %+v", np.Status.VMs)
+			}
+			if !strings.Contains(s.says(), tt.says) || cordonedNodes(t, s.name) != 0 {
+				t.Errorf("says %q, want %q; %d nodes cordoned", s.says(), tt.says, cordonedNodes(t, s.name))
+			}
+		})
+	}
+}
+
+// moving waits until a node is cordoned to replace its VM.
+func (s *replacing) moving() {
+	s.t.Helper()
+	s.until("moving", func() bool {
+		var nodes corev1.NodeList
+		if err := k8sClient.List(context.Background(), &nodes, client.MatchingLabels{nodePoolLabel: s.name}); err != nil {
+			s.t.Fatal(err)
+		}
+		return slices.ContainsFunc(nodes.Items, func(n corev1.Node) bool { _, ours := replacingSince(&n); return ours && n.Spec.Unschedulable }) && s.left() == s.n
+	})
+}
+
+func (s *replacing) edit(change func(*v1alpha1.VMNodePoolSpec)) {
+	s.t.Helper()
+	np := getNodePool(s.t, s.name)
+	change(&np.Spec)
+	if err := k8sClient.Update(context.Background(), &np); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// What changes in the middle of a replacement.
+func TestReplaceOutdatedMeanwhile(t *testing.T) {
+	outdatedBudget := func(nodes string) func(*v1alpha1.VMNodePoolSpec) {
+		return func(s *v1alpha1.VMNodePoolSpec) {
+			s.Disruption.Budgets = []v1alpha1.DisruptionBudget{{Nodes: nodes, Reasons: []v1alpha1.DisruptionReason{v1alpha1.DisruptionOutdated}}}
+		}
+	}
+	t.Run("budget closes and opens", func(t *testing.T) {
+		s := startReplacing(t, "replace-window", 2, nil)
+		s.change()
+		s.moving()
+		s.edit(outdatedBudget("0"))
+		s.passes(20)
+		if s.left() != 2 || cordonedNodes(t, s.name) != 0 || s.usable() != 3 {
+			t.Fatalf("%d old VMs, %d cordoned, %d usable; want 2, 0, 3: %s", s.left(), cordonedNodes(t, s.name), s.usable(), s.says())
+		}
+		s.now = s.now.Add(maxTryAgain)
+		s.edit(outdatedBudget("1"))
+		s.until("replaced", s.finished)
+		if s.most != 3 {
+			t.Errorf("%d VMs at once, want 3", s.most)
+		}
+	})
+	t.Run("turned off", func(t *testing.T) {
+		s := startReplacing(t, "replace-off", 2, nil)
+		s.change()
+		s.moving()
+		s.edit(func(s *v1alpha1.VMNodePoolSpec) { s.Disruption.Outdated = v1alpha1.OutdatedKeep })
+		s.passes(10)
+		np := getNodePool(t, s.name)
+		if len(np.Status.VMs) != 2 || np.Status.ExtraVMs != 0 || cordonedNodes(t, s.name) != 0 || s.says() != "" || s.left() != 1 {
+			t.Errorf("%d VMs, %d extra, %d cordoned, %d old, says %q; want 2 VMs, one of them old", len(np.Status.VMs), np.Status.ExtraVMs, cordonedNodes(t, s.name), s.left(), s.says())
+		}
+	})
+	t.Run("another leader each time", func(t *testing.T) {
+		s := startReplacing(t, "replace-leader", 2, nil)
+		s.change()
+		s.until("replaced", func() bool {
+			old := s.r
+			s.r = newNodePoolReconciler(s.pve)
+			s.r.Now, s.r.DrainTimeout, s.r.ResyncPeriod = old.Now, old.DrainTimeout, old.ResyncPeriod
+			return s.finished()
+		})
+		if s.most != 3 || s.fewest < 2 {
+			t.Errorf("at most %d VMs, at least %d usable, want 3 and 2", s.most, s.fewest)
+		}
+	})
+	t.Run("changed again", func(t *testing.T) {
+		s := startReplacing(t, "replace-again", 2, nil)
+		s.change()
+		s.moving()
+		s.edit(func(s *v1alpha1.VMNodePoolSpec) { s.VM.CPUType = "host" })
+		s.until("replaced", s.finished)
+		s.passes(3)
+		if s.most != 3 || s.fewest < 2 || !s.finished() {
+			t.Errorf("at most %d VMs, at least %d usable, want 3 and 2", s.most, s.fewest)
+		}
+	})
+	t.Run("changed back", func(t *testing.T) {
+		s := startReplacing(t, "replace-back", 2, nil)
+		s.change()
+		s.moving()
+		s.edit(func(s *v1alpha1.VMNodePoolSpec) { s.VM.CPUType = "" })
+		s.passes(10)
+		np := getNodePool(t, s.name)
+		if s.left() != 2 || len(np.Status.VMs) != 2 || np.Status.ExtraVMs != 0 || cordonedNodes(t, s.name) != 0 {
+			t.Errorf("%d old VMs of %d, %d extra, %d cordoned; want the 2 old ones", s.left(), len(np.Status.VMs), np.Status.ExtraVMs, cordonedNodes(t, s.name))
+		}
+	})
+	t.Run("changed back without a new VM", func(t *testing.T) {
+		s := startReplacing(t, "replace-back-fixed", 2, func(s *v1alpha1.VMNodePoolSpec) { s.VMNames = []string{"back-a", "back-b"} })
+		s.change()
+		s.moving()
+		s.edit(func(s *v1alpha1.VMNodePoolSpec) { s.VM.CPUType = "" })
+		s.passes(4)
+		if s.left() != 2 || cordonedNodes(t, s.name) != 0 || !strings.HasPrefix(s.says(), "False UpToDate") {
+			t.Errorf("%d old VMs, %d cordoned, says %q; want both to take pods", s.left(), cordonedNodes(t, s.name), s.says())
+		}
+	})
+	t.Run("fewer replicas", func(t *testing.T) {
+		s := startReplacing(t, "replace-fewer", 3, nil)
+		s.change()
+		s.until("begun", func() bool { return s.left() == 2 })
+		s.edit(func(s *v1alpha1.VMNodePoolSpec) { s.Replicas = ptr(int32(1)) })
+		s.n = 1
+		s.until("replaced", s.finished)
+	})
+	t.Run("pod doesn't leave", func(t *testing.T) {
+		s := startReplacing(t, "replace-slow", 1, nil)
+		// Its name keeps the kubelets of this test from stopping it.
+		podOn(t, getNodePool(t, s.name).Status.VMs[0].Name, "slow-pod", owned("100m", func(p *corev1.Pod) { p.Finalizers = []string{"example.com/slow"} }))
+		defer func() {
+			var pod corev1.Pod
+			if k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "slow-pod"}, &pod) == nil {
+				pod.Finalizers = nil
+				_ = k8sClient.Update(context.Background(), &pod)
+			}
+		}()
+		s.change()
+		s.moving()
+		s.passes(int(DefaultDrainTimeout/(30*time.Second)) + 3)
+		if s.left() != 1 || cordonedNodes(t, s.name) != 0 {
+			t.Errorf("%d old VMs, %d cordoned; want it to stay: %s", s.left(), cordonedNodes(t, s.name), s.says())
+		}
+	})
+}
+
+// VMs with fixed names give them to their successors.
+func TestReplaceOutdatedFixedNames(t *testing.T) {
+	names := []string{"fixed-a", "fixed-b"}
+	s := startReplacing(t, "replace-fixed", 2, func(s *v1alpha1.VMNodePoolSpec) { s.VMNames = names })
+	s.change()
+	s.pass()
+	if np := getNodePool(t, s.name); np.Status.OutdatedVMs != 2 {
+		t.Fatalf("%d VMs are outdated, want 2", np.Status.OutdatedVMs)
+	}
+	s.until("replaced", func() bool {
+		np := getNodePool(t, s.name)
+		return np.Status.OutdatedVMs == 0 && len(np.Status.VMs) == 2 && s.usable() == 2
+	})
+	var got []string
+	for _, e := range getNodePool(t, s.name).Status.VMs {
+		got = append(got, e.Name)
+	}
+	if !slices.Equal(got, names) || s.most != 2 || s.fewest < 1 {
+		t.Errorf("VMs %v, at most %d, at least %d usable; want %v, 2 and 1", got, s.most, s.fewest, names)
+	}
+}
+
+// VMs without Kubernetes nodes are replaced too.
+func TestReplaceOutdatedWithoutNodes(t *testing.T) {
+	s := startReplacing(t, withoutNodes, 2, nil)
+	s.change()
+	s.until("replaced", s.finished)
+	if s.most != 3 || s.fewest < 2 {
+		t.Errorf("at most %d VMs, at least %d Ready, want 3 and 2", s.most, s.fewest)
+	}
+}
+
+// In a pool that scales with its pods, nodes in use are replaced, and one that is empty anyway
+// goes without a new VM. Afterwards the pool still goes to zero.
+func TestReplaceOutdatedScaling(t *testing.T) {
+	t.Run("soon", func(t *testing.T) { replaceScaling(t, "replace-soon", "30s") }) // less than the new VM is empty for
+	t.Run("later", func(t *testing.T) { replaceScaling(t, "replace-later", "5m") })
+}
+
+func replaceScaling(t *testing.T, name, after string) {
+	_, r, pass := emptySetup(t, name, 0, 3, func(s *v1alpha1.VMNodePoolSpec) {
+		s.Disruption.Outdated = v1alpha1.OutdatedReplace
+		s.Disruption.ConsolidateAfter = after
+	})
+	first := map[string]bool{}
+	vms := getNodePool(t, name).Status.VMs
+	// The oldest is the empty one, because it would be replaced first.
+	slices.SortStableFunc(vms, func(a, b v1alpha1.VMStatus) int { return createdAt(a, r.Now()).Compare(createdAt(b, r.Now())) })
+	for i, e := range vms {
+		first[e.Name] = true
+		if i > 0 {
+			podOn(t, e.Name, name+"-pod-"+string(rune('a'+i)), owned("1500m", nil))
+		}
+	}
+	np := getNodePool(t, name)
+	np.Spec.VM.CPUType = "x86-64-v3"
+	update(t, &np)
+
+	most, moved, created := 0, 0, map[string]bool{}
+	step := func() {
+		t.Helper()
+		pass(30 * time.Second)
+		np := getNodePool(t, name)
+		most = max(most, len(activeVMs(np.Status.VMs)))
+		for i, e := range np.Status.VMs {
+			if !first[e.Name] {
+				created[e.Name] = true
+			}
+			if e.Phase != v1alpha1.VMPhaseReady || !nodeGone(t, e.Name) {
+				continue
+			}
+			joinNodes(t, name, 0)
+			node := nodeOf(t, name, i)
+			for c := range node.Status.Conditions {
+				node.Status.Conditions[c].LastTransitionTime = metav1.NewTime(r.Now())
+			}
+			if err := k8sClient.Status().Update(context.Background(), node); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range stopPods(t, name+"-pod-") { // the Deployment's new pod finds the free node
+			moved++
+			placed := false
+			slices.SortStableFunc(np.Status.VMs, func(a, b v1alpha1.VMStatus) int { return len(a.Outdated) - len(b.Outdated) })
+			for _, e := range np.Status.VMs {
+				var pods corev1.PodList
+				if err := k8sClient.List(context.Background(), &pods, client.InNamespace("default")); err != nil {
+					t.Fatal(err)
+				}
+				if e.Phase == v1alpha1.VMPhaseReady && !nodeGone(t, e.Name) && !isCordoned(t, e.Name) && !slices.ContainsFunc(pods.Items, func(p corev1.Pod) bool { return p.Spec.NodeName == e.Name }) {
+					podOn(t, e.Name, name+"-pod-"+string(rune('m'+moved)), owned("1500m", nil))
+					placed = true
+					break
+				}
+			}
+			if !placed {
+				t.Fatalf("an evicted pod has no node: %+v", np.Status)
+			}
+		}
+	}
+	old := func() (n int) {
+		for _, e := range getNodePool(t, name).Status.VMs {
+			if first[e.Name] {
+				n++
+			}
+		}
+		return n
+	}
+	for i := 0; old() > 0 || vmsLeft(t, name) != 2; i++ {
+		if step(); i > 120 {
+			t.Fatalf("%d old VMs of %d after an hour: %+v", old(), vmsLeft(t, name), getNodePool(t, name).Status)
+		}
+	}
+	np = getNodePool(t, name)
+	if moved != 2 || len(created) != 2 || most > 4 || np.Status.DesiredReplicas != 2 || np.Status.ExtraVMs != 0 {
+		t.Errorf("%d pods moved, %d VMs created, at most %d at once, %d desired, %d extra; want 2, 2, at most 4, 2, 0", moved, len(created), most, np.Status.DesiredReplicas, np.Status.ExtraVMs)
+	}
+	var pods corev1.PodList
+	if err := k8sClient.List(context.Background(), &pods, client.InNamespace("default")); err != nil {
+		t.Fatal(err)
+	}
+	for i := range pods.Items {
+		if strings.HasPrefix(pods.Items[i].Name, name+"-pod-") {
+			removeNow(t, &pods.Items[i])
+		}
+	}
+	for i := 0; vmsLeft(t, name) > 0; i++ {
+		if step(); i > 60 {
+			t.Fatalf("%d VMs left without any pod", vmsLeft(t, name))
+		}
+	}
+}
+
+func isCordoned(t *testing.T, name string) bool {
+	t.Helper()
+	var node corev1.Node
+	if err := k8sClient.Get(context.Background(), client.ObjectKey{Name: name}, &node); err != nil {
+		t.Fatal(err)
+	}
+	return node.Spec.Unschedulable
+}
