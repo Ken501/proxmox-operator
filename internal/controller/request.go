@@ -87,6 +87,12 @@ func requested(e *v1alpha1.VMStatus) bool {
 	return slices.Contains(e.Outdated, v1alpha1.OutdatedRequested)
 }
 
+// askedAndBroken reports whether somebody asked to replace a VM whose node doesn't work. Its pods
+// could never leave: the kubelet, which confirms that they have ended, doesn't answer.
+func askedAndBroken(o old) bool {
+	return o.node != nil && requested(o.vm) && !isNodeReady(o.node)
+}
+
 // isOld reports whether something a VM was built from has changed.
 func isOld(e *v1alpha1.VMStatus) bool {
 	return slices.ContainsFunc(e.Outdated, func(r v1alpha1.OutdatedReason) bool { return r != v1alpha1.OutdatedRequested })

@@ -226,7 +226,7 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 	}
 	var why []string
 	for _, o := range may {
-		if o.node == nil {
+		if o.node == nil || askedAndBroken(o) {
 			p.replaced(ctx, o.vm)
 			return working("%d VM(s) to replace left", outdated-1)
 		}
@@ -249,6 +249,10 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 
 // replaceMoving goes on with a node that is being emptied.
 func (p *pass) replaceMoving(ctx context.Context, o old, outdated int, working func(string, ...any) metav1.Condition) metav1.Condition {
+	if askedAndBroken(o) {
+		p.replaced(ctx, o.vm)
+		return working("%d VM(s) to replace left", outdated-1)
+	}
 	since, _ := replacingSince(o.node)
 	took := p.now().Sub(since)
 	if took > p.DrainTimeout {

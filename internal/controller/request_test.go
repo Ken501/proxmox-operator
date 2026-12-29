@@ -239,3 +239,72 @@ func TestReplaceRequestedFirst(t *testing.T) {
 	}
 	s.until("replaced", s.finished)
 }
+
+// The pods of a node that doesn't work can't leave it: nothing there confirms that they have ended.
+// Such a VM is replaced all the same, once the new one is up, unless it is protected.
+func TestReplaceRequestedBroken(t *testing.T) {
+	s := startAsked(t, "ask-broken", 2, nil)
+	podOn(t, s.first[0], "broken-pod", owned("500m", func(pod *corev1.Pod) {
+		pod.Spec.Volumes = []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+	}))
+	protect := func(on bool) {
+		node := s.node(s.first[0])
+		node.Annotations = map[string]string{}
+		if on {
+			node.Annotations[v1alpha1.DoNotDisruptAnnotation] = "true"
+		}
+		update(t, node)
+	}
+	protect(true)
+	setNodeReady(t, s.first[0], false)
+	s.ask(s.first[0])
+	s.passes(10)
+	if !s.has(s.first[0]) || !strings.Contains(s.says(), "is protected by") {
+		t.Fatalf("while it is protected: says %q", s.says())
+	}
+	protect(false)
+	s.until("replaced", func() bool { return !s.has(s.first[0]) && s.quiet() })
+	if s.most != 3 || !s.has(s.first[1]) {
+		t.Errorf("at most %d VMs, want the new one first, and the other one kept", s.most)
+	}
+}
+
+// A node that breaks while its pods are being moved doesn't have to wait for the drain timeout.
+func TestReplaceRequestedBreaks(t *testing.T) {
+	s := startAsked(t, "ask-breaks", 2, nil)
+	podOn(t, s.first[0], "breaking-pod", owned("500m", nil)) // passes only end pods with the pool's prefix
+	s.ask(s.first[0])
+	s.moving()
+	s.passes(3)
+	if !s.has(s.first[0]) {
+		t.Fatal("replaced with a pod on its node")
+	}
+	setNodeReady(t, s.first[0], false)
+	s.passes(2)
+	for _, e := range getNodePool(t, s.name).Status.VMs {
+		if e.Name == s.first[0] && e.Phase != v1alpha1.VMPhaseDeleting {
+			t.Errorf("%s is %s a minute after its node broke; says %q", e.Name, e.Phase, s.says())
+		}
+	}
+}
+
+// That goes only for VMs that somebody named. Others may recover, and are up to spec.repair.
+func TestReplaceOutdatedBroken(t *testing.T) {
+	s := startReplacing(t, "old-broken", 2, nil)
+	for i, name := range s.first {
+		podOn(t, name, "old-broken-pod-"+string(rune('a'+i))+"-stays", owned("500m", func(pod *corev1.Pod) {
+			pod.Spec.Volumes = []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+		}))
+	}
+	setNodeReady(t, s.first[0], false)
+	s.change()
+	s.passes(40)
+	if s.left() != 2 {
+		t.Errorf("%d of the first VMs left, want 2; says %q", s.left(), s.says())
+	}
+	setNodeReady(t, s.first[0], true)
+	s.passes(4)
+	if node := s.node(s.first[0]); s.left() != 2 || node.Spec.Unschedulable {
+		t.Errorf("after it recovered: %d of the first VMs left, cordoned: %v; says %q", s.left(), node.Spec.Unschedulable, s.says())
+	}
+}

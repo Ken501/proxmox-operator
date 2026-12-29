@@ -418,6 +418,9 @@ kubectl annotate vmnodepool workers pvekit.dev/replace-
   replaced as well.
 - **What isn't:** the node stays while it, or a pod on it, is protected by `pvekit.dev/do-not-disrupt`, and while its
   pods can't leave. `limits` must allow one VM more.
+- **A VM that doesn't work can be replaced too.** While its Kubernetes node isn't `Ready`, its pods can't leave, so the operator
+  deletes the VM as soon as the new one is up. PodDisruptionBudgets and data in `emptyDir` volumes don't hold it, but
+  `pvekit.dev/do-not-disrupt` does.
 - **The new VM can land on the same Proxmox node.** `placement` decides that as usual.
 - **To remove the VM without a new one,** lower `replicas` in the same step. Named VMs go first:
 
