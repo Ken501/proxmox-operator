@@ -164,8 +164,32 @@ after the playbooks. See [Joining the cluster](#joining-the-cluster).
 |---|---|---|
 | `apiServerEndpoint` | from `kube-public/cluster-info` | `host:port` of the API server the hosts join |
 | `installPackages` | `true` | prepare the host and install containerd, kubeadm and kubelet (Debian and Ubuntu) |
+| `versions` | none | [which versions](#versions) `installPackages` installs |
 | `labels` | none | labels of the nodes |
 | `ignorePreflightErrors` | none | kubeadm preflight checks that only warn |
+
+#### `versions`
+
+By default, a node gets the newest patch of the cluster's minor version, and the containerd of
+its distribution. Nodes that join months apart then differ by a patch, which Kubernetes supports.
+To choose them yourself:
+
+```yaml
+kubeadmJoin:
+  versions:
+    kubernetes: "1.36.4"
+    containerd: "2.2.1"
+```
+
+- `kubernetes` is the version of kubeadm and kubelet. Its minor version must be the cluster's.
+  Otherwise the HostConfig says so (`JoinNotPossible`) and no host joins, so change it when you
+  upgrade the cluster to another minor version. `Cluster` always takes the API server's own
+  version.
+- `containerd` must be a version that the distribution still offers. Ubuntu and Debian keep only
+  a few, so an exact version can stop working after a while. The run then fails at
+  `Install containerd`.
+- Only hosts that haven't joined yet get these versions. To move existing nodes to them, replace
+  their VMs. As with every change of a HostConfig, your playbooks run again on all hosts.
 
 ### `timeout`
 

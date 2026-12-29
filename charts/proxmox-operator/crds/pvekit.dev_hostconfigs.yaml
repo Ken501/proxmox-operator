@@ -206,7 +206,29 @@ spec:
                       Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added
                       too.
                     type: object
+                  versions:
+                    description: |-
+                      Versions are what InstallPackages installs. When unset, hosts get the newest patch of
+                      the cluster's minor version, and the distribution's containerd. Hosts that joined
+                      already keep theirs.
+                    properties:
+                      containerd:
+                        description: |-
+                          Containerd is the version of containerd, for example `2.2.1`. The host's distribution
+                          must have it.
+                        pattern: ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$
+                        type: string
+                      kubernetes:
+                        description: |-
+                          Kubernetes is the version of kubeadm and kubelet, for example `1.36.4`. Its minor
+                          version must be the cluster's. `Cluster` is the API server's own version.
+                        pattern: ^(Cluster|[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})$
+                        type: string
+                    type: object
                 type: object
+                x-kubernetes-validations:
+                - message: versions needs installPackages
+                  rule: '!has(self.versions) || !has(self.installPackages) || self.installPackages'
               playbooks:
                 description: Playbooks run in order on every host. The play's `hosts`
                   should be `all`.
