@@ -75,6 +75,8 @@ type Join struct {
 	CACertHashes          []string
 	PackagesURL           string // the apt repository of Kubernetes
 	PackagesKey           string // its public key; empty for the one it has
+	ProxyURL              string // with its login; empty for none
+	NoProxy               []string
 	KubernetesVersion     string // for example 1.36.4; empty for the newest
 	ContainerdVersion     string // for example 2.2.1; empty for the distribution's
 	InstallPackages       bool
@@ -192,6 +194,17 @@ func knownHostsName(h Host) string {
 	return fmt.Sprintf("[%s]:%d", h.Address, h.Port)
 }
 
+// aptDirect are the entries of noProxy that apt can use: hosts, not domains or networks.
+func aptDirect(noProxy []string) []string {
+	out := []string{}
+	for _, n := range noProxy {
+		if !strings.HasPrefix(n, ".") && !strings.ContainsAny(n, "/:") {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 func joinVariables(j Join) map[string]any {
 	registration := map[string]any{}
 	if j.Taints != nil {
@@ -204,6 +217,9 @@ func joinVariables(j Join) map[string]any {
 		"pvekit_install_packages": j.InstallPackages,
 		"pvekit_packages_url":     j.PackagesURL,
 		"pvekit_packages_key":     j.PackagesKey,
+		"pvekit_proxy":            j.ProxyURL,
+		"pvekit_no_proxy":         strings.Join(j.NoProxy, ","),
+		"pvekit_apt_direct":       aptDirect(j.NoProxy),
 		"pvekit_containerd":       []string{pinned("containerd", j.ContainerdVersion), "ca-certificates", "gpg"},
 		"pvekit_kubernetes":       []string{pinned("kubeadm", j.KubernetesVersion), pinned("kubelet", j.KubernetesVersion)},
 		"pvekit_node_labels":      j.Labels,

@@ -436,6 +436,7 @@ _Appears in:_
 | `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io or KubernetesPackages. It supports Debian and Ubuntu. Set it to false when the image or a<br />playbook already provides them. | true | Optional: \{\} <br /> |
 | `versions` _[NodeVersions](#nodeversions)_ | Versions are what InstallPackages installs. When unset, hosts get the newest patch of<br />the cluster's minor version, and the distribution's containerd. Hosts that joined<br />already keep theirs. |  | Optional: \{\} <br /> |
 | `kubernetesPackages` _[KubernetesPackages](#kubernetespackages)_ | KubernetesPackages is where InstallPackages gets kubeadm and kubelet from. The default<br />is the operator's, which is pkgs.k8s.io if nothing else was configured. |  | Optional: \{\} <br /> |
+| `proxy` _[Proxy](#proxy)_ | Proxy is the HTTP proxy through which InstallPackages downloads packages, and<br />containerd pulls images. The default is the operator's, which is none if nothing else was<br />configured. Hosts always reach the API server directly. |  | Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added<br />too. |  | Optional: \{\} <br /> |
 | `ignorePreflightErrors` _string array_ | IgnorePreflightErrors are kubeadm preflight checks whose errors become warnings. |  | Optional: \{\} <br /> |
 
@@ -745,6 +746,40 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `cores` _integer_ | Cores is the total number of CPU cores. |  |  |
 | `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is the total memory. |  |  |
+
+
+#### Proxy
+
+
+
+Proxy is an HTTP proxy.
+
+
+
+_Appears in:_
+- [KubeadmJoin](#kubeadmjoin)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `url` _string_ | URL of the proxy, for example `http://proxy.example.com:3128`. It is used for http and https.<br />A login belongs in LoginSecretRef. |  | MaxLength: 300 <br />Pattern: `^https?://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?/?$` <br /> |
+| `noProxy` _string array_ | NoProxy are names, domains (`.example.com`), IP addresses and networks (`192.0.2.0/24`) that hosts<br />reach directly. The API server is always one of them. apt only knows names and addresses. |  | MaxItems: 100 <br />items:MaxLength: 253 <br />items:Pattern: `^[a-zA-Z0-9.:/-]+$` <br />Optional: \{\} <br /> |
+| `loginSecretRef` _[ProxyLoginReference](#proxyloginreference)_ | LoginSecretRef is a Secret in the operator's namespace with the keys `username` and `password`,<br />for a proxy that needs a login. |  | Optional: \{\} <br /> |
+
+
+#### ProxyLoginReference
+
+
+
+ProxyLoginReference names the Secret with a proxy's login.
+
+
+
+_Appears in:_
+- [Proxy](#proxy)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name of the Secret. |  | MinLength: 1 <br /> |
 
 
 #### Repair

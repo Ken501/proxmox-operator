@@ -232,6 +232,45 @@ spec:
                       Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added
                       too.
                     type: object
+                  proxy:
+                    description: |-
+                      Proxy is the HTTP proxy through which InstallPackages downloads packages, and
+                      containerd pulls images. The default is the operator's, which is none if nothing else was
+                      configured. Hosts always reach the API server directly.
+                    properties:
+                      loginSecretRef:
+                        description: |-
+                          LoginSecretRef is a Secret in the operator's namespace with the keys `username` and `password`,
+                          for a proxy that needs a login.
+                        properties:
+                          name:
+                            description: Name of the Secret.
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      noProxy:
+                        description: |-
+                          NoProxy are names, domains (`.example.com`), IP addresses and networks (`192.0.2.0/24`) that hosts
+                          reach directly. The API server is always one of them. apt only knows names and addresses.
+                        items:
+                          maxLength: 253
+                          pattern: ^[a-zA-Z0-9.:/-]+$
+                          type: string
+                        maxItems: 100
+                        type: array
+                        x-kubernetes-list-type: set
+                      url:
+                        description: |-
+                          URL of the proxy, for example `http://proxy.example.com:3128`. It is used for http and https.
+                          A login belongs in LoginSecretRef.
+                        maxLength: 300
+                        pattern: ^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$
+                        type: string
+                    required:
+                    - url
+                    type: object
                   versions:
                     description: |-
                       Versions are what InstallPackages installs. When unset, hosts get the newest patch of
@@ -271,6 +310,8 @@ spec:
                 - message: kubernetesPackages needs installPackages
                   rule: '!has(self.kubernetesPackages) || !has(self.installPackages)
                     || self.installPackages'
+                - message: proxy needs installPackages
+                  rule: '!has(self.proxy) || !has(self.installPackages) || self.installPackages'
               playbooks:
                 description: Playbooks run in order on every host. The play's `hosts`
                   should be `all`.

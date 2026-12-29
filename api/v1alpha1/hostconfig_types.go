@@ -187,6 +187,7 @@ type HostFile struct {
 // KubeadmJoin configures how hosts join the cluster the operator runs in.
 // +kubebuilder:validation:XValidation:rule="!has(self.versions) || !has(self.installPackages) || self.installPackages",message="versions needs installPackages"
 // +kubebuilder:validation:XValidation:rule="!has(self.kubernetesPackages) || !has(self.installPackages) || self.installPackages",message="kubernetesPackages needs installPackages"
+// +kubebuilder:validation:XValidation:rule="!has(self.proxy) || !has(self.installPackages) || self.installPackages",message="proxy needs installPackages"
 type KubeadmJoin struct {
 	// APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.
 	// When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`
@@ -214,6 +215,12 @@ type KubeadmJoin struct {
 	// +optional
 	KubernetesPackages *KubernetesPackages `json:"kubernetesPackages,omitempty"`
 
+	// Proxy is the HTTP proxy through which InstallPackages downloads packages, and
+	// containerd pulls images. The default is the operator's, which is none if nothing else was
+	// configured. Hosts always reach the API server directly.
+	// +optional
+	Proxy *Proxy `json:"proxy,omitempty"`
+
 	// Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added
 	// too.
 	// +optional
@@ -240,6 +247,36 @@ type KubernetesPackages struct {
 	// +kubebuilder:validation:MaxLength=50000
 	// +optional
 	Key string `json:"key,omitempty"`
+}
+
+// Proxy is an HTTP proxy.
+type Proxy struct {
+	// URL of the proxy, for example `http://proxy.example.com:3128`. It is used for http and https.
+	// A login belongs in LoginSecretRef.
+	// +kubebuilder:validation:Pattern=`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$`
+	// +kubebuilder:validation:MaxLength=300
+	URL string `json:"url"`
+
+	// NoProxy are names, domains (`.example.com`), IP addresses and networks (`192.0.2.0/24`) that hosts
+	// reach directly. The API server is always one of them. apt only knows names and addresses.
+	// +kubebuilder:validation:MaxItems=100
+	// +kubebuilder:validation:items:Pattern=`^[a-zA-Z0-9.:/-]+$`
+	// +kubebuilder:validation:items:MaxLength=253
+	// +listType=set
+	// +optional
+	NoProxy []string `json:"noProxy,omitempty"`
+
+	// LoginSecretRef is a Secret in the operator's namespace with the keys `username` and `password`,
+	// for a proxy that needs a login.
+	// +optional
+	LoginSecretRef *ProxyLoginReference `json:"loginSecretRef,omitempty"`
+}
+
+// ProxyLoginReference names the Secret with a proxy's login.
+type ProxyLoginReference struct {
+	// Name of the Secret.
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
 }
 
 // SameAsCluster as a version is the API server's own.

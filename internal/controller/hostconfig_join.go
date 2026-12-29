@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -100,11 +101,110 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 		IgnorePreflightErrors: spec.IgnorePreflightErrors,
 	}
 	j.PackagesURL, j.PackagesKey = packages(spec.KubernetesPackages, r.KubernetesPackages, v)
+	if in.proxy != "" {
+		j.ProxyURL, j.NoProxy = in.proxy, noProxy(r.proxyOf(hc), endpoint)
+	}
 	if len(taints) > 0 {
 		j.Taints = taints
 	}
 	j.Labels = formatLabels(labels)
 	return j, nil
+}
+
+// proxyOf is the proxy that hc's hosts install packages through, or nil. The HostConfig's own replaces
+// the operator's as a whole, so that a login is never sent to another proxy.
+func (r *HostConfigReconciler) proxyOf(hc *v1alpha1.HostConfig) *v1alpha1.Proxy {
+	j := hc.Spec.KubeadmJoin
+	switch {
+	case j == nil, j.InstallPackages != nil && !*j.InstallPackages:
+		return nil
+	case j.Proxy != nil:
+		return j.Proxy
+	}
+	return r.Proxy
+}
+
+// proxyURL is the proxy's URL with its login, or "" without a proxy.
+func (r *HostConfigReconciler) proxyURL(ctx context.Context, p *v1alpha1.Proxy) (string, error) {
+	if p == nil {
+		return "", nil
+	}
+	u, err := url.Parse(strings.TrimRight(p.URL, "/"))
+	if err != nil {
+		return "", errors.New("the proxy's URL isn't valid")
+	}
+	if ref := p.LoginSecretRef; ref != nil {
+		user, err := r.secretKey(ctx, ref.Name, "username")
+		if err != nil {
+			return "", err
+		}
+		password, err := r.secretKey(ctx, ref.Name, "password")
+		if err != nil {
+			return "", err
+		}
+		// Files that people write often end with a line break
+		login := func(b []byte) string { return escapeLogin(strings.TrimRight(string(b), "\r\n")) }
+		return u.Scheme + "://" + login(user) + ":" + login(password) + "@" + u.Host, nil
+	}
+	return u.String(), nil
+}
+
+// escapeLogin escapes everything but letters and digits, so that nothing in a login can end a line or a
+// string in the files that it's written to.
+func escapeLogin(s string) string {
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+// noProxy are what hosts reach without the proxy: themselves, the API server and what p lists.
+func noProxy(p *v1alpha1.Proxy, endpoint string) []string {
+	out := []string{"localhost", "127.0.0.1", "::1"}
+	if host, _, err := net.SplitHostPort(endpoint); err == nil {
+		out = append(out, host)
+	}
+	for _, n := range p.NoProxy {
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+var (
+	proxyPattern   = regexp.MustCompile(`^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$`)
+	noProxyPattern = regexp.MustCompile(`^[a-zA-Z0-9.:/-]+$`)
+)
+
+// ParseProxy reads the operator's own setting, with the rules that the API has for a HostConfig's.
+func ParseProxy(s string) (*v1alpha1.Proxy, error) {
+	var p v1alpha1.Proxy
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return nil, err
+	}
+	if p.LoginSecretRef != nil && p.LoginSecretRef.Name == "" {
+		p.LoginSecretRef = nil
+	}
+	switch {
+	case p.URL == "" && p.LoginSecretRef == nil && len(p.NoProxy) == 0:
+		return nil, nil
+	case !proxyPattern.MatchString(p.URL):
+		return nil, errors.New("the url isn't the http(s) URL of a proxy, without a login")
+	}
+	for _, n := range p.NoProxy {
+		if !noProxyPattern.MatchString(n) {
+			return nil, fmt.Errorf("noProxy: %q isn't a name, domain, IP address or network", n)
+		}
+	}
+	return &p, nil
 }
 
 // defaultPackages is the Kubernetes project's own repository.

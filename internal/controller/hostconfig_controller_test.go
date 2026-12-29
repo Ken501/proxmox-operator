@@ -696,6 +696,14 @@ func TestHostConfigValidation(t *testing.T) {
 			packagesFrom("https://mirror.example.com/deb", "")(s)
 			s.KubeadmJoin.InstallPackages = ptr(false)
 		}, "kubernetesPackages needs installPackages"},
+		{"proxy", proxied("http://proxy.example.com:3128", "192.0.2.0/24", ".example.com", "::1"), ""},
+		{"proxy with a login", proxied("http://me:secret@proxy.example.com"), "proxy.url"},
+		{"template in the proxy", proxied("http://{{ x }}"), "proxy.url"},
+		{"no proxy for a second line", proxied("http://proxy.example.com", "a\nb"), "proxy.noProxy"},
+		{"proxy without packages", func(s *v1alpha1.HostConfigSpec) {
+			proxied("http://proxy.example.com")(s)
+			s.KubeadmJoin.InstallPackages = ptr(false)
+		}, "proxy needs installPackages"},
 		{"template in address", func(s *v1alpha1.HostConfigSpec) { s.Hosts[0].Address = "{{ x }}" }, "address"},
 	}
 	for i, tt := range tests {
@@ -830,5 +838,11 @@ func TestHostConfigDamagedHashKey(t *testing.T) {
 	create(t, key)
 	if _, err := hashKey(context.Background(), r.Reader, r.Client, r.Namespace); err == nil || !strings.Contains(err.Error(), "restore it") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func proxied(url string, noProxy ...string) func(*v1alpha1.HostConfigSpec) {
+	return func(s *v1alpha1.HostConfigSpec) {
+		s.KubeadmJoin = &v1alpha1.KubeadmJoin{Proxy: &v1alpha1.Proxy{URL: url, NoProxy: noProxy}}
 	}
 }
