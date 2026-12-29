@@ -828,6 +828,11 @@ spec:
                         VM.
                       format: date-time
                       type: string
+                    takenAddress:
+                      description: |-
+                        TakenAddress is an address that the VM got although the cluster already used it. The VM is
+                        kept off, and replaced later.
+                      type: string
                     underusedSince:
                       description: |-
                         UnderusedSince is since when all pods on the VM's Kubernetes node have had room on other

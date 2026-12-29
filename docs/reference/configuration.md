@@ -27,6 +27,7 @@ would change it. To see those of a published version:
 | `vmReadyTimeout` | `30m` | how long a VM may take, from its start, to report an address before it counts as `Failed` |
 | `labelNodes` | `true` | keep the [labels](../concepts/vmnodepool.md#kubernetes) of VMs' Kubernetes nodes up to date, such as the Proxmox node a VM runs on, give the nodes a role, and annotate them with what their VMs were built from |
 | `scaleForPendingPods` | `false` | allow VMNodePools with [`scaling.pendingPods`](../concepts/vmnodepool.md#scaling) to add VMs for pods that can't be scheduled; grants reading the pods of all namespaces |
+| `checkAddresses` | `false` | power off a new VM that gets [an address the cluster already uses](../concepts/vmnodepool.md#addresses-that-are-taken); grants listing the Services of all namespaces |
 | `buildTemplates` | `false` | allow [VMTemplates](../concepts/vmtemplate.md) to build VM templates from cloud images; the Proxmox token needs more rights for it |
 | `drainNodes` | `true` | drain a VM's Kubernetes node before the VM is deleted, and delete the Node afterwards; `false` also removes the permissions for it, and then [empty nodes](../concepts/vmnodepool.md#empty-nodes) stay |
 | `drainTimeout` | `10m` | how long the pods may take to leave; then the VM is deleted anyway |
@@ -105,6 +106,7 @@ nodeSelector:
 | `--max-new-vms` | `3` | see `maxNewVMs` |
 | `--label-nodes` | `true` | see `labelNodes` |
 | `--scale-for-pending-pods` | `false` | see `scaleForPendingPods` |
+| `--check-addresses` | `false` | see `checkAddresses` |
 | `--build-templates` | `false` | see `buildTemplates` |
 | `--drain-timeout` | `10m` | see `drainTimeout`; `0` is `drainNodes: false` |
 | `--vm-ready-timeout` | `30m` | see `vmReadyTimeout` |
@@ -152,6 +154,7 @@ The chart's ClusterRole lets the operator:
 | `nodes`, `daemonsets` | list | with `scaleForPendingPods`: what a new VM would offer |
 | `persistentvolumeclaims`, `persistentvolumes` | get | with `scaleForPendingPods`: whether a waiting pod's volumes are tied to a node |
 | `storageclasses` | get | with `scaleForPendingPods`: whether a volume is only created once its pod has a node, and for which nodes |
+| `services`, `nodes` | list | with `checkAddresses`: the addresses that are taken |
 | `pods/eviction` | create | with `drainNodes`: evict them |
 | `cloudinitconfigs/status`, `vmnodepools/status`, `hostconfigs/status`, `vmtemplates/status` | get, patch, update | report status |
 | `events` (core and `events.k8s.io`) | create, patch | the node pool's events |

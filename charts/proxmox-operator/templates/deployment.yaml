@@ -53,6 +53,7 @@ spec:
             - --vm-ready-timeout={{ .Values.vmReadyTimeout }}
             - --label-nodes={{ .Values.labelNodes }}
             - --scale-for-pending-pods={{ .Values.scaleForPendingPods }}
+            - --check-addresses={{ .Values.checkAddresses }}
             - --build-templates={{ .Values.buildTemplates }}
             - --drain-timeout={{ if .Values.drainNodes }}{{ .Values.drainTimeout }}{{ else }}0s{{ end }}
             - --max-new-vms={{ .Values.maxNewVMs }}
