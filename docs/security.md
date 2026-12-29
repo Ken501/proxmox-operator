@@ -95,13 +95,13 @@ nothing in the operator needs more.
 ## Kubernetes permissions
 
 The ClusterRole is listed in [Configuration → Kubernetes permissions](reference/configuration.md#kubernetes-permissions).
-It grants the operator's own resources, Events, `get` on Nodes, and `get` on the
+It grants the operator's own resources, Events, reading Nodes, and `get` on the
 `kube-system` namespace only (by name). To label the nodes of its VMs, and to drain and
 delete them with their VMs, it may also change and delete Nodes, list pods and evict them, in
 the whole cluster: RBAC can't limit that to its own nodes, but the operator only touches nodes
 labelled `pvekit.dev/vmnodepool`. Set `drainNodes=false` and `labelNodes=false` to drop these
-permissions. It may always read Nodes. With `scaleForPendingPods`, which is off by default, it may
-also read all pods, DaemonSets, volumes and StorageClasses of the cluster. Pods can have passwords in their environment
+permissions. With `scaleForPendingPods`, which is off by default, it may also read all pods,
+DaemonSets, volumes and StorageClasses of the cluster. Pods can have passwords in their environment
 variables; the operator doesn't log or store those. Everything else is
 a Role in one namespace:
 
