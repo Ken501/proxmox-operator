@@ -51,7 +51,8 @@ func (p *pass) learnHostKeys(ctx context.Context, e *v1alpha1.VMStatus, node str
 	switch {
 	case proxmox.IsForbidden(err):
 		e.HostKeysMessage = fmt.Sprintf("the API token can't read files through the QEMU guest agent (%v): grant VM.GuestAgent.FileRead (Proxmox VE 9) on the operator's pool", err)
-	case strings.Contains(err.Error(), "has been disabled"), strings.Contains(err.Error(), "has not been found"):
+	case strings.Contains(err.Error(), "has been disabled"), strings.Contains(err.Error(), "has not been found"),
+		strings.Contains(err.Error(), "Permission denied"): // SELinux, for example on Fedora; asking again won't change it
 		e.HostKeysMessage = fmt.Sprintf("the VM's QEMU guest agent may not read files: %v", err)
 	default:
 		started := createdAt(*e, p.now())

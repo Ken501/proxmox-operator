@@ -93,7 +93,7 @@ configured once its keys are known, normally right after it is `Ready`.
 
 - When the keys can't be known, `hostKeysMessage` says why, and any key is accepted from that VM.
   On Proxmox VE 9 this needs the permission `VM.GuestAgent.FileRead`; on 8, the one for reading
-  addresses is enough.
+  addresses is enough. Rocky Linux, AlmaLinux and Fedora don't let the guest agent read the keys.
 - The keys are read again after the VM was powered off. If a playbook replaces a VM's host keys,
   shut the VM down: the operator starts it again and learns the new ones.
 - A machine that answers with another key is refused, and nothing is configured on it. Its message in
