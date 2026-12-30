@@ -42,8 +42,8 @@ would change it. To see those of a published version:
 | `drainTimeout` | `10m` | how long the pods may take to leave; then the VM is deleted anyway |
 | `logLevel` | `info` | `error`, `info`, `debug` or `trace`; see [Logs](../operations.md#logs) |
 | `logFormat` | `json` | `json`, or `console` for people reading it directly |
-| `notifications.enabled` | `false` | send notifications to a webhook of a chat service; see [Notifications](../operations.md#notifications) |
-| `notifications.type` | `discord` | the service; for now only `discord` |
+| `notifications.enabled` | `false` | send notifications to a webhook of a chat service or a program of yours; see [Notifications](../operations.md#notifications) |
+| `notifications.type` | `discord` | the service: `discord`, `slack`, or `json` for [a program of yours](../operations.md#plain-json) |
 | `notifications.existingSecret` | `""` | required when enabled: Secret in the release namespace whose key `webhookURL` has the webhook's URL |
 | `notifications.events` | `failures` | `failures`, or `all` to also hear about normal events |
 | `notifications.format` | empty | how the messages look: `username`, `avatarURL`, `content`, `title` and `message`; see [Your own format](../operations.md#your-own-format) |

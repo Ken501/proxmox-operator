@@ -164,6 +164,15 @@ func TestPodMeetsRestrictedPodSecurity(t *testing.T) {
 			},
 		},
 		{
+			name: "notifications in Slack",
+			set:  []string{"notifications.enabled=true", "notifications.type=slack", "notifications.existingSecret=webhook"},
+			check: func(t *testing.T, spec corev1.PodSpec) {
+				if args := spec.Containers[0].Args; !slices.Contains(args, "--notifications-type=slack") {
+					t.Errorf("args = %v", args)
+				}
+			},
+		},
+		{
 			name: "looking for Kubernetes versions",
 			set:  []string{"kubernetesVersions.check=true", "kubernetesVersions.interval=12h"},
 			check: func(t *testing.T, spec corev1.PodSpec) {

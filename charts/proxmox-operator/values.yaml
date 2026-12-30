@@ -191,11 +191,12 @@ logLevel: info
 # -- json for log systems such as Loki, or console, which is easier to read in a terminal.
 logFormat: json
 
-# Messages to a chat service, for example when a VM can't be created.
+# Messages to a chat service or a program of yours, for example when a VM can't be created.
 notifications:
   # -- Send them. It needs existingSecret.
   enabled: false
-  # -- Which service the webhook belongs to. For now only discord.
+  # -- Which service the webhook belongs to: discord, slack, or json for one that takes plain JSON,
+  # such as n8n or a program of yours. docs/operations.md has the fields it gets.
   type: discord
   # -- Required when enabled. Name of a Secret in the release namespace whose key `webhookURL`
   # has the webhook's URL. The chart never creates it: whoever has the URL can post messages.
@@ -205,11 +206,12 @@ notifications:
   events: failures
   # How the messages look. Empty values keep the default.
   format:
-    # -- Name to post with, instead of the webhook's own.
+    # -- Name to post with, instead of the webhook's own. Only for discord.
     username: ""
-    # -- URL of a picture to post with, instead of the webhook's own.
+    # -- URL of a picture to post with, instead of the webhook's own. Only for discord.
     avatarURL: ""
-    # -- Text above each message. In Discord, <@&ROLE_ID> mentions a role.
+    # -- Text above each message. <@&ROLE_ID> mentions a role in Discord, and
+    # <!subteam^GROUP_ID> a user group in Slack.
     content: ""
     # -- Go template for the title of each notification. docs/operations.md has the fields.
     title: ""

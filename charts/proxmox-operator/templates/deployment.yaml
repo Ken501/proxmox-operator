@@ -87,8 +87,8 @@ spec:
             {{- if not (has .Values.notifications.events (list "failures" "all")) }}
             {{- fail "notifications.events must be failures or all" }}
             {{- end }}
-            {{- if ne .Values.notifications.type "discord" }}
-            {{- fail "notifications.type must be discord" }}
+            {{- if not (has .Values.notifications.type (list "discord" "slack" "json")) }}
+            {{- fail "notifications.type must be discord, slack or json" }}
             {{- end }}
             - --notifications-type={{ .Values.notifications.type }}
             - --notifications-events={{ .Values.notifications.events }}

@@ -12,7 +12,6 @@ planned, roughly in order. It isn't a promise, and there are no dates. The
 
 ## Later
 
-- Notifications made for other services than Discord, such as Slack.
 - A web UI that shows the Proxmox cluster and its nodes.
 - LXC containers next to VMs.
 - Newer minor versions of Kubernetes, and help with upgrading a cluster to them.

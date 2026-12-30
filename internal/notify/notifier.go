@@ -39,7 +39,7 @@ const (
 )
 
 // services are the chat services by type. Another one needs only an entry here.
-var services = map[string]service{"discord": discord}
+var services = map[string]service{"discord": discord, "json": plainJSON, "slack": slack}
 
 // service is what differs between chat services.
 type service struct {
@@ -56,8 +56,7 @@ type service struct {
 
 type notification struct {
 	title, text string
-	warning     bool
-	time        time.Time
+	event       Event
 }
 
 // Notifier sends notifications to a webhook, in the background: a slow or broken webhook
