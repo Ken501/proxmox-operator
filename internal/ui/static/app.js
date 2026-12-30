@@ -10,6 +10,7 @@ const KINDS = { vm: "VM", container: "Container", template: "Template" };
 const PROBLEMS = ["warning", "failed"];
 let map = null;
 let operator = null; // the VMNodePools and HostConfigs, when the page may show them
+let ceph = null; // null when there is no Ceph
 let open = null; // key of the item in the dialog
 
 function el(tag, attrs, ...children) {
@@ -36,6 +37,7 @@ function duration(s) {
 }
 
 const cores = (u) => `${u.used.toFixed(1)} of ${u.total} cores`;
+const speed = (n) => `${bytes(n)}/s`;
 const space = (u) => `${bytes(u.used)} of ${bytes(u.total)}`;
 
 function stateText(item, words) {
@@ -142,6 +144,80 @@ function drawOperator() {
   $("operator").querySelector(".cards").replaceChildren(...cards);
 }
 
+const HEALTH = { healthy: "healthy", failed: "failing" };
+const OSD = { healthy: "up", failed: "down", stopped: "out" };
+const osdState = (o) => state(o, o.up ? { ...OSD, failed: "almost full", warning: "filling up" } : OSD);
+const percent = (share) => `${share > 0 && share < 0.01 ? "under 1" : Math.round(share * 100)}%`;
+
+function drawCeph() {
+  let osds = ceph ? ceph.osds : [];
+  let pools = ceph ? ceph.pools : [];
+  if (filtering()) {
+    const all = matches(["ceph"]) && !$("mine").checked;
+    osds = osds.filter((o) => all || matches(["ceph", o.name, o.node]));
+    pools = pools.filter((p) => all || matches(["ceph", p.name]));
+    if ($("problems").checked) { osds = osds.filter(isProblem); pools = []; }
+    if ($("mine").checked) { osds = []; pools = []; }
+  }
+  const shown = ceph && (!filtering() || osds.length || pools.length || ($("problems").checked && !$("mine").checked && isProblem(ceph) && matches(["ceph"])));
+  $("ceph").hidden = !shown && !$("ceph-notice").textContent;
+  if (!shown) { $("ceph").querySelector(".cards").replaceChildren(); return; }
+  const of = (list, good) => `${list.filter(good).length} of ${list.length}`;
+  $("ceph").querySelector(".cards").replaceChildren(el("article", { class: "node" },
+    el("div", { class: "head" }, el("h2", null, el("button", { type: "button", "data-key": "ceph", onclick: () => show("ceph") }, "Health")), state(ceph, HEALTH)),
+    ceph.reason ? el("p", { class: "reason" }, ceph.reason) : null,
+    el("p", { class: "reason" }, [ceph.osds.length ? `${of(ceph.osds, (o) => o.up)} OSDs up` : "", `${of(ceph.monitors, (m) => m.state === "healthy")} monitors work`,
+      `reads ${speed(ceph.read)}, writes ${speed(ceph.write)}`, ceph.recovery ? `recovers ${speed(ceph.recovery)}` : ""].filter(Boolean).join(" · ")),
+    ceph.missing ? el("p", { class: "reason" }, `? ${ceph.missing}`) : null,
+    el("div", { class: "meters" }, meter("Used, with all copies", ceph.usage, space)),
+    osds.length ? el("h3", null, "OSDs") : null,
+    osds.length ? el("div", { class: "tiles" }, ...osds.map((o) => tile(`osd/${o.name}`, o.name, `${o.node} · ${percent(o.usage.total ? o.usage.used / o.usage.total : 0)} used`, osdState(o)))) : null,
+    pools.length ? el("h3", null, "Pools") : null,
+    pools.length ? el("div", { class: "tiles" }, ...pools.map((p) => tile(`cephpool/${p.name}`, p.name, `${copies(p)} · ${percent(p.share)} used`, null))) : null));
+}
+
+const copies = (p) => (p.kind === "erasure" ? `${p.copies} parts` : `${p.copies} ${p.copies === 1 ? "copy" : "copies"}`);
+
+// cephDetails returns what the dialog shows of Ceph, an OSD or a pool.
+function cephDetails(key) {
+  if (!ceph) return null;
+  if (key === "ceph") {
+    return {
+      title: "Ceph",
+      rows: [["State", state(ceph, HEALTH)], ["Used", `${space(ceph.usage)}, with all copies`],
+        ["Monitors", ceph.monitors.map((m) => `${m.name}${m.state === "healthy" ? "" : " (doesn't take part)"}`).join(", ")],
+        ["Traffic", `reads ${speed(ceph.read)}, writes ${speed(ceph.write)}`], ["Recovery", ceph.recovery ? speed(ceph.recovery) : ""],
+        ["Placement groups", ceph.groups.map((g) => `${g.count} ${g.state}`).join(", ")]],
+      more: ceph.checks.length ? list("What is wrong", ceph.checks.map((k) => el("li", null,
+        k.muted ? el("span", null, "muted") : el("span", { class: k.state }, `${STATES[k.state][0]} ${k.state === "failed" ? "error" : STATES[k.state][1]}`),
+        k.message, el("span", null, k.name), ...k.details.map((d) => el("span", null, d))))) : [],
+    };
+  }
+  const o = ceph.osds.find((x) => `osd/${x.name}` === key);
+  if (o) {
+    return { title: o.name, more: [], rows: [["Kind", `Ceph OSD${o.kind ? `, ${o.kind}` : ""}`], ["State", osdState(o)], ["Why", o.reason], ["Node", o.node],
+      ["Used", o.usage.total ? space(o.usage) : ""], ["Latency", o.up ? `${o.latencyMs} ms` : ""]] };
+  }
+  const p = ceph.pools.find((x) => `cephpool/${x.name}` === key);
+  return p ? { title: p.name, more: [], rows: [["Kind", `Ceph pool, ${p.kind}`], ["Keeps", copies(p)], ["Works with", p.needed ? `at least ${p.needed} of them` : ""],
+    ["Used", `${bytes(p.used)}, with all ${p.kind === "erasure" ? "parts" : "copies"}`], ["Share", `${percent(p.share)} of the space it can have`]] } : null;
+}
+
+let cephAt = 0;
+async function refreshCeph() {
+  cephAt = Date.now();
+  try {
+    const res = await fetch("api/ceph", { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    if (!res.ok) return; // the map's request deals with an ended session
+    const a = await res.json();
+    ceph = a.ceph;
+    notice("ceph-notice", a.error ? `${a.error}. ${ceph ? `This is its state as of ${new Date(a.updated).toLocaleTimeString()}.` : ""}`.trim() : "");
+  } catch {
+    if (ceph) notice("ceph-notice", "Ceph's state isn't answered at the moment. This is the last known one.");
+  }
+  draw();
+}
+
 function ago(t) {
   const s = Math.max(0, (Date.now() - new Date(t)) / 1000);
   return s < 60 ? "just now" : `${duration(s)} ago`;
@@ -151,6 +227,7 @@ function draw() {
   if (!map) return;
   const focused = document.activeElement && document.activeElement.dataset.key;
   drawOperator();
+  drawCeph();
   $("cluster").textContent = map.cluster.name ? `Proxmox cluster ${map.cluster.name}` : "Proxmox cluster";
   const guests = map.nodes.flatMap((n) => n.guests);
   const count = (list, one, many) => `${list.length} ${list.length === 1 ? one : many}`;
@@ -161,7 +238,8 @@ function draw() {
     count(guests.filter((g) => g.operator), "of the operator", "of the operator"),
     count([...map.nodes, ...guests, ...map.nodes.flatMap((n) => n.storages), ...map.shared,
       ...(operator ? [// A pool counts only when it is more than the trouble of its VMs.
-        ...operator.pools.flatMap((p) => (p.vms.some(isProblem) ? p.vms : [p])), ...operator.hostConfigs] : [])].filter(isProblem), "problem", "problems"),
+        ...operator.pools.flatMap((p) => (p.vms.some(isProblem) ? p.vms : [p])), ...operator.hostConfigs] : []),
+      ...(ceph ? (ceph.osds.some(isProblem) ? ceph.osds : [ceph]) : [])].filter(isProblem), "problem", "problems"),
   ].join(" · ") + (quorum[map.cluster.state] || "");
   // Nodes that have nothing to show step back while someone filters.
   const nodes = map.nodes.filter((n) => !filtering() || n.guests.some(wanted) ||
@@ -231,6 +309,8 @@ function find(key) {
 }
 
 function fill() {
+  const ofCeph = cephDetails(open);
+  if (ofCeph) { put(ofCeph); return; }
   const ours = findOperator(open);
   if (ours && !ours.vm) { put(operatorDetails(ours)); return; }
   const n = map.nodes.find((x) => `node/${x.name}` === open);
@@ -271,7 +351,6 @@ function show(key) {
 
 // The usage over time of what is in the dialog.
 let usage = { item: null }; // item and timeframe it is about, when it was read, and the answer
-const speed = (n) => `${bytes(n)}/s`;
 const CHARTS = [
   { title: "CPU", lines: [["used", "cpu"]], text: (n) => `${n.toFixed(n < 1 ? 2 : 1)} cores`, top: (h, most) => Math.min(h.cpuTotal || Infinity, round(Math.max(most, h.cpuTotal / 10), 10)) },
   { title: "Memory", lines: [["used", "memory"]], text: bytes, top: (h, most) => h.memoryTotal || round(most, 1024) },
@@ -405,6 +484,7 @@ async function refresh() {
 
 async function loop() {
   // A tab in the background doesn't ask.
+  if (!document.hidden && Date.now() - cephAt >= 30000) refreshCeph(); // it may take long, so nothing waits for it
   if (!document.hidden) await refresh();
   setTimeout(loop, 5000);
 }
