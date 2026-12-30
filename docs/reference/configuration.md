@@ -79,6 +79,7 @@ would change it. To see those of a published version:
 | `networkPolicy.hostPorts` | `[22]` | their SSH ports |
 | `networkPolicy.extraEgress`, `networkPolicy.extraJobEgress` | `[]` | more egress rules for the operator, and for the Jobs |
 | `ui.enabled` | `false` | run the [web page](../guides/web-page.md) with a map of the Proxmox cluster |
+| `ui.operatorResources` | `true` | show VMNodePools and HostConfigs too; the page's pod may then list them, nodes and events |
 | `ui.existingSecret` | *required with `ui.enabled`* | Secret with `tokenID` and `tokenSecret` of a token that may only read; not the operator's |
 | `ui.url` | *required with `ui.signIn.enabled`* | address of the page, such as `https://proxmox.example.com` |
 | `ui.signIn.enabled` | `false` | let people [sign in](../guides/sign-in.md), and reach the page over the network |

@@ -24,6 +24,8 @@ const Refresh = 5 * time.Second
 type Server struct {
 	pve  Reader
 	pool string
+	// kube is nil when the page doesn't show the operator's resources.
+	kube Lister
 	log  logr.Logger
 	now  func() time.Time
 	// signIn is nil when the page has no sign-in and only listens on this computer.
@@ -39,14 +41,18 @@ type answer struct {
 	Map     *Map      `json:"map"`
 	Updated time.Time `json:"updated"`
 	Error   string    `json:"error,omitempty"`
+	// Operator is nil when the page doesn't show the operator's resources, or can't yet.
+	Operator      *Operator `json:"operator,omitempty"`
+	OperatorError string    `json:"operatorError,omitempty"`
 	// SignIn tells the page to offer signing out.
 	SignIn bool `json:"signIn"`
 }
 
 // NewServer returns a server for the cluster that pve reads. pool is the operator's
-// resource pool. Without signIn, the page only answers to this computer's own name.
-func NewServer(pve Reader, pool string, signIn *SignIn, log logr.Logger) *Server {
-	return &Server{pve: pve, pool: pool, signIn: signIn, log: log, now: time.Now}
+// resource pool. kube reads the operator's resources; it may be nil. Without signIn, the page
+// only answers to this computer's own name.
+func NewServer(pve Reader, pool string, kube Lister, signIn *SignIn, log logr.Logger) *Server {
+	return &Server{pve: pve, pool: pool, kube: kube, signIn: signIn, log: log, now: time.Now}
 }
 
 // Handler returns the page and its API.
@@ -85,8 +91,17 @@ func (s *Server) current(ctx context.Context) answer {
 	// Others wait for this answer too, so it goes on when this visitor leaves.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
+	// The one doesn't wait for the other, nor does it need it.
+	var o *Operator
+	var kubeErr error
+	var wg sync.WaitGroup
+	if s.kube != nil {
+		wg.Go(func() { o, kubeErr = readOperator(ctx, s.kube) })
+	}
 	m, err := readMap(ctx, s.pve, s.pool)
+	wg.Wait()
 	s.lastAt = s.now()
+	s.updateOperator(o, kubeErr)
 	if err != nil {
 		if s.last.Error == "" {
 			s.log.Error(err, "Proxmox can't be read; the page shows what it knew before")
@@ -98,8 +113,22 @@ func (s *Server) current(ctx context.Context) answer {
 	if s.last.Error != "" {
 		s.log.Info("Proxmox can be read again")
 	}
-	s.last = answer{Map: m, Updated: s.lastAt}
+	s.last.Map, s.last.Updated, s.last.Error = m, s.lastAt, ""
 	return s.last
+}
+
+func (s *Server) updateOperator(o *Operator, err error) {
+	if err != nil {
+		if s.last.OperatorError == "" {
+			s.log.Error(err, "Kubernetes can't be read; the page shows what it knew before")
+		}
+		s.last.OperatorError = "Kubernetes can't be read at the moment; see the log of the web page's pod"
+		return
+	}
+	if s.last.OperatorError != "" {
+		s.log.Info("Kubernetes can be read again")
+	}
+	s.last.Operator, s.last.OperatorError = o, ""
 }
 
 // onlyLocal refuses requests for other host names. The page has no sign-in and is only

@@ -348,6 +348,9 @@ ui:
   # -- Secret with the keys tokenID and tokenSecret of a Proxmox API token for the page. Give
   # it a token that may only read, not the operator's. The page shows what this token may see.
   existingSecret: ""
+  # -- Show the operator's VMNodePools and HostConfigs too, with the VMs' Kubernetes nodes and
+  # recent events. The page's pod then gets a ServiceAccount that may only list these.
+  operatorResources: true
   # -- Address that people open the page at, such as https://proxmox.example.com. It must be
   # https, without a path. Needed for signIn.
   url: ""

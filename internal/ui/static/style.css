@@ -21,10 +21,16 @@ header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; m
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; width: 100%; margin-top: 8px; }
 .search { flex: 0 1 320px; display: flex; align-items: center; gap: 8px; }
 input[type=search] { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: inherit; font: inherit; }
-#notice { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--warning); border-radius: 8px; background: var(--card); }
-#nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
+#notice, #operator-notice { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--warning); border-radius: 8px; background: var(--card); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
 .node, #shared { padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 #shared { margin-top: 16px; }
+#operator { margin-bottom: 20px; }
+main > section > h2 { margin-bottom: 8px; }
+.node > .tiles { margin-top: 10px; }
+.node > h3 + .tiles { margin-top: 0; }
+.head h2 button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; cursor: pointer; }
+.head h2 button:hover { text-decoration-color: var(--accent); }
 .head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .reason { margin: 4px 0 0; color: var(--soft); font-size: 13px; }
 .meters { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
@@ -46,9 +52,13 @@ h3 { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--soft); 
 .healthy { color: var(--healthy); } .busy { color: var(--busy); } .warning { color: var(--warning); }
 .failed { color: var(--failed); } .stopped, .unknown { color: var(--quiet); }
 .empty { margin: 0; color: var(--soft); font-size: 13px; }
-dialog { width: min(460px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: inherit; }
+dialog { width: min(560px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: inherit; }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 14px 0; }
+dl { display: grid; grid-template-columns: fit-content(40%) 1fr; gap: 6px 16px; margin: 14px 0; }
+.log { margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.log li { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.log span { display: block; }
+.log span:not(.warning) { color: var(--soft); }
 dt { color: var(--soft); } dd { margin: 0; overflow-wrap: anywhere; }
 button { font: inherit; }
 dialog button, #signout button, .button { padding: 6px 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--tile); color: inherit; cursor: pointer; }

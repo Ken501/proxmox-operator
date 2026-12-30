@@ -48,8 +48,11 @@ spec:
       labels:
         {{- include "proxmox-operator.uiLabels" . | nindent 8 }}
     spec:
-      # The page doesn't talk to Kubernetes.
-      automountServiceAccountToken: false
+      {{- if .Values.ui.operatorResources }}
+      serviceAccountName: {{ include "proxmox-operator.uiName" . }}
+      {{- end }}
+      # Without operatorResources, the page doesn't talk to Kubernetes.
+      automountServiceAccountToken: {{ .Values.ui.operatorResources }}
       hostNetwork: false
       hostPID: false
       hostIPC: false
@@ -69,6 +72,7 @@ spec:
             - --port=8082
             - --health-probe-bind-address=:8083
             - --proxmox-pool={{ .Values.proxmox.pool }}
+            - --operator-resources={{ .Values.ui.operatorResources }}
             {{- if $signIn.enabled }}
             - --url={{ $url }}
             {{- if .Values.dex.enabled }}
@@ -180,6 +184,76 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- if .Values.ui.operatorResources }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "proxmox-operator.uiName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.uiLabels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# What the page may read of Kubernetes. It can't change anything, nor read Secrets or pods.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "proxmox-operator.uiName" . }}
+  labels:
+    {{- include "proxmox-operator.uiLabels" . | nindent 4 }}
+rules:
+  - apiGroups: ["pvekit.dev"]
+    resources: ["vmnodepools", "hostconfigs"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "proxmox-operator.uiName" . }}
+  labels:
+    {{- include "proxmox-operator.uiLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "proxmox-operator.uiName" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "proxmox-operator.uiName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Events of resources without a namespace, such as VMNodePools, are in the namespace default.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "proxmox-operator.uiName" . }}-events
+  namespace: default
+  labels:
+    {{- include "proxmox-operator.uiLabels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "proxmox-operator.uiName" . }}-events
+  namespace: default
+  labels:
+    {{- include "proxmox-operator.uiLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "proxmox-operator.uiName" . }}-events
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "proxmox-operator.uiName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 {{- if and $signIn.enabled .Values.dex.enabled }}
 ---
 # What Dex's configuration takes from the page's.

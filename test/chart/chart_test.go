@@ -266,8 +266,11 @@ func TestSignInPods(t *testing.T) {
 	if !ok || !ok2 || len(pods) != 3 {
 		t.Fatalf("%d Deployments, want the operator, the page and Dex: %v", len(pods), pods)
 	}
-	if *page.AutomountServiceAccountToken {
-		t.Error("the page's pod gets a Kubernetes token")
+	if page.ServiceAccountName != "proxmox-operator-ui" {
+		t.Errorf("the page runs as %q, want a ServiceAccount of its own", page.ServiceAccountName)
+	}
+	if out := render(t, ns, "-f", "sign-in.yaml", "--set", "ui.operatorResources=false"); !bytes.Contains(out, []byte("automountServiceAccountToken: false")) || bytes.Contains(out, []byte("serviceAccountName: proxmox-operator-ui")) {
+		t.Error("without operatorResources, the page still gets into Kubernetes")
 	}
 	users := dex.Containers[0].EnvFrom[1].SecretRef.Name
 	if secrets[users] {

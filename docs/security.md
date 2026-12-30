@@ -234,8 +234,9 @@ rights in Kubernetes, and is only reached through the page, which limits how fas
 chart creates no Ingress without sign-in. The connection between the
 ingress controller and the pod isn't encrypted by the page.
 
-Its pod gets no Kubernetes token, and a Proxmox token of its own; the chart refuses the
-operator's Secret. Its code only reads from Proxmox, but what the token may do is up to you: give it a role that
+Its pod gets a Proxmox token of its own; the chart refuses the operator's Secret. In Kubernetes it may only list
+VMNodePools, HostConfigs, nodes, and the events in the namespace `default`; with `ui.operatorResources: false` it gets
+no Kubernetes token at all. It passes on names, states, addresses, conditions and events, but no `spec`. Its code only reads from Proxmox, but what the token may do is up to you: give it a role that
 only reads. The page loads nothing from other servers.
 
 ## Cloud-init data

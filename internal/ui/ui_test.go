@@ -130,7 +130,7 @@ func get(h http.Handler, host, path string) *httptest.ResponseRecorder {
 
 func TestServer(t *testing.T) {
 	pve := example()
-	s := NewServer(pve, "mine", nil, logr.Discard())
+	s := NewServer(pve, "mine", nil, nil, logr.Discard())
 	now := time.Unix(1000, 0)
 	s.now = func() time.Time { return now }
 	h := s.Handler()
@@ -165,7 +165,7 @@ func TestServer(t *testing.T) {
 }
 
 func TestServerProtection(t *testing.T) {
-	h := NewServer(example(), "", nil, logr.Discard()).Handler()
+	h := NewServer(example(), "", nil, nil, logr.Discard()).Handler()
 	for host, want := range map[string]int{"localhost:8082": 200, "127.0.0.1:8082": 200, "[::1]:8082": 200, "localhost": 200,
 		"evil.example.com": 421, "localhost.example.com:8082": 421, "192.0.2.1:8082": 421} {
 		for _, path := range []string{"/", "/api/map"} {

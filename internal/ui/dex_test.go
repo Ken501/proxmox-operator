@@ -27,7 +27,7 @@ func TestDex(t *testing.T) {
 	if s.cfg.Issuer != "https://"+pageHost+"/dex" {
 		t.Errorf("issuer = %s", s.cfg.Issuer)
 	}
-	b := &browser{NewServer(example(), "", s, logr.Discard()).Handler(), map[string]string{sessionCookie: "secret", signInCookie: "secret2", "dex": "own"}}
+	b := &browser{NewServer(example(), "", nil, s, logr.Discard()).Handler(), map[string]string{sessionCookie: "secret", signInCookie: "secret2", "dex": "own"}}
 
 	w := b.do(http.MethodGet, "/dex/auth?x=1", nil)
 	if w.Body.String() != "from Dex" || got.URL.String() != "/dex/auth?x=1" {

@@ -17,8 +17,13 @@ import (
 	"time"
 
 	"go.uber.org/zap/zapcore"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/config"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
+	"github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 	"github.com/Ken501/proxmox-operator/internal/ui"
 )
@@ -28,11 +33,13 @@ var version = "dev"
 
 func main() {
 	var port int
+	var operator bool
 	var probeAddr, pool, scopes, groups string
 	var signIn ui.SignInConfig
 	flag.IntVar(&port, "port", 8082, "Port of the page. Without --oidc-issuer or --dex-address it listens on 127.0.0.1 only, for kubectl port-forward.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8083", "Address the health probe binds to.")
 	flag.StringVar(&pool, "proxmox-pool", "proxmox-operator", "Proxmox resource pool of the operator, whose VMs are marked.")
+	flag.BoolVar(&operator, "operator-resources", false, "Show the operator's VMNodePools and HostConfigs too, which it reads from Kubernetes.")
 	flag.StringVar(&signIn.Issuer, "oidc-issuer", "", "URL of the OpenID Connect provider that people sign in with. Empty has no sign-in.")
 	flag.StringVar(&signIn.DexAddress, "dex-address", "", "Address of the chart's own Dex in the cluster, for example http://dex:5556, in place of --oidc-issuer. The page passes /dex on to it.")
 	flag.StringVar(&signIn.URL, "url", "", "Address that people open the page at, for example https://proxmox.example.com. Needed for signing in.")
@@ -59,6 +66,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	var kube ui.Lister
+	if operator {
+		if kube, err = newKube(); err != nil {
+			log.Error(err, "can't use Kubernetes")
+			os.Exit(1)
+		}
+	}
+
 	// Without sign-in, nothing outside the pod may reach the page.
 	bind := "127.0.0.1"
 	var gate *ui.SignIn
@@ -81,7 +96,7 @@ func main() {
 	probes := http.NewServeMux()
 	probes.HandleFunc("GET /healthz", func(http.ResponseWriter, *http.Request) {})
 	servers := []*http.Server{
-		newServer(net.JoinHostPort(bind, strconv.Itoa(port)), ui.NewServer(pve, pool, gate, log).Handler()),
+		newServer(net.JoinHostPort(bind, strconv.Itoa(port)), ui.NewServer(pve, pool, kube, gate, log).Handler()),
 		newServer(probeAddr, probes),
 	}
 	failed := make(chan error, len(servers))
@@ -102,6 +117,19 @@ func main() {
 			log.Error(err, "stopping")
 		}
 	}
+}
+
+// newKube returns a client that keeps no copy of anything: the page only asks while someone looks.
+func newKube() (client.Client, error) {
+	cfg, err := config.GetConfig()
+	if err != nil {
+		return nil, err
+	}
+	scheme := runtime.NewScheme()
+	if err := errors.Join(corev1.AddToScheme(scheme), v1alpha1.AddToScheme(scheme)); err != nil {
+		return nil, err
+	}
+	return client.New(cfg, client.Options{Scheme: scheme})
 }
 
 func newServer(addr string, h http.Handler) *http.Server {

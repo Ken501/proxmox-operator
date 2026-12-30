@@ -9,6 +9,7 @@ const STATES = {
 const KINDS = { vm: "VM", container: "Container", template: "Template" };
 const PROBLEMS = ["warning", "failed"];
 let map = null;
+let operator = null; // the VMNodePools and HostConfigs, when the page may show them
 let open = null; // key of the item in the dialog
 
 function el(tag, attrs, ...children) {
@@ -71,10 +72,13 @@ function storageTile(node, s) {
     state(s, AVAILABLE));
 }
 
+function matches(text) {
+  text = text.join(" ").toLowerCase();
+  return $("search").value.toLowerCase().split(/\s+/).filter(Boolean).every((w) => text.includes(w));
+}
+
 function wanted(g) {
-  const words = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
-  const text = [g.name, g.id, g.pool, KINDS[g.kind], ...g.tags].join(" ").toLowerCase();
-  return words.every((w) => text.includes(w)) && (!$("mine").checked || g.operator) &&
+  return matches([g.name, g.id, g.pool, KINDS[g.kind], ...g.tags]) && (!$("mine").checked || g.operator) &&
     (!$("problems").checked || PROBLEMS.includes(g.state));
 }
 
@@ -94,9 +98,59 @@ function nodeCard(n) {
     ...parts);
 }
 
+const READY = { healthy: "ready", stopped: "paused" };
+const isProblem = (i) => PROBLEMS.includes(i.state);
+const phase = (v) => ({ [v.state]: v.phase === "Ready" ? STATES[v.state][1] : v.phase.toLowerCase(), healthy: "ready" });
+const step = (h) => ({ [h.state]: h.step.toLowerCase() });
+
+function tile(key, title, small, stateLine) {
+  return el("button", { type: "button", class: "tile", "data-key": key, title, onclick: () => show(key) },
+    el("b", null, title), el("small", null, small), stateLine);
+}
+
+// operatorCard is a VMNodePool or a HostConfig, with its VMs or hosts.
+function operatorCard(kind, o, text, tiles, none) {
+  const key = `${kind}/${o.name}`;
+  return el("article", { class: "node" },
+    el("div", { class: "head" }, el("h2", null, el("button", { type: "button", "data-key": key, onclick: () => show(key) }, o.name)), state(o, READY)),
+    el("p", { class: "reason" }, text), o.reason && !/^\d+\/\d+ VMs ready$/.test(o.reason) ? el("p", { class: "reason" }, o.reason) : null,
+    tiles.length ? el("div", { class: "tiles" }, ...tiles) : none ? el("p", { class: "empty" }, none) : null);
+}
+
+function drawOperator() {
+  const cards = [];
+  // Someone who looks for a pool wants to see all of it.
+  const part = (o, kind, items, text) => {
+    if ($("problems").checked) items = items.filter(isProblem);
+    if (!matches([o.name, kind])) items = items.filter((i) => matches([o.name, kind, ...text(i)]));
+    else if (!$("problems").checked || isProblem(o)) return items;
+    return items.length ? items : null;
+  };
+  for (const p of operator ? operator.pools : []) {
+    const vms = part(p, "VMNodePool", p.vms, (v) => [v.name, v.id, v.proxmoxNode, ...(v.addresses || [])]);
+    if (vms) cards.push(operatorCard("pool", p, `VMNodePool · ${p.ready} of ${p.desired} ${p.desired === 1 ? "VM" : "VMs"} ready`,
+      vms.map((v) => tile(`vm/${v.name}`, v.name, v.id ? `VM ${v.id} on ${v.proxmoxNode}` : "VM", state(v, phase(v)))),
+      filtering() ? "" : "No VMs at the moment."));
+  }
+  for (const c of operator ? operator.hostConfigs : []) {
+    const hosts = part(c, "HostConfig", c.hosts, (h) => [h.host]);
+    if (hosts) cards.push(operatorCard("config", c, `HostConfig · ${c.summary || "0/0"} configured`,
+      hosts.map((h) => tile(`host/${c.name}/${h.host}`, h.host, h.lastRun ? `last run ${ago(h.lastRun)}` : "first run", state(h, step(h)))),
+      filtering() ? "" : "No hosts at the moment."));
+  }
+  $("operator").hidden = !cards.length;
+  $("operator").querySelector(".cards").replaceChildren(...cards);
+}
+
+function ago(t) {
+  const s = Math.max(0, (Date.now() - new Date(t)) / 1000);
+  return s < 60 ? "just now" : `${duration(s)} ago`;
+}
+
 function draw() {
   if (!map) return;
   const focused = document.activeElement && document.activeElement.dataset.key;
+  drawOperator();
   $("cluster").textContent = map.cluster.name ? `Proxmox cluster ${map.cluster.name}` : "Proxmox cluster";
   const guests = map.nodes.flatMap((n) => n.guests);
   const count = (list, one, many) => `${list.length} ${list.length === 1 ? one : many}`;
@@ -105,7 +159,9 @@ function draw() {
     count(map.nodes, "node", "nodes"),
     `${guests.filter((g) => g.state === "healthy").length} running`,
     count(guests.filter((g) => g.operator), "of the operator", "of the operator"),
-    count([...map.nodes, ...guests, ...map.nodes.flatMap((n) => n.storages), ...map.shared].filter((i) => PROBLEMS.includes(i.state)), "problem", "problems"),
+    count([...map.nodes, ...guests, ...map.nodes.flatMap((n) => n.storages), ...map.shared,
+      ...(operator ? [// A pool counts only when it is more than the trouble of its VMs.
+        ...operator.pools.flatMap((p) => (p.vms.some(isProblem) ? p.vms : [p])), ...operator.hostConfigs] : [])].filter(isProblem), "problem", "problems"),
   ].join(" · ") + (quorum[map.cluster.state] || "");
   // Nodes that have nothing to show step back while someone filters.
   const nodes = map.nodes.filter((n) => !filtering() || n.guests.some(wanted) ||
@@ -118,6 +174,53 @@ function draw() {
   if (open) fill();
 }
 
+function findOperator(key) {
+  if (!operator) return null;
+  for (const p of operator.pools) {
+    if (`pool/${p.name}` === key) return { pool: p };
+    for (const v of p.vms) if (`vm/${v.name}` === key || (v.id && `guest/${v.id}` === key)) return { vm: v, of: p };
+  }
+  for (const c of operator.hostConfigs) {
+    if (`config/${c.name}` === key) return { config: c };
+    for (const h of c.hosts) if (`host/${c.name}/${h.host}` === key) return { host: h };
+  }
+  return null;
+}
+
+function vmRows(v, pool) {
+  const n = v.node;
+  return [
+    ["VMNodePool", pool.name], ["Phase", v.phase], [v.state === "healthy" || v.state === "busy" ? "Message" : "Problem", v.reason && el("span", { class: v.state }, `${STATES[v.state][0]} ${v.reason}`)], ["Addresses", (v.addresses || []).join(", ")],
+    ["Created", v.created && ago(v.created)], ["Outdated", (v.outdated || []).join(", ")],
+    ["Kubernetes node", n && `${n.name}, ${n.ready ? "Ready" : `not Ready: ${n.reason}`}${n.cordoned ? ", cordoned" : ""}, ${n.version}`],
+    ...v.hosts.map((h) => [`HostConfig ${h.config}`, hostText(h)]),
+  ];
+}
+
+const hostText = (h) => [h.step, h.reason, h.lastRun && `last run ${ago(h.lastRun)}`].filter(Boolean).join(", ");
+
+function list(title, items) {
+  return items.length ? [el("h3", null, title), el("ul", { class: "log" }, ...items)] : [];
+}
+
+// operatorDetails returns the rows and lists of the dialog for something of the operator.
+function operatorDetails({ pool, config, host }) {
+  if (host) return { title: host.host, rows: [["HostConfig", host.config], ["State", state(host, step(host))], ["Reason", host.reason], ["Last run", host.lastRun && ago(host.lastRun)]], more: [] };
+  const o = pool || config;
+  return {
+    title: o.name,
+    rows: [
+      ["Kind", pool ? "VMNodePool" : "HostConfig"], ["State", state(o, READY)], ["Why", o.reason],
+      ...(pool ? [["VMs", `${o.ready} of ${o.desired} ready`]] : [["Hosts", `${o.summary || "0/0"} configured`], ["Running now", o.job && `Job ${o.job}`]]),
+    ],
+    more: [
+      ...list("Conditions", o.conditions.map((c) => el("li", null, el("b", null, `${c.type}: ${c.status}`), ` ${c.message || c.reason}`, el("span", null, `${c.reason}, since ${ago(c.since).replace(" ago", "").replace("just now", "a moment")}`)))),
+      ...list("Recent events", o.events.map((e) => el("li", null, e.warning ? el("span", { class: "warning" }, "▲ warning") : null, e.message, el("span", null, `${e.reason}, ${ago(e.time)}`)))),
+      ...(o.events.length ? [] : [el("p", { class: "empty" }, "No recent events. Kubernetes keeps them for an hour.")]),
+    ],
+  };
+}
+
 function find(key) {
   for (const n of map.nodes) {
     for (const g of n.guests) if (`guest/${g.id}` === key) return { node: n, guest: g };
@@ -128,9 +231,12 @@ function find(key) {
 }
 
 function fill() {
-  const { node, guest: g, storage: s } = find(open) || {};
-  if (!g && !s) { $("details").close(); return; }
-  const rows = g ? [
+  const ours = findOperator(open);
+  if (ours && !ours.vm) { put(operatorDetails(ours)); return; }
+  const { node, guest: g, storage: s } = find(ours && ours.vm.id ? `guest/${ours.vm.id}` : open) || {};
+  if (!g && !s && !ours) { $("details").close(); return; }
+  // Proxmox may not show the VM yet, or not to this token.
+  const rows = ours && !g ? [["Kind", ours.vm.id ? `VM ${ours.vm.id}` : "VM"], ["Node", ours.vm.proxmoxNode]] : g ? [
     ["Kind", `${KINDS[g.kind]} ${g.id}`], ["State", state(g)], ["Why", g.reason], ["Node", node.name], ["Pool", g.pool],
     ["Tags", g.tags.join(", ")], ["CPU", g.cpu.total ? cores(g.cpu) : ""], ["Memory", g.memory.total ? space(g.memory) : ""],
     ["Running for", g.uptime ? duration(g.uptime) : ""], ["Operator", g.operator ? "in the operator's pool" : ""],
@@ -138,7 +244,13 @@ function fill() {
     ["Kind", s.kind], ["State", state(s, AVAILABLE)], ["Why", s.reason], ["Node", node ? node.name : "shared between nodes"],
     ["Used", s.usage.total ? space(s.usage) : ""],
   ];
-  $("details-title").textContent = (g || s).name || open;
+  if (ours) rows.push(...vmRows(ours.vm, ours.of));
+  put({ title: (g || s || ours.vm).name || open, rows, more: [] });
+}
+
+function put({ title, rows, more }) {
+  $("details-title").textContent = title;
+  $("more").replaceChildren(...more);
   $("details").querySelector("dl").replaceChildren(...rows.filter(([, v]) => v).flatMap(([k, v]) => [el("dt", null, k), el("dd", null, v)]));
 }
 
@@ -148,9 +260,9 @@ function show(key) {
   $("details").showModal();
 }
 
-function notice(text) {
-  if ($("notice").textContent !== text) $("notice").textContent = text;
-  $("notice").hidden = !text;
+function notice(id, text) {
+  if ($(id).textContent !== text) $(id).textContent = text;
+  $(id).hidden = !text;
 }
 
 async function refresh() {
@@ -160,14 +272,16 @@ async function refresh() {
     if (!res.ok) throw new Error(`${res.status}`);
     const a = await res.json();
     $("signout").hidden = !a.signIn;
+    if (a.operator) operator = a.operator;
+    notice("operator-notice", a.operatorError ? `${a.operatorError}. ${operator ? "The operator's part shows the last known state." : ""}`.trim() : "");
     if (a.map) {
       map = a.map;
       $("updated").textContent = `As of ${new Date(a.updated).toLocaleTimeString()}, refreshed every few seconds`;
     }
-    notice(a.error ? `${a.error}. ${a.map ? "The map shows the last known state." : ""}`.trim() : "");
+    notice("notice", a.error ? `${a.error}. ${a.map ? "The map shows the last known state." : ""}`.trim() : "");
     draw();
   } catch {
-    notice("The web page's server doesn't answer. Is the port-forward still running?");
+    notice("notice", "The web page's server doesn't answer. Is the port-forward still running?");
   }
 }
 

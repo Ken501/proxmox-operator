@@ -141,6 +141,16 @@ spec:
         - port: {{ . }}
           protocol: TCP
         {{- end }}
+    {{- if .Values.ui.operatorResources }}
+    - to:
+        {{- range $np.kubernetesCIDRs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $np.kubernetesPort }}
+          protocol: TCP
+    {{- end }}
     {{- if and .Values.ui.signIn.enabled (not .Values.dex.enabled) }}
     # The provider has no fixed addresses. Its Service may lead to another port than its URL.
     - ports:

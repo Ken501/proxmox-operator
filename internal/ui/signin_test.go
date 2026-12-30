@@ -126,7 +126,7 @@ func newPage(t *testing.T, p *idp) (*browser, *SignIn) {
 		t.Fatal(err)
 	}
 	s.http = p.Client()
-	return &browser{NewServer(example(), "", s, logr.Discard()).Handler(), map[string]string{}}, s
+	return &browser{NewServer(example(), "", nil, s, logr.Discard()).Handler(), map[string]string{}}, s
 }
 
 func TestSignIn(t *testing.T) {
