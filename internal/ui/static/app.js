@@ -272,6 +272,7 @@ function draw() {
   drawCeph();
   drawAvailability();
   drawBackups();
+  drawSDN();
   drawFirewall();
   drawTasks();
   $("cluster").textContent = map.cluster.name ? `Proxmox cluster ${map.cluster.name}` : "Proxmox cluster";
@@ -285,7 +286,7 @@ function draw() {
     count([...map.nodes, ...guests, ...map.nodes.flatMap((n) => [...n.storages, ...hardwareOf(n)]), ...map.shared,
       ...(operator ? [// A pool counts only when it is more than the trouble of its VMs.
         ...operator.pools.flatMap((p) => (p.vms.some(isProblem) ? p.vms : [p])), ...operator.hostConfigs] : []),
-      ...(ceph ? (ceph.osds.some(isProblem) ? ceph.osds : [ceph]) : []), ...(backups ? backups.jobs : []), ...(firewall ? [firewall] : []), ...(availability ? [...availability.nodes, ...availability.replications,
+      ...(ceph ? (ceph.osds.some(isProblem) ? ceph.osds : [ceph]) : []), ...(backups ? backups.jobs : []), ...(firewall ? [firewall] : []), ...(sdn ? [...sdn.zones.filter((z) => z.state !== "failed"), ...sdn.networks] : []), ...(availability ? [...availability.nodes, ...availability.replications,
         ...availability.guests.filter((g) => !(guestOf(g.guest) && isProblem(guestOf(g.guest))))] : [])].filter(isProblem), "problem", "problems"),
   ].join(" · ") + (quorum[map.cluster.state] || "");
   // Nodes that have nothing to show step back while someone filters.
@@ -393,6 +394,59 @@ async function refreshAvailability() {
   }
   const used = availability && [availability.guests, availability.nodes, availability.replications].some((l) => l.length);
   notice("availability-notice", used ? problem : "");
+  draw();
+}
+
+let sdn = null; // null when the token may not read it
+const NETWORKS = { healthy: "available", warning: "not applied", failed: "doesn't work" };
+
+function drawSDN() {
+  let { zones = [], networks = [], missing = [] } = sdn || {};
+  const used = zones.length || networks.length;
+  if (filtering()) {
+    const wantedItem = (i, ...text) => !$("mine").checked && matches(["virtual network", i.name, ...text]) && (!$("problems").checked || isProblem(i));
+    zones = zones.filter((z) => wantedItem(z, "zone", z.kind));
+    networks = networks.filter((n) => wantedItem(n, n.zone, n.tag, n.comment, ...(n.subnets || []).map((s) => s.cidr)));
+    missing = [];
+  }
+  $("sdn").hidden = !zones.length && !networks.length && !(used && missing.length) && !$("sdn-notice").textContent;
+  const tiles = (title, items) => (items.length ? [el("h3", null, title), el("div", { class: "tiles" }, ...items)] : []);
+  $("sdn").querySelector(".node").replaceChildren(
+    ...tiles("Zones", zones.map((z) => tile(`sdn/zone/${z.name}`, z.name, z.kind, state(z, NETWORKS)))),
+    ...tiles("Networks", networks.map((n) => tile(`sdn/network/${n.name}`, n.name, [n.comment, `zone ${n.zone}`, n.tag && `tag ${n.tag}`].filter(Boolean).join(" · "), state(n, NETWORKS)))),
+    ...(used ? missing : []).map((m) => el("p", { class: "empty" }, `? ${m}`)));
+}
+
+const settingText = (s) => `${s.name}: ${s.is}`;
+const changeText = (c) => `${c.name}: ${c.was ? `${c.was}, then ` : ""}${c.is || "not set"}`;
+
+function sdnDetails(key) {
+  const [part, kind, name] = key.split("/");
+  if (!sdn || part !== "sdn") return null;
+  const i = (kind === "zone" ? sdn.zones : sdn.networks).find((x) => x.name === name);
+  if (!i) return null;
+  const more = [
+    ...list("Changes that aren't applied yet", (i.changes || []).map((c) => el("li", null, changeText(c)))),
+    ...list("Subnets", (i.subnets || []).map((s) => el("li", null, el("b", null, s.cidr), s.reason ? el("span", { class: s.state }, `${STATES[s.state][0]} ${s.reason}`) : null,
+      ...(s.settings.length ? [el("span", null, s.settings.map(settingText).join(" · "))] : []), ...(s.changes || []).map((c) => el("span", { class: "warning" }, changeText(c)))))),
+    ...list("Settings", i.settings.map((s) => el("li", null, settingText(s)))),
+  ];
+  const inZone = kind === "zone" ? sdn.networks.filter((n) => n.zone === name).map((n) => n.name).join(", ") : "";
+  return { title: i.name, more, rows: [["Kind", kind === "zone" ? `Zone, ${i.kind}` : "Virtual network"], ["State", state(i, NETWORKS)], ["Why", i.reason], ["Zone", i.zone], ["Tag", i.tag], ["Comment", i.comment], ["Networks", inZone]] };
+}
+
+let sdnAt = 0;
+async function refreshSDN() {
+  sdnAt = Date.now();
+  let problem = "";
+  try {
+    const res = await fetch("api/sdn", { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    if (res.ok) sdn = await res.json();
+    else if (sdn && res.status !== 401) problem = "This can't be read at the moment. It is what was last known.";
+  } catch {
+    if (sdn) problem = "This isn't answered at the moment. It is what was last known.";
+  }
+  notice("sdn-notice", sdn && (sdn.zones.length || sdn.networks.length) ? problem : "");
   draw();
 }
 
@@ -665,6 +719,8 @@ function fill() {
   if (ofCeph) { put(ofCeph); return; }
   const ofAvailability = availabilityDetails(open);
   if (ofAvailability) { put(ofAvailability); return; }
+  const ofSDN = sdnDetails(open);
+  if (ofSDN) { put(ofSDN); return; }
   const firewallOf = firewallDetails(open);
   if (firewallOf) { put(firewallOf); return; }
   const ofBackups = backupDetails(open);
@@ -856,6 +912,7 @@ async function loop() {
   if (!document.hidden && Date.now() - hardwareAt >= 60000) refreshHardware();
   if (!document.hidden && Date.now() - tasksAt >= 9000) refreshTasks();
   if (!document.hidden && Date.now() - availabilityAt >= 14000) refreshAvailability();
+  if (!document.hidden && Date.now() - sdnAt >= 60000) refreshSDN();
   if (!document.hidden && Date.now() - firewallAt >= 60000) refreshFirewall();
   if (!document.hidden && Date.now() - backupsAt >= 60000) refreshBackups();
   if (!document.hidden) await refresh();
