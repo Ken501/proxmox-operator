@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
 
 // fakeWriter applies patches to its fakeKube's objects as the API server would.
@@ -278,5 +280,116 @@ func TestSignInActionGroups(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// fakePower records what it was asked for.
+type fakePower struct {
+	asked []string
+	err   error
+}
+
+func (f *fakePower) Power(_ context.Context, node string, vmid int, container bool, a proxmox.PowerAction) (string, error) {
+	f.asked = append(f.asked, fmt.Sprint(node, " ", vmid, " ", container, " ", a))
+	return "UPID:x", f.err
+}
+
+func newPower(t *testing.T) (admin, viewer *browser, pve *fakePVE, f *fakePower) {
+	t.Helper()
+	cfg := signInConfig("https://idp.example.com")
+	cfg.ActionGroups = []string{"org:operators"}
+	s, err := NewSignIn(cfg, logr.Discard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest := func(id proxmox.Int, name, kind, node, status string) proxmox.Resource {
+		return proxmox.Resource{Type: kind, VMID: id, Name: name, Node: node, Status: status}
+	}
+	pve = &fakePVE{
+		resources: []proxmox.Resource{guest(1, "web", "qemu", "pve1", "running"), guest(2, "dns", "lxc", "pve1", "running"), guest(3, "old", "qemu", "pve1", "stopped"),
+			guest(4, "base", "qemu", "pve1", "stopped"), guest(5, "copied", "qemu", "pve1", "running"), guest(6, "far", "qemu", "pve2", "running")},
+		status: []proxmox.ClusterStatus{{Type: "cluster", Name: "example", Quorate: 1}, {Type: "node", Name: "pve1", Online: 1}, {Type: "node", Name: "pve2"}},
+	}
+	pve.resources[3].Template = 1
+	pve.resources[4].Lock = "backup"
+	f = &fakePower{}
+	server := NewServer(pve, "", nil, s, logr.Discard())
+	server.AllowPower(f)
+	h := server.Handler()
+	s.remember("a", visitor{name: "alex", mayAct: true})
+	s.remember("v", visitor{name: "kim"})
+	return &browser{h, map[string]string{sessionCookie: "a"}}, &browser{h, map[string]string{sessionCookie: "v"}}, pve, f
+}
+
+func TestPower(t *testing.T) {
+	for name, tt := range map[string]struct {
+		body string
+		code int
+		want string
+	}{
+		"start":                         {`{"action":"start","name":"old","id":3}`, 204, "pve1 3 false start"},
+		"restart":                       {`{"action":"reboot","name":"web","id":1}`, 204, "pve1 1 false reboot"},
+		"shut down a container":         {`{"action":"shutdown","name":"dns","id":2}`, 204, "pve1 2 true shutdown"},
+		"stop":                          {`{"action":"stop","name":"web","id":1}`, 204, "pve1 1 false stop"},
+		"start one that runs":           {`{"action":"start","name":"web","id":1}`, 409, ""},
+		"stop one that is stopped":      {`{"action":"stop","name":"old","id":3}`, 409, ""},
+		"start a template":              {`{"action":"start","name":"base","id":4}`, 404, ""},
+		"stop one that is backed up":    {`{"action":"stop","name":"copied","id":5}`, 409, ""},
+		"stop one on a node that's off": {`{"action":"stop","name":"far","id":6}`, 409, ""},
+		"another guest with its ID":     {`{"action":"stop","name":"was-here","id":1}`, 404, ""},
+		"only a name":                   {`{"action":"stop","name":"web"}`, 404, ""},
+		"another power action":          {`{"action":"reset","name":"web","id":1}`, 400, ""},
+		"the operator's, turned off":    {`{"action":"replace","name":"workers","vm":"good"}`, 400, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			admin, _, _, f := newPower(t)
+			if w := admin.post(tt.body, nil); w.Code != tt.code || strings.Join(f.asked, ",") != tt.want {
+				t.Errorf("= %d %s after %q, want %d after %q", w.Code, w.Body, f.asked, tt.code, tt.want)
+			}
+		})
+	}
+}
+
+func TestPowerIsOnlyForItsGroups(t *testing.T) {
+	const stop = `{"action":"stop","name":"web","id":1}`
+	admin, viewer, pve, f := newPower(t)
+	if w := viewer.post(stop, nil); w.Code != http.StatusForbidden || len(f.asked) != 0 {
+		t.Errorf("someone who may only look = %d", w.Code)
+	}
+	if w := viewer.do(http.MethodGet, "/api/map", nil); !strings.Contains(w.Body.String(), `"mayPower":false`) {
+		t.Error("the page offers them the actions")
+	}
+	if w := admin.do(http.MethodGet, "/api/map", nil); !strings.Contains(w.Body.String(), `"mayAct":false,"mayPower":true`) {
+		t.Errorf("the page offers the wrong actions: %s", w.Body)
+	}
+	if w := admin.post(`{"action":"stop","name":"copied","id":5}`, nil); !strings.Contains(w.Body.String(), "locked: backup") {
+		t.Errorf("a guest that is backed up: %s, want to know why", w.Body)
+	}
+	// The page is some seconds old. Meanwhile another guest got the ID.
+	pve.resources[0].Name = "new"
+	if w := admin.post(stop, nil); w.Code != http.StatusNotFound || len(f.asked) != 0 {
+		t.Errorf("a guest that changed meanwhile = %d after %v", w.Code, f.asked)
+	}
+	pve.resources[0].Name = "web"
+	pve.err = errors.New("no answer")
+	if w := admin.post(stop, nil); w.Code != http.StatusBadGateway || len(f.asked) != 0 {
+		t.Errorf("while Proxmox can't be read = %d after %v", w.Code, f.asked)
+	}
+	pve.err = nil
+	f.err = &proxmox.APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed (/vms/1, VM.PowerMgmt)"}
+	if w := admin.post(stop, nil); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "VM.PowerMgmt") {
+		t.Errorf("without the right = %d %s", w.Code, w.Body)
+	}
+	f.err = errors.New("dial tcp 10.0.0.1:8006: refused")
+	if w := admin.post(stop, nil); w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "10.0.0.1") {
+		t.Errorf("without an answer = %d %s", w.Code, w.Body)
+	}
+
+	admin, _, _ = newActions(t)
+	if w := admin.post(stop, nil); w.Code != http.StatusBadRequest {
+		t.Errorf("where only the operator's actions are on = %d", w.Code)
+	}
+	if w := admin.do(http.MethodGet, "/api/map", nil); !strings.Contains(w.Body.String(), `"mayAct":true,"mayPower":false`) {
+		t.Error("the page offers to stop guests where that is off")
 	}
 }

@@ -380,9 +380,14 @@ ui:
     # -- ConfigMap with the key ca.crt, when a CA of your own signed the provider's certificate.
     caConfigMap: ""
   actions:
-    # -- Groups that may also replace VMs of VMNodePools and run HostConfigs again. They may see
-    # the page too. Empty lets nobody change anything. It needs signIn and operatorResources.
+    # -- Groups that may also take actions. They may see the page too. Empty lets nobody change
+    # anything. It needs signIn. With operatorResources, these people can replace VMs of
+    # VMNodePools and run HostConfigs again.
     groups: []
+    # -- Secret with the keys tokenID and tokenSecret of another Proxmox API token, with which
+    # these groups can also start, restart, shut down and stop VMs and containers: those that
+    # this token has VM.PowerMgmt on. Empty turns that off.
+    existingSecret: ""
   ingress:
     # -- Create an Ingress for the host in ui.url. It needs signIn.
     enabled: false

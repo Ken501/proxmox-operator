@@ -18,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
 
 // component is what the events of the page's actions come from.
@@ -34,7 +35,26 @@ type Writer interface {
 // everything that protects nodes and pods applies as usual.
 func (s *Server) AllowActions(w Writer) { s.writer = w }
 
-// Things that people can do.
+// Power starts and stops guests. Its Proxmox token is another one than the Reader's.
+type Power interface {
+	Power(ctx context.Context, node string, vmid int, container bool, a proxmox.PowerAction) (task string, err error)
+}
+
+// AllowPower lets the same people start and stop guests, as far as the token of p may.
+func (s *Server) AllowPower(p Power) { s.power = p }
+
+// powerActions has what a guest must be for an action of p, and the words for one that isn't.
+var powerActions = map[string]struct {
+	needs     State
+	otherwise string
+}{
+	string(proxmox.PowerStart):    {Stopped, "it isn't stopped"},
+	string(proxmox.PowerReboot):   {Healthy, "it isn't running"},
+	string(proxmox.PowerShutdown): {Healthy, "it isn't running"},
+	string(proxmox.PowerStop):     {Healthy, "it isn't running"},
+}
+
+// Things that people can do with the operator's resources.
 const (
 	actionReplace = "replace" // replace a VM of a VMNodePool
 	actionKeep    = "keep"    // take that back
@@ -43,8 +63,11 @@ const (
 
 type action struct {
 	Action string `json:"action"`
-	// Name is the VMNodePool's or HostConfig's.
+	// Name is the VMNodePool's, HostConfig's or guest's.
 	Name string `json:"name"`
+	// ID is the guest's. Proxmox gives the ID of a deleted guest to the next one, so the name must
+	// be right too.
+	ID int64 `json:"id"`
 	// VM is the VM's name, for a VMNodePool.
 	VM string `json:"vm"`
 }
@@ -79,7 +102,7 @@ func (s *Server) serveAction(w http.ResponseWriter, r *http.Request) {
 	// What was begun is finished and recorded, also when the visitor leaves.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Second)
 	defer cancel()
-	log := s.log.WithValues("action", a.Action, "name", short(a.Name), "vm", short(a.VM), "user", who.name, "subject", who.subject)
+	log := s.log.WithValues("action", a.Action, "name", short(a.Name), "vm", short(a.VM), "id", a.ID, "user", who.name, "subject", who.subject)
 	obj, reason, did, err := s.act(ctx, a)
 	var no refusal
 	switch {
@@ -89,21 +112,28 @@ func (s *Server) serveAction(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		log.Error(err, "an action failed")
-		http.Error(w, "Kubernetes didn't accept it; see the log of the web page's pod", http.StatusBadGateway)
+		http.Error(w, "the server that has to do it didn't accept it; see the log of the web page's pod", http.StatusBadGateway)
 		return
 	}
 	log.Info("an action was done")
-	if err := s.writer.Create(ctx, event(obj, reason, fmt.Sprintf("%s asked on the web page to %s", who.name, did), s.now())); err != nil {
+	if obj == nil {
+		// It was about a guest, which has no events. Proxmox has a task for it.
+	} else if err := s.writer.Create(ctx, event(obj, reason, fmt.Sprintf("%s asked on the web page to %s", who.name, did), s.now())); err != nil {
 		log.Error(err, "the action was done, but there is no event about it")
 	}
-	s.mu.Lock()
-	s.lastAt = time.Time{} // the page shows it right away
-	s.mu.Unlock()
+	s.forget()
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // act does a, and returns the object it changed, and the reason and text for its event.
 func (s *Server) act(ctx context.Context, a action) (obj client.Object, reason, did string, err error) {
+	_, isPower := powerActions[a.Action]
+	if isPower && s.power != nil {
+		return nil, "", "", s.changePower(ctx, a)
+	}
+	if isPower || s.writer == nil {
+		return nil, "", "", refusal{http.StatusBadRequest, "this action is turned off"}
+	}
 	switch a.Action {
 	case actionReplace:
 		obj, err = s.replace(ctx, a.Name, a.VM, true)
@@ -116,6 +146,46 @@ func (s *Server) act(ctx context.Context, a action) (obj client.Object, reason, 
 		return obj, "RunRequested", "run it again on all its hosts", err
 	}
 	return nil, "", "", refusal{http.StatusBadRequest, "there is no such action"}
+}
+
+// changePower starts or stops a guest. It returns once Proxmox began.
+func (s *Server) changePower(ctx context.Context, a action) error {
+	s.forget() // what the visitor saw may be old
+	now := s.current(ctx)
+	if now.Map == nil || now.Error != "" {
+		return refusal{http.StatusBadGateway, "Proxmox can't be read at the moment"}
+	}
+	for _, n := range now.Map.Nodes {
+		for _, g := range n.Guests {
+			if g.ID != a.ID || g.Name != a.Name || g.Kind == "template" {
+				continue
+			}
+			want := powerActions[a.Action]
+			switch {
+			case g.State == Healthy || g.State == Stopped:
+				if g.State != want.needs {
+					return refusal{http.StatusConflict, want.otherwise + " any more"}
+				}
+			default:
+				return refusal{http.StatusConflict, "its state doesn't allow it: " + g.Reason}
+			}
+			task, err := s.power.Power(ctx, n.Name, int(g.ID), g.Kind == "container", proxmox.PowerAction(a.Action))
+			if proxmox.IsStatus(err, http.StatusForbidden) {
+				s.log.Error(err, "the token for actions may not do this")
+				return refusal{http.StatusForbidden, "the page's token for actions may not do this: it needs VM.PowerMgmt on this guest"}
+			}
+			s.log.V(1).Info("Proxmox began a task", "task", task)
+			return err
+		}
+	}
+	return refusal{http.StatusNotFound, "this guest doesn't exist any more, or isn't a VM or container"}
+}
+
+// forget makes the next visitor's page show what is new right away.
+func (s *Server) forget() {
+	s.mu.Lock()
+	s.lastAt = time.Time{}
+	s.mu.Unlock()
 }
 
 // replace adds a VM to the ones that the operator replaces, or takes it off again.

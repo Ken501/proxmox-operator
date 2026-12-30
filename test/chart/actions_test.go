@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -146,6 +147,31 @@ func TestActionsMayOnlySetTheirAnnotations(t *testing.T) {
 	}
 	if err := admin.Patch(context.WithoutCancel(ctx), pool.DeepCopy(), client.RawPatch(types.MergePatchType, []byte(`{"spec":{"replicas":2},"metadata":{"labels":{"team":"b"}}}`))); err != nil {
 		t.Errorf("someone else changes a pool: %v", err)
+	}
+}
+
+// Starting and stopping guests needs a token of its own, so that the page's other one only reads.
+func TestActionsToken(t *testing.T) {
+	base := []string{"template", "x", "../../charts/proxmox-operator", "-f", "sign-in.yaml"}
+	for name, tt := range map[string]struct {
+		set  []string
+		want string
+	}{
+		"its own":            {[]string{"ui.actions.groups={a}", "ui.actions.existingSecret=power"}, "PROXMOX_ACTIONS_TOKEN_SECRET"},
+		"only guests":        {[]string{"ui.actions.groups={a}", "ui.actions.existingSecret=power", "ui.operatorResources=false"}, "PROXMOX_ACTIONS_TOKEN_SECRET"},
+		"the page's":         {[]string{"ui.actions.groups={a}", "ui.actions.existingSecret=proxmox-ui"}, "must be a Secret of its own"},
+		"the operator's":     {[]string{"ui.actions.groups={a}", "ui.actions.existingSecret=proxmox-credentials"}, "must be a Secret of its own"},
+		"for nobody":         {[]string{"ui.actions.existingSecret=power"}, "needs ui.actions.groups"},
+		"nothing to do":      {[]string{"ui.actions.groups={a}", "ui.operatorResources=false"}, "there are no actions"},
+		"without signing in": {[]string{"ui.actions.groups={a}", "ui.actions.existingSecret=power", "ui.signIn.enabled=false", "dex.enabled=false", "ui.ingress.enabled=false"}, "ui.actions needs ui.signIn"},
+	} {
+		args := slices.Clone(base)
+		for _, s := range tt.set {
+			args = append(args, "--set", s)
+		}
+		if out, _ := exec.Command("helm", args...).CombinedOutput(); !strings.Contains(string(out), tt.want) {
+			t.Errorf("%s: want %q in\n%.600s", name, tt.want, out)
+		}
 	}
 }
 

@@ -753,7 +753,7 @@ function fill() {
   if (ours) rows.push(...vmRows(ours.vm, ours.of));
   if (s && !g) readContents(open, node && node.name, s.name);
   if (g) readFirewall(open, { guest: g.id });
-  put({ title: (g || s || ours.vm).name || open, rows, more: s && !g ? contents.shown : g ? ofFirewall.shown : [], usageOf: g && g.kind !== "template" ? `guest/${g.id}` : null, actions: actionsFor(ours) });
+  put({ title: (g || s || ours.vm).name || open, rows, more: s && !g ? contents.shown : g ? ofFirewall.shown : [], usageOf: g && g.kind !== "template" ? `guest/${g.id}` : null, actions: [...actionsFor(ours), ...powerFor(g)] });
 }
 
 // What someone who may act can do with a VM of a pool, or a HostConfig.
@@ -779,6 +779,23 @@ function actionsFor(ours) {
   return [];
 }
 
+// What someone who may can do with a guest, whoever made it.
+function powerFor(g) {
+  if (!mayPower || !g || g.kind === "template") return [];
+  const name = g.name || `${g.id}`;
+  const back = g.operator ? " It belongs to the operator, which starts it again." : "";
+  const done = "Proxmox began. The latest tasks at the bottom of the page say how it ends.";
+  const body = (action) => ({ action, name: g.name, id: g.id });
+  if (g.state === "stopped") return [{ label: "Start…", ask: `Start ${name}?`, yes: "Start it", done, body: body("start") }];
+  if (g.state !== "healthy") return [];
+  return [
+    { label: "Restart…", ask: `Restart ${name}? It is asked to shut down, and started again.`, yes: "Restart it", done, body: body("reboot") },
+    { label: "Shut down…", ask: `Shut down ${name}? What runs on it ends properly.${back}`, yes: "Shut it down", done, body: body("shutdown") },
+    { label: "Stop…", ask: `Stop ${name} at once? It is like pulling the plug: what isn't saved is lost. Use it when shutting down doesn't work.${back}`, yes: "Stop it at once", done, body: body("stop") },
+  ];
+}
+
+let mayPower = false;
 let mayAct = false;
 let asking = null; // the action that waits for a yes, or is being done
 let shownActions = "";
@@ -797,7 +814,7 @@ function drawActions(actions) {
   const off = asking.busy ? "" : null;
   $("act").replaceChildren(el("p", null, asking.ask), el("div", null,
     el("button", { type: "button", disabled: off, onclick: () => choose(null) }, "Cancel"),
-    el("button", { type: "button", disabled: off, onclick: act }, asking.busy ? "Asking the operator…" : asking.yes)));
+    el("button", { type: "button", disabled: off, onclick: act }, asking.busy ? "Asking…" : asking.yes)));
 }
 
 async function act() {
@@ -959,6 +976,7 @@ async function refresh() {
     const a = await res.json();
     $("signout").hidden = !a.signIn;
     mayAct = a.mayAct;
+    mayPower = a.mayPower;
     if (a.operator) operator = a.operator;
     notice("operator-notice", a.operatorError ? `${a.operatorError}. ${operator ? "The operator's part shows the last known state." : ""}`.trim() : "");
     if (a.map) {
