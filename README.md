@@ -134,12 +134,13 @@ such servers, your [report](https://github.com/Ken501/proxmox-operator/issues/24
 
 **Joining machines to a cluster currently works only with clusters made with
 [kubeadm](https://kubernetes.io/docs/reference/setup-tools/kubeadm/).** Creating VMs and
-configuring machines with Ansible works with any cluster. Whether to support other bootstrap
-methods, such as kOps, is under consideration for the future; see the [roadmap](ROADMAP.md).
+configuring machines with Ansible works with any cluster. k3s and RKE2 are planned; see the
+[roadmap](ROADMAP.md).
 
 ## Getting started
 
-You need a running Proxmox VE with a cloud-init template, and a running Kubernetes cluster with at least one
+You need a running Proxmox VE with a cloud-init template, which the operator can also
+[build](docs/concepts/vmtemplate.md), and a running Kubernetes cluster with at least one
 control plane node, better two. You manage those and etcd yourself, and this documentation assumes you know both
 systems. The [prerequisites](docs/getting-started/installation.md#prerequisites) have the full list.
 

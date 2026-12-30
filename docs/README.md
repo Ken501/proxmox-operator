@@ -82,7 +82,9 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | HostConfig: configures hosts over SSH with Ansible, in Jobs | Done |
 | HostConfig: copies files, such as certificates, from Secrets and ConfigMaps | Done |
 | HostConfig: joins hosts and a VMNodePool's VMs to the cluster with kubeadm | Done |
-| Joining clusters made with other tools, such as kOps | Under consideration |
+| HostConfig: chooses the versions of Kubernetes and containerd, and follows new patch versions | Done |
+| HostConfig: package and image mirrors, and an HTTP proxy | Done |
+| Joining k3s and RKE2 clusters | Planned |
 | Joining VMs through cloud-init (`CloudInitConfig.spec.kubernetes`) | Planned |
 | Draining and deleting the Node when its VM is deleted | Done |
 | Adding VMs for pending pods (off by default) | Done |
@@ -90,6 +92,10 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | Removing underused VMs, by moving their pods to other nodes | Done |
 | Budgets: how many VMs may go at once, and when | Done |
 | Choosing Proxmox nodes: a list, weights, strategies, and limits for memory and VMs per node | Done |
+| VMTemplate: makes VM templates from cloud images (off by default) | Done |
+| Replacing outdated VMs step by step when their configuration changes (off by default) | Done |
+| Restarting or replacing VMs that stay unhealthy, and those of a Proxmox node that fails (off by default) | Done |
+| Emptying a Proxmox node for maintenance | Done |
 | Protecting nodes and pods with an annotation, and a dry run for underused nodes | Done |
 | Labels, annotations and a role on the VMs' Kubernetes nodes | Done |
 | Pausing a resource with an annotation | Done |
