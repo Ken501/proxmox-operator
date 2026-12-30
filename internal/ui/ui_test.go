@@ -23,9 +23,30 @@ type fakePVE struct {
 	statusErr error
 	calls     int
 
+	ceph            proxmox.CephStatus
+	cephErr, osdErr error
+	osds            []proxmox.CephOSD
+	pools           []proxmox.CephPool
+	cephCalls       int
+	cephNode        string // that OSDs and pools were asked from
+
 	samples  []proxmox.Sample
 	usageErr error
 	asked    []string // what NodeUsage and GuestUsage were asked for
+}
+
+func (f *fakePVE) CephStatus(context.Context) (proxmox.CephStatus, error) {
+	f.cephCalls++
+	return f.ceph, f.cephErr
+}
+
+func (f *fakePVE) CephOSDs(_ context.Context, node string) ([]proxmox.CephOSD, error) {
+	f.cephNode = node
+	return f.osds, f.osdErr
+}
+
+func (f *fakePVE) CephPools(context.Context, string) ([]proxmox.CephPool, error) {
+	return f.pools, nil
 }
 
 func (f *fakePVE) NodeUsage(_ context.Context, node, timeframe string) ([]proxmox.Sample, error) {

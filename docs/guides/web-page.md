@@ -13,6 +13,11 @@ or month. These are the averages that Proxmox keeps itself. Move over a chart, o
 values of one moment. A gap is a time in which Proxmox measured nothing, for example because the VM was off. For
 Proxmox nodes there is no disk use.
 
+When Ceph runs on your Proxmox nodes, its health, disks (OSDs) and pools are there too. Select "Health" to see
+everything that Ceph complains about, its monitors and its placement groups. The page asks for this twice a minute at
+most. It leaves Ceph out when there is none, or when the token may not read it: that needs `Sys.Audit` or
+`Datastore.Audit` on `/`.
+
 The page only shows things: it can't start, stop or change anything. It is off by default, and runs in a pod of its
 own, so a problem with it can't affect the operator or your VMs.
 
@@ -90,9 +95,10 @@ Then open <http://localhost:8082>. The Deployment's name begins with the name of
 | in progress, creating, joining… | Proxmox or the operator works on it |
 | warning | it runs, but needs a look: for example its Kubernetes node isn't Ready, five minutes or more after it joined, or a HostConfig failed on it |
 | ready, configured | the VM, VMNodePool or HostConfig is as it should be |
-| filling up, almost full | a storage has 85%, or 95%, in use |
+| filling up, almost full | a storage or a disk of Ceph has 85%, or 95%, in use |
 | failed, offline | the cluster doesn't reach the node, or Proxmox HA gave up on the VM |
 | stopped | it is off |
+| up, down, out | Ceph reaches the disk, doesn't reach it, or reaches it but keeps no data on it |
 | unknown, not available | Proxmox doesn't know, or the token may not read it; select the item to see why |
 
 The page asks for news every 5 seconds while its tab is visible. Proxmox gets at most one round of questions in that
