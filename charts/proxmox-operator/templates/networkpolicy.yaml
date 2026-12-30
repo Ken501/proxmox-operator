@@ -103,8 +103,8 @@ spec:
     {{- end }}
 {{- if .Values.ui.enabled }}
 ---
-# The web page: Proxmox and DNS. Only the health probe may connect; a port-forward doesn't
-# come over the network.
+# The web page: Proxmox and DNS, and the provider that people sign in with. Without signing
+# in, only the health probe may connect; a port-forward doesn't come over the network.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -121,6 +121,10 @@ spec:
     - ports:
         - port: 8083
           protocol: TCP
+        {{- if .Values.ui.signIn.enabled }}
+        - port: 8082
+          protocol: TCP
+        {{- end }}
   egress:
     - ports:
         - port: 53
@@ -137,5 +141,16 @@ spec:
         - port: {{ . }}
           protocol: TCP
         {{- end }}
+    {{- if .Values.ui.signIn.enabled }}
+    # The provider has no fixed addresses. Its Service may lead to another port than its URL.
+    - ports:
+        {{- range uniq (list "443" (regexFind ":[0-9]+$" (urlParse .Values.ui.signIn.issuer).host | trimPrefix ":" | default "443")) }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- with $np.extraUIEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
 {{- end }}
 {{- end }}

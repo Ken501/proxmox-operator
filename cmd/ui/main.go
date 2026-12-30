@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"go.uber.org/zap/zapcore"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
@@ -26,11 +28,20 @@ var version = "dev"
 
 func main() {
 	var port int
-	var probeAddr, pool string
-	flag.IntVar(&port, "port", 8082, "Port of the page. It listens on the pod's own address 127.0.0.1 only, for kubectl port-forward.")
+	var probeAddr, pool, scopes, groups string
+	var signIn ui.SignInConfig
+	flag.IntVar(&port, "port", 8082, "Port of the page. Without --oidc-issuer it listens on 127.0.0.1 only, for kubectl port-forward.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8083", "Address the health probe binds to.")
 	flag.StringVar(&pool, "proxmox-pool", "proxmox-operator", "Proxmox resource pool of the operator, whose VMs are marked.")
-	opts := zap.Options{}
+	flag.StringVar(&signIn.Issuer, "oidc-issuer", "", "URL of the OpenID Connect provider that people sign in with. Empty has no sign-in.")
+	flag.StringVar(&signIn.URL, "url", "", "Address that people open the page at, for example https://proxmox.example.com. Needed for signing in.")
+	flag.StringVar(&signIn.ClientID, "oidc-client-id", "", "Client ID of the page at the provider. The secret is in $OIDC_CLIENT_SECRET.")
+	flag.StringVar(&signIn.CAFile, "oidc-ca-file", "", "PEM file of CAs to trust for the provider, besides the system ones.")
+	flag.StringVar(&signIn.GroupsClaim, "oidc-groups-claim", "groups", "Claim of the ID token that has the groups.")
+	flag.StringVar(&scopes, "oidc-scopes", "profile,groups", "Scopes to ask for besides openid, separated by commas.")
+	flag.StringVar(&groups, "allowed-groups", "[]", "Groups that may see the page: a JSON list. Needed for signing in.")
+	// The errors name what failed; a stack trace adds nothing.
+	opts := zap.Options{StacktraceLevel: zapcore.PanicLevel}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
 	log := zap.New(zap.UseFlagOptions(&opts)).WithName("ui")
@@ -47,12 +58,29 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Without sign-in, nothing outside the pod may reach the page.
+	bind := "127.0.0.1"
+	var gate *ui.SignIn
+	if signIn.Issuer != "" {
+		signIn.ClientSecret = os.Getenv("OIDC_CLIENT_SECRET")
+		signIn.Scopes = strings.FieldsFunc(scopes, func(r rune) bool { return r == ',' })
+		if err := json.Unmarshal([]byte(groups), &signIn.Groups); err != nil {
+			log.Error(err, "invalid --allowed-groups")
+			os.Exit(1)
+		}
+		if gate, err = ui.NewSignIn(signIn, log); err != nil {
+			log.Error(err, "invalid sign-in configuration")
+			os.Exit(1)
+		}
+		bind = ""
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	probes := http.NewServeMux()
 	probes.HandleFunc("GET /healthz", func(http.ResponseWriter, *http.Request) {})
 	servers := []*http.Server{
-		newServer(net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), ui.NewServer(pve, pool, log).Handler()),
+		newServer(net.JoinHostPort(bind, strconv.Itoa(port)), ui.NewServer(pve, pool, gate, log).Handler()),
 		newServer(probeAddr, probes),
 	}
 	failed := make(chan error, len(servers))

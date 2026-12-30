@@ -80,6 +80,19 @@ would change it. To see those of a published version:
 | `networkPolicy.extraEgress`, `networkPolicy.extraJobEgress` | `[]` | more egress rules for the operator, and for the Jobs |
 | `ui.enabled` | `false` | run the [web page](../guides/web-page.md) with a map of the Proxmox cluster |
 | `ui.existingSecret` | *required with `ui.enabled`* | Secret with `tokenID` and `tokenSecret` of a token that may only read; not the operator's |
+| `ui.url` | *required with `ui.signIn.enabled`* | address of the page, such as `https://proxmox.example.com` |
+| `ui.signIn.enabled` | `false` | let people [sign in](../guides/web-page.md#let-people-sign-in), and reach the page over the network |
+| `ui.signIn.issuer` | *required* | URL of the OpenID Connect provider |
+| `ui.signIn.clientID` | *required* | client ID of the page at the provider |
+| `ui.signIn.existingSecret` | *required* | Secret with the key `clientSecret` |
+| `ui.signIn.allowedGroups` | *required* | groups that may see the page |
+| `ui.signIn.scopes` | `[profile, groups]` | scopes to ask for besides `openid` |
+| `ui.signIn.groupsClaim` | `groups` | claim that has the groups |
+| `ui.signIn.caConfigMap` | `""` | ConfigMap with `ca.crt`, when a CA of your own signed the provider's certificate |
+| `ui.ingress.enabled` | `false` | create an Ingress for the host in `ui.url`; needs `ui.signIn` |
+| `ui.ingress.className` | `""` | IngressClass; empty takes the cluster's default |
+| `ui.ingress.annotations` | `{}` | annotations of the Ingress |
+| `ui.ingress.tlsSecret` | `""` | Secret with the certificate; empty leaves it to the ingress controller |
 | `ui.resources` | see `values.yaml` | CPU and memory of the page's pod |
 | `metrics.enabled` | `true` | serve Prometheus metrics and create a Service |
 | `metrics.port` | `8080` | port the metrics are served on |

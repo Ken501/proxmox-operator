@@ -51,6 +51,9 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 14px 0; }
 dt { color: var(--soft); } dd { margin: 0; overflow-wrap: anywhere; }
 button { font: inherit; }
-dialog button { padding: 6px 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--tile); color: inherit; cursor: pointer; }
+dialog button, #signout button, .button { padding: 6px 16px; border: 1px solid var(--line); border-radius: 6px; background: var(--tile); color: inherit; cursor: pointer; }
+#signout { margin-left: auto; }
+.signin { max-width: 420px; margin: 15vh auto 0; padding: 28px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); text-align: center; }
+.button { display: inline-block; text-decoration: none; }
 footer { margin-top: 16px; color: var(--soft); font-size: 13px; }
 @media (max-width: 480px) { body { padding: 12px; } }

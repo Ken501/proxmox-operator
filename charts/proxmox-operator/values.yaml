@@ -336,15 +336,48 @@ networkPolicy:
   extraEgress: []
   # -- More rules for the Jobs, for example when a playbook asks another server for something.
   extraJobEgress: []
+  # -- More rules for the web page, for example when its sign-in provider needs another port.
+  extraUIEgress: []
 
-# For Prometheus, Grafana Alloy and Grafana. docs/operations.md lists the metrics.
 ui:
   # -- Run the web page with a map of the Proxmox cluster, in a pod of its own. It only shows
-  # things and has no sign-in, so it is only reached with kubectl port-forward.
+  # things. Without signIn, it is only reached with kubectl port-forward.
   enabled: false
   # -- Secret with the keys tokenID and tokenSecret of a Proxmox API token for the page. Give
   # it a token that may only read, not the operator's. The page shows what this token may see.
   existingSecret: ""
+  # -- Address that people open the page at, such as https://proxmox.example.com. It must be
+  # https, without a path. Needed for signIn.
+  url: ""
+  signIn:
+    # -- Let people sign in with an OpenID Connect provider, such as Dex or Keycloak. The page
+    # is then reached over the network, through a Service.
+    enabled: false
+    # -- URL of the provider, as its discovery document has it. It must be https.
+    issuer: ""
+    # -- Client ID of the page at the provider. Register <ui.url>/auth/callback as the address
+    # that the provider sends people back to.
+    clientID: ""
+    # -- Secret with the key clientSecret, the client's secret.
+    existingSecret: ""
+    # -- Groups that may see the page. Being in one is enough; everyone else is refused. With
+    # Dex and GitHub, a team is my-org:my-team.
+    allowedGroups: []
+    # -- Scopes to ask for besides openid.
+    scopes: [profile, groups]
+    # -- Claim of the ID token that has the groups.
+    groupsClaim: groups
+    # -- ConfigMap with the key ca.crt, when a CA of your own signed the provider's certificate.
+    caConfigMap: ""
+  ingress:
+    # -- Create an Ingress for the host in ui.url. It needs signIn.
+    enabled: false
+    # -- IngressClass. Empty takes the cluster's default.
+    className: ""
+    # -- Annotations, for example for cert-manager.
+    annotations: {}
+    # -- Secret with the certificate. Empty leaves the certificate to the ingress controller.
+    tlsSecret: ""
   # -- CPU and memory of the page's pod.
   resources:
     requests:
@@ -353,6 +386,7 @@ ui:
     limits:
       memory: 128Mi
 
+# For Prometheus, Grafana Alloy and Grafana. docs/operations.md lists the metrics.
 metrics:
   # -- Serve metrics, and create a Service for them.
   enabled: true

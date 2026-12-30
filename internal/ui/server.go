@@ -26,6 +26,8 @@ type Server struct {
 	pool string
 	log  logr.Logger
 	now  func() time.Time
+	// signIn is nil when the page has no sign-in and only listens on this computer.
+	signIn *SignIn
 
 	mu     sync.Mutex
 	last   answer
@@ -37,12 +39,14 @@ type answer struct {
 	Map     *Map      `json:"map"`
 	Updated time.Time `json:"updated"`
 	Error   string    `json:"error,omitempty"`
+	// SignIn tells the page to offer signing out.
+	SignIn bool `json:"signIn"`
 }
 
 // NewServer returns a server for the cluster that pve reads. pool is the operator's
-// resource pool.
-func NewServer(pve Reader, pool string, log logr.Logger) *Server {
-	return &Server{pve: pve, pool: pool, log: log, now: time.Now}
+// resource pool. Without signIn, the page only answers to this computer's own name.
+func NewServer(pve Reader, pool string, signIn *SignIn, log logr.Logger) *Server {
+	return &Server{pve: pve, pool: pool, signIn: signIn, log: log, now: time.Now}
 }
 
 // Handler returns the page and its API.
@@ -54,13 +58,20 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/map", s.serveMap)
-	return onlyLocal(secure(mux))
+	if s.signIn == nil {
+		return onlyLocal(secure(mux))
+	}
+	return secure(s.signIn.protect(mux, func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, files, "signin.html")
+	}))
 }
 
 func (s *Server) serveMap(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := json.NewEncoder(w).Encode(s.current(r.Context())); err != nil {
+	a := s.current(r.Context())
+	a.SignIn = s.signIn != nil
+	if err := json.NewEncoder(w).Encode(a); err != nil {
 		s.log.V(1).Info("the page's connection was lost", "cause", err.Error())
 	}
 }
@@ -112,7 +123,7 @@ func onlyLocal(next http.Handler) http.Handler {
 func secure(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")

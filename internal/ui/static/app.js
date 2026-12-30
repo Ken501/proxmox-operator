@@ -156,8 +156,10 @@ function notice(text) {
 async function refresh() {
   try {
     const res = await fetch("api/map", { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    if (res.status === 401) { location.reload(); return; } // the session is over: the server shows the sign-in page
     if (!res.ok) throw new Error(`${res.status}`);
     const a = await res.json();
+    $("signout").hidden = !a.signIn;
     if (a.map) {
       map = a.map;
       $("updated").textContent = `As of ${new Date(a.updated).toLocaleTimeString()}, refreshed every few seconds`;

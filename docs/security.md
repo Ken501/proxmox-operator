@@ -223,9 +223,16 @@ or touch VMs outside the pool, except to clone the templates.
 
 ## The web page
 
-The [web page](guides/web-page.md) is off by default. It has no sign-in yet, so it only listens on `127.0.0.1` in its
-pod: only someone who may use `port-forward` in the operator's namespace can open it. It refuses requests under any
-name but `localhost`. Its pod gets no Kubernetes token, and a Proxmox token of its own; the chart refuses the
+The [web page](guides/web-page.md) is off by default. Without sign-in it only listens on `127.0.0.1` in its pod: only
+someone who may use `port-forward` in the operator's namespace can open it. It refuses requests under any name but
+`localhost`.
+
+With sign-in it is reached over the network, and shows nothing about the cluster without a session. Sessions come
+from an OpenID Connect provider, with PKCE, for members of the groups you list; an empty list is refused. They last
+8 hours and are kept in the pod's memory. The chart creates no Ingress without sign-in. The connection between the
+ingress controller and the pod isn't encrypted by the page.
+
+Its pod gets no Kubernetes token, and a Proxmox token of its own; the chart refuses the
 operator's Secret. Its code only reads from Proxmox, but what the token may do is up to you: give it a role that
 only reads. The page loads nothing from other servers.
 

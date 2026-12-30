@@ -3,6 +3,21 @@
 {{- if eq $secret .Values.proxmox.existingSecret }}
 {{- fail "ui.existingSecret must not be the operator's Secret: the web page needs a token of its own that may only read" }}
 {{- end }}
+{{- $signIn := .Values.ui.signIn }}
+{{- $url := .Values.ui.url | trimSuffix "/" }}
+{{- if $signIn.enabled }}
+{{- if not (regexMatch "^https://[^/?#@]+$" $url) }}
+{{- fail "ui.url must look like https://proxmox.example.com, without a path: people sign in there" }}
+{{- end }}
+{{- if not (hasPrefix "https://" $signIn.issuer) }}
+{{- fail "ui.signIn.issuer must be the provider's URL, beginning with https://" }}
+{{- end }}
+{{- if not $signIn.allowedGroups }}
+{{- fail "ui.signIn.allowedGroups is required: the groups that may see the page" }}
+{{- end }}
+{{- else if .Values.ui.ingress.enabled }}
+{{- fail "ui.ingress needs ui.signIn: without it, anyone who reaches the Ingress could see your cluster" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -41,6 +56,17 @@ spec:
             - --port=8082
             - --health-probe-bind-address=:8083
             - --proxmox-pool={{ .Values.proxmox.pool }}
+            {{- if $signIn.enabled }}
+            - --url={{ $url }}
+            - --oidc-issuer={{ $signIn.issuer }}
+            - --oidc-client-id={{ required "ui.signIn.clientID is required" $signIn.clientID }}
+            - --oidc-scopes={{ join "," $signIn.scopes }}
+            - --oidc-groups-claim={{ $signIn.groupsClaim }}
+            - {{ printf "--allowed-groups=%s" (toJson $signIn.allowedGroups) | quote }}
+            {{- if $signIn.caConfigMap }}
+            - --oidc-ca-file=/etc/proxmox-operator/oidc-ca/ca.crt
+            {{- end }}
+            {{- end }}
             - --zap-log-level={{ if eq .Values.logLevel "trace" }}2{{ else }}{{ .Values.logLevel }}{{ end }}
             - --zap-encoder={{ .Values.logFormat }}
           env:
@@ -60,6 +86,13 @@ spec:
                 secretKeyRef:
                   name: {{ $secret }}
                   key: tokenSecret
+            {{- if $signIn.enabled }}
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "ui.signIn.existingSecret is required: create a Secret with the key clientSecret" $signIn.existingSecret }}
+                  key: clientSecret
+            {{- end }}
             - name: PROXMOX_INSECURE_SKIP_VERIFY
               value: {{ .Values.proxmox.insecureSkipVerify | quote }}
             {{- if .Values.proxmox.caConfigMap }}
@@ -67,7 +100,12 @@ spec:
               value: /etc/proxmox-operator/ca/ca.crt
             {{- end }}
           ports:
-            # The page itself, on port 8082, isn't listed: it only listens inside the pod.
+            {{- if $signIn.enabled }}
+            - name: http
+              containerPort: 8082
+              protocol: TCP
+            {{- end }}
+            # Without signing in, the page on port 8082 only listens inside the pod.
             - name: probes
               containerPort: 8083
               protocol: TCP
@@ -85,17 +123,32 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
             {{- toYaml .Values.ui.resources | nindent 12 }}
-          {{- if .Values.proxmox.caConfigMap }}
+          {{- $oidcCA := and $signIn.enabled $signIn.caConfigMap }}
+          {{- if or .Values.proxmox.caConfigMap $oidcCA }}
           volumeMounts:
+            {{- if .Values.proxmox.caConfigMap }}
             - name: proxmox-ca
               mountPath: /etc/proxmox-operator/ca
               readOnly: true
+            {{- end }}
+            {{- if $oidcCA }}
+            - name: oidc-ca
+              mountPath: /etc/proxmox-operator/oidc-ca
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if .Values.proxmox.caConfigMap }}
+      {{- if or .Values.proxmox.caConfigMap $oidcCA }}
       volumes:
+        {{- if .Values.proxmox.caConfigMap }}
         - name: proxmox-ca
           configMap:
             name: {{ .Values.proxmox.caConfigMap }}
+        {{- end }}
+        {{- if $oidcCA }}
+        - name: oidc-ca
+          configMap:
+            name: {{ $signIn.caConfigMap }}
+        {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
@@ -109,4 +162,57 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- if $signIn.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "proxmox-operator.uiName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.uiLabels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "proxmox-operator.uiSelectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+{{- if .Values.ui.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "proxmox-operator.uiName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.uiLabels" . | nindent 4 }}
+  {{- with .Values.ui.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ui.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- $host := regexReplaceAll ":[0-9]+$" (trimPrefix "https://" $url) "" }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      {{- with .Values.ui.ingress.tlsSecret }}
+      secretName: {{ . }}
+      {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "proxmox-operator.uiName" . }}
+                port:
+                  name: http
+{{- end }}
+{{- end }}
 {{- end }}
