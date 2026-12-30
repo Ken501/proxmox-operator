@@ -58,6 +58,9 @@ step "Create the cluster"
 kind create cluster --name $CLUSTER --image "$NODE_IMAGE" --kubeconfig "$work/kubeconfig" --wait 120s
 # As in a real cluster, where only the control plane exists before the first worker
 k taint node $CP node-role.kubernetes.io/control-plane:NoSchedule
+# As with a control plane on Ubuntu. The host has no systemd-resolved, so not this file either.
+k -n kube-system get configmap kubelet-config -o yaml \
+  | sed 's#^    kind: KubeletConfiguration$#&\n    resolvConf: /run/systemd/resolve/resolv.conf#' | k replace -f -
 docker pull -q "$ANSIBLE_IMAGE"
 for image in $IMAGE "$ANSIBLE_IMAGE"; do
   docker save -o "$work/images.tar" "$image"
@@ -170,6 +173,9 @@ step "Check the results"
 [ "$(docker exec $HOST cat /etc/pvekit-e2e)" = "hello from a Secret" ]
 [ -z "$(k -n kube-system get secrets --field-selector type=bootstrap.kubernetes.io/token -l pvekit.dev/hostconfig -o name)" ]
 docker exec $HOST test ! -e /etc/kubernetes/pvekit-join.json
+docker exec $HOST grep -q '^resolvConf: /run/systemd/resolve/resolv.conf$' /var/lib/kubelet/config.yaml
+docker exec $HOST test ! -e /run/systemd/resolve/resolv.conf
+[ "$(docker exec $HOST grep -o -- '--resolv-conf=[^ "]*' /var/lib/kubelet/kubeadm-flags.env)" = --resolv-conf=/etc/resolv.conf ]
 
 step "Start a pod on the host"
 # With the pod network, which the operator's own pods don't show: they don't run there

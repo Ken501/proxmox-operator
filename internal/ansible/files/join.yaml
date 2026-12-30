@@ -365,3 +365,32 @@
           ansible.builtin.file:
             path: /etc/kubernetes/pvekit-join.json
             state: absent
+
+    # The kubelet configuration is the whole cluster's. With a control plane that runs systemd-resolved, it
+    # names a file that hosts without it don't have, and then no pod starts. Not part of the block above, so
+    # that a run that was cut off after the join is made up for.
+    - name: Read the kubelet configuration
+      ansible.builtin.slurp:
+        src: /var/lib/kubelet/config.yaml
+      register: pvekit_kubelet_config
+      failed_when: false
+
+    - name: Look for its DNS file
+      ansible.builtin.stat:
+        path: "{{ (pvekit_kubelet_config.content | default('') | b64decode | from_yaml | default({}, true)).resolvConf | default('/etc/resolv.conf', true) }}"
+      register: pvekit_dns_file
+
+    - name: Use the host's own DNS file
+      when: not pvekit_dns_file.stat.exists
+      ansible.builtin.lineinfile:
+        path: /var/lib/kubelet/kubeadm-flags.env
+        regexp: '^KUBELET_KUBEADM_ARGS="(?!.*--resolv-conf)(.*)"$'
+        line: 'KUBELET_KUBEADM_ARGS="\1 --resolv-conf=/etc/resolv.conf"'
+        backrefs: true
+      register: pvekit_dns_flag
+
+    - name: Restart kubelet with it
+      when: pvekit_dns_flag is changed
+      ansible.builtin.systemd_service:
+        name: kubelet
+        state: restarted
