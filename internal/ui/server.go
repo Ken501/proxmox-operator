@@ -35,7 +35,8 @@ type Server struct {
 	last   answer
 	lastAt time.Time
 
-	usage    usageCache
+	usage    kept[*History]
+	contents kept[*Contents]
 	ceph     cephCache
 	hardware hardwareCache
 }
@@ -71,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/usage", s.serveUsage)
 	mux.HandleFunc("GET /api/ceph", s.serveCeph)
 	mux.HandleFunc("GET /api/hardware", s.serveHardware)
+	mux.HandleFunc("GET /api/contents", s.serveContents)
 	if s.signIn == nil {
 		return onlyLocal(secure(mux))
 	}

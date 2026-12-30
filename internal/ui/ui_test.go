@@ -37,6 +37,10 @@ type fakePVE struct {
 	hardwareMu    sync.Mutex
 	hardwareNodes []string // whose disks were asked for
 
+	volumes       []proxmox.Volume
+	volumesErr    error
+	contentsAsked []string // node and storage of each question
+
 	samples  []proxmox.Sample
 	usageErr error
 	asked    []string // what NodeUsage and GuestUsage were asked for
@@ -65,6 +69,11 @@ func (f *fakePVE) Disks(_ context.Context, node string) ([]proxmox.Disk, error) 
 
 func (f *fakePVE) Interfaces(context.Context, string) ([]proxmox.Interface, error) {
 	return f.interfaces, nil
+}
+
+func (f *fakePVE) StorageContent(_ context.Context, node, storage, content string) ([]proxmox.Volume, error) {
+	f.contentsAsked = append(f.contentsAsked, node+" "+storage+content)
+	return f.volumes, f.volumesErr
 }
 
 func (f *fakePVE) NodeUsage(_ context.Context, node, timeframe string) ([]proxmox.Sample, error) {

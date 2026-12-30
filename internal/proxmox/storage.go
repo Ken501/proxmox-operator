@@ -15,13 +15,22 @@ type Volume struct {
 	VolID   string `json:"volid"`
 	Content string `json:"content"`
 	Size    Int    `json:"size"`
+	// Created is in seconds since 1970, or 0 when the storage doesn't know it.
+	Created Int `json:"ctime"`
+	// VMID is the VM or container that a disk or backup belongs to, or 0.
+	VMID Int `json:"vmid"`
 }
 
 // StorageContent lists the volumes of a content type ("iso", "images"…) on a
-// node's storage.
+// node's storage, or of all types when it is empty. Proxmox leaves out what the token may not
+// see: disks and backups need more than rights to read.
 func (c *Client) StorageContent(ctx context.Context, node, storage, content string) ([]Volume, error) {
 	var vs []Volume
-	err := c.do(ctx, http.MethodGet, storagePath(node, storage, "/content"), url.Values{"content": {content}}, &vs)
+	query := url.Values{}
+	if content != "" {
+		query.Set("content", content)
+	}
+	err := c.do(ctx, http.MethodGet, storagePath(node, storage, "/content"), query, &vs)
 	return vs, err
 }
 
