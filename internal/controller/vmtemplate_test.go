@@ -413,3 +413,36 @@ func TestTemplateValidation(t *testing.T) {
 		}
 	}
 }
+
+// A lock that another task held for too long passes soon. Other failures don't.
+func TestTemplateRetry(t *testing.T) {
+	for name, tc := range map[string]struct {
+		exit string
+		wait time.Duration
+	}{
+		"lock":  {"unable to create VM 122 - cannot import from 'images:import/a.qcow2' - cfs-lock 'storage-images' error: got lock request timeout", lockRetry},
+		"space": {"unable to create VM 122 - cannot import from 'images:import/a.qcow2' - no space left on device", buildRetry},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tt := newTemplateTest(t, "tpl-retry-"+name, nil)
+			tt.pve.importExit = tc.exit
+			vmt := tt.pass(5)
+			tt.want(vmt, v1alpha1.ReasonBuildFailed)
+			if c := condition(t, vmt.Status.Conditions, "Ready"); !strings.Contains(c.Message, "the next try is "+tc.wait.String()) {
+				t.Errorf("message = %q, want %s until the next try", c.Message, tc.wait)
+			}
+			failed := vmt.Status.Templates[0].Since.Time
+			tt.pve.importExit = ""
+			tt.now = failed.Add(tc.wait - 10*time.Second)
+			tt.want(tt.pass(1), v1alpha1.ReasonBuildFailed)
+			if n := tt.count("CreateVMFromImage"); n != 1 {
+				t.Errorf("%d imports before the time, want 1", n)
+			}
+			tt.now = failed.Add(tc.wait + time.Second)
+			tt.want(tt.pass(20), v1alpha1.ReasonReady)
+			if got := tt.built(); !slices.Equal(got, []string{"tpl-retry-" + name + "@pve1"}) || len(tt.pve.isos) != 0 {
+				t.Errorf("templates = %q, %d images; want one template and no image", got, len(tt.pve.isos))
+			}
+		})
+	}
+}

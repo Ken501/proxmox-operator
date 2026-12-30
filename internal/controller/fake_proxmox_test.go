@@ -57,6 +57,8 @@ type fakeProxmox struct {
 	slowDisks, busyDisks bool
 	destroying           map[int]string        // VMID → task
 	onWait               func(d time.Duration) // called when a task still runs after waiting for d
+	// importExit, when set, is the exit status of tasks that import an image. They leave no VM.
+	importExit string
 	// startExit, when set, runs with the task that starts a VM and returns its exit status.
 	startExit func(vmid int) string
 	// updateErr fails configuration changes after making them, like a request that
@@ -612,6 +614,11 @@ func (f *fakeProxmox) CreateVMFromImage(_ context.Context, node string, o proxmo
 	}
 	if f.vms[o.VMID] != nil {
 		return "", &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: fmt.Sprintf("VM %d already exists", o.VMID)}
+	}
+	if f.importExit != "" {
+		upid := f.task("qmcreate", node)
+		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: f.importExit}
+		return upid, nil
 	}
 	f.vms[o.VMID] = &fakeVM{vmid: o.VMID, node: node, pool: o.Pool, cfg: proxmox.VMConfig{
 		"name": o.Name, "description": o.Description, "tags": o.Tags, "scsi0": fmt.Sprintf("%s:vm-%d-disk-0,size=3584M", o.Storage, o.VMID), "agent": "enabled=1", "cpu": o.CPUType,

@@ -82,7 +82,8 @@ For one node after the other, the operator
 3. turns the VM into a template, and deletes the download if it may.
 
 `Ready` is true once every node has its template. A build that fails is tried again after 15
-minutes, or at once when you change the VMTemplate. If the operator restarts, it goes on where it was.
+minutes, or at once when you change the VMTemplate. If it failed only because another task held a lock in
+Proxmox for too long, the next try is after about a minute. If the operator restarts, it goes on where it was.
 
 The image is used as it is. Cloud images usually don't have the QEMU guest agent, so leave
 [`installGuestAgent`](cloudinitconfig.md#installguestagent) on.
