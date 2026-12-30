@@ -11,6 +11,7 @@ const PROBLEMS = ["warning", "failed"];
 let map = null;
 let operator = null; // the VMNodePools and HostConfigs, when the page may show them
 let ceph = null; // null when there is no Ceph
+let hardware = {}; // the disks and networks of each node
 let open = null; // key of the item in the dialog
 
 function el(tag, attrs, ...children) {
@@ -86,12 +87,53 @@ function wanted(g) {
 
 const filtering = () => $("search").value.trim() !== "" || $("mine").checked || $("problems").checked;
 
+const DISK = { healthy: "healthy", warning: "worn", failed: "failing", unknown: "health unknown" };
+const NETWORK = { healthy: "up", warning: "down", stopped: "down" };
+const DISKS = { ssd: "SSD", hdd: "Hard disk", nvme: "NVMe SSD", usb: "USB disk" };
+const disksOf = (n) => (hardware[n.name] && hardware[n.name].disks) || [];
+const networksOf = (n) => (hardware[n.name] && hardware[n.name].networks) || [];
+const hardwareOf = (n) => [...disksOf(n), ...networksOf(n)];
+
+function networkText(i) {
+  return [i.kind, i.vlan ? `VLAN ${i.vlan}${i.device ? ` on ${i.device}` : ""}` : "", i.ports.length ? `with ${i.ports.join(", ")}` : "", i.addresses.join(", ")].filter(Boolean).join(" · ");
+}
+
+// hardwareDetails returns what the dialog shows of a disk or network.
+function hardwareDetails(key) {
+  for (const n of map.nodes) {
+    const d = disksOf(n).find((x) => `disk/${n.name}/${x.name}` === key);
+    if (d) {
+      return { title: d.name, more: [], rows: [["Kind", DISKS[d.kind] || "Disk"], ["State", state(d, DISK)], ["Why", d.reason], ["Node", n.name], ["Model", d.model],
+        ["Size", bytes(d.size)], ["Used for", d.use], ["Life used", d.worn === null ? "" : `${d.worn}% of what it is rated for`]] };
+    }
+    const i = networksOf(n).find((x) => `network/${n.name}/${x.name}` === key);
+    if (i) return { title: i.name, more: [], rows: [["Kind", networkText(i)], ["State", state(i, NETWORK)], ["Why", i.reason], ["Node", n.name]] };
+  }
+  return null;
+}
+
+let hardwareAt = 0;
+async function refreshHardware() {
+  hardwareAt = Date.now();
+  try {
+    const res = await fetch("api/hardware", { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    if (!res.ok) return; // the map's request deals with an ended session
+    hardware = Object.fromEntries((await res.json()).map((h) => [h.node, h]));
+    draw();
+  } catch { /* the map's request tells it */ }
+}
+
 function nodeCard(n) {
   const guests = n.guests.filter(wanted);
   const storages = filtering() ? n.storages.filter((s) => $("problems").checked && PROBLEMS.includes(s.state)) : n.storages;
+  const disks = disksOf(n).filter((d) => !filtering() || ($("problems").checked && isProblem(d)));
+  // The others are in the node's dialog.
+  const networks = networksOf(n).filter((i) => isProblem(i) && (!filtering() || $("problems").checked));
   const parts = [];
   if (guests.length) parts.push(el("h3", null, "VMs, containers and templates"), el("div", { class: "tiles" }, ...guests.map((g) => guestTile(n.name, g))));
   if (storages.length) parts.push(el("h3", null, "Its own storages"), el("div", { class: "tiles" }, ...storages.map((s) => storageTile(n.name, s))));
+  if (disks.length) parts.push(el("h3", null, "Disks"), el("div", { class: "tiles" }, ...disks.map((d) => tile(`disk/${n.name}/${d.name}`, d.name, [DISKS[d.kind], bytes(d.size), d.use].filter(Boolean).join(" · "), state(d, DISK)))));
+  if (networks.length) parts.push(el("h3", null, "Networks with a problem"), el("div", { class: "tiles" }, ...networks.map((i) => tile(`network/${n.name}/${i.name}`, i.name, i.kind, state(i, NETWORK)))));
   if (!parts.length) parts.push(el("p", { class: "empty" }, filtering() ? "Nothing here matches." : "Nothing that this token may see."));
   return el("article", { class: "node" },
     el("div", { class: "head" }, el("h2", null, el("button", { type: "button", "data-key": `node/${n.name}`, onclick: () => show(`node/${n.name}`) }, n.name)), state(n, ONLINE)),
@@ -236,14 +278,14 @@ function draw() {
     count(map.nodes, "node", "nodes"),
     `${guests.filter((g) => g.state === "healthy").length} running`,
     count(guests.filter((g) => g.operator), "of the operator", "of the operator"),
-    count([...map.nodes, ...guests, ...map.nodes.flatMap((n) => n.storages), ...map.shared,
+    count([...map.nodes, ...guests, ...map.nodes.flatMap((n) => [...n.storages, ...hardwareOf(n)]), ...map.shared,
       ...(operator ? [// A pool counts only when it is more than the trouble of its VMs.
         ...operator.pools.flatMap((p) => (p.vms.some(isProblem) ? p.vms : [p])), ...operator.hostConfigs] : []),
       ...(ceph ? (ceph.osds.some(isProblem) ? ceph.osds : [ceph]) : [])].filter(isProblem), "problem", "problems"),
   ].join(" · ") + (quorum[map.cluster.state] || "");
   // Nodes that have nothing to show step back while someone filters.
   const nodes = map.nodes.filter((n) => !filtering() || n.guests.some(wanted) ||
-    ($("problems").checked && [n, ...n.storages].some((i) => PROBLEMS.includes(i.state))));
+    ($("problems").checked && [n, ...n.storages, ...hardwareOf(n)].some((i) => PROBLEMS.includes(i.state))));
   $("nodes").replaceChildren(...(nodes.length ? nodes.map(nodeCard) : [el("p", { class: "empty" }, "Nothing matches.")]));
   const shared = map.shared.filter((s) => !filtering() || ($("problems").checked && PROBLEMS.includes(s.state)));
   $("shared").hidden = !shared.length;
@@ -311,11 +353,16 @@ function find(key) {
 function fill() {
   const ofCeph = cephDetails(open);
   if (ofCeph) { put(ofCeph); return; }
+  const ofHardware = hardwareDetails(open);
+  if (ofHardware) { put(ofHardware); return; }
   const ours = findOperator(open);
   if (ours && !ours.vm) { put(operatorDetails(ours)); return; }
   const n = map.nodes.find((x) => `node/${x.name}` === open);
   if (n) {
-    put({ title: n.name, more: [], usageOf: open, rows: [["Kind", "Proxmox node"], ["State", state(n, ONLINE)], ["Why", n.reason],
+    const missing = hardware[n.name] && hardware[n.name].missing;
+    const more = [...list("Networks", networksOf(n).map((i) => el("li", null, el("b", null, i.name), el("span", { class: i.state }, `${STATES[i.state][0]} ${NETWORK[i.state]}${i.reason ? `: ${i.reason}` : ""}`), el("span", null, networkText(i))))),
+      ...(missing ? [el("p", { class: "empty" }, `? ${missing}`)] : [])];
+    put({ title: n.name, more, usageOf: open, rows: [["Kind", "Proxmox node"], ["State", state(n, ONLINE)], ["Why", n.reason],
       ["CPU", n.cpu.total ? cores(n.cpu) : ""], ["Memory", n.memory.total ? space(n.memory) : ""], ["Running for", n.uptime ? duration(n.uptime) : ""]] });
     return;
   }
@@ -485,6 +532,7 @@ async function refresh() {
 async function loop() {
   // A tab in the background doesn't ask.
   if (!document.hidden && Date.now() - cephAt >= 30000) refreshCeph(); // it may take long, so nothing waits for it
+  if (!document.hidden && Date.now() - hardwareAt >= 60000) refreshHardware();
   if (!document.hidden) await refresh();
   setTimeout(loop, 5000);
 }

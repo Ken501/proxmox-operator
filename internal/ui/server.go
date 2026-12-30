@@ -35,8 +35,9 @@ type Server struct {
 	last   answer
 	lastAt time.Time
 
-	usage usageCache
-	ceph  cephCache
+	usage    usageCache
+	ceph     cephCache
+	hardware hardwareCache
 }
 
 // answer is what the page gets: the newest map there is, and what is wrong when it is old.
@@ -69,6 +70,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/map", s.serveMap)
 	mux.HandleFunc("GET /api/usage", s.serveUsage)
 	mux.HandleFunc("GET /api/ceph", s.serveCeph)
+	mux.HandleFunc("GET /api/hardware", s.serveHardware)
 	if s.signIn == nil {
 		return onlyLocal(secure(mux))
 	}
