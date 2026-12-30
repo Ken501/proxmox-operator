@@ -191,13 +191,14 @@ logLevel: info
 # -- json for log systems such as Loki, or console, which is easier to read in a terminal.
 logFormat: json
 
-# Messages to a chat service, for example when a VM can't be created.
+# Messages to a chat service or a program of yours, for example when a VM can't be created.
 notifications:
-  # -- Send them. It needs existingSecret.
+  # -- Send them. It needs existingSecret or webhooks.
   enabled: false
-  # -- Which service the webhook belongs to. For now only discord.
+  # -- Which service the webhook belongs to: discord, slack, or json for one that takes plain JSON,
+  # such as n8n or a program of yours. docs/operations.md has the fields it gets.
   type: discord
-  # -- Required when enabled. Name of a Secret in the release namespace whose key `webhookURL`
+  # -- Required when enabled, unless there are webhooks below. Name of a Secret in the release namespace whose key `webhookURL`
   # has the webhook's URL. The chart never creates it: whoever has the URL can post messages.
   existingSecret: ""
   # -- failures sends only what went wrong. all also sends what went well, such as a VM that is
@@ -205,16 +206,21 @@ notifications:
   events: failures
   # How the messages look. Empty values keep the default.
   format:
-    # -- Name to post with, instead of the webhook's own.
+    # -- Name to post with, instead of the webhook's own. Only for discord.
     username: ""
-    # -- URL of a picture to post with, instead of the webhook's own.
+    # -- URL of a picture to post with, instead of the webhook's own. Only for discord.
     avatarURL: ""
-    # -- Text above each message. In Discord, <@&ROLE_ID> mentions a role.
+    # -- Text above each message. <@&ROLE_ID> mentions a role in Discord, and
+    # <!subteam^GROUP_ID> a user group in Slack.
     content: ""
     # -- Go template for the title of each notification. docs/operations.md has the fields.
     title: ""
     # -- Go template for its text, with the same fields.
     message: ""
+  # -- More places to send them to, next to the one above or instead of it. Each has a name of its own, an
+  # existingSecret, and optionally type, events and format, which mean the same as above, for example
+  # [{name: everything, existingSecret: notifications-all, type: slack, events: all}].
+  webhooks: []
 
 # The operator's identity in Kubernetes, which its permissions are granted to.
 serviceAccount:

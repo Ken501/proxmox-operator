@@ -56,7 +56,7 @@ func (r *recorder) Eventf(regarding, related runtime.Object, eventType, reason, 
 	}
 	n, err := r.notifier.format.notification(event, r.notifier.service, more)
 	if err != nil {
-		ctrl.Log.WithName("notifications").Error(err, "couldn't write a notification")
+		ctrl.Log.WithName("notifications").Error(err, "couldn't write a notification", "webhook", r.notifier.Name)
 		r.notifier.observe(Failed, 1)
 		return
 	}

@@ -61,7 +61,7 @@ spec:
             {{- with .Values.proxmox.vmidRange }}
             - --vmid-range={{ . }}
             {{- end }}
-            - --own-secrets={{ $secret }}{{ if .Values.notifications.enabled }},{{ .Values.notifications.existingSecret }}{{ end }}
+            - --own-secrets={{ $secret }}{{ range (include "proxmox-operator.webhookSecrets" . | fromJsonArray) }},{{ . }}{{ end }}
             {{- if .Values.kubernetesVersions.check }}
             - --kubernetes-version-check-interval={{ .Values.kubernetesVersions.interval }}
             {{- end }}
@@ -87,8 +87,29 @@ spec:
             {{- if not (has .Values.notifications.events (list "failures" "all")) }}
             {{- fail "notifications.events must be failures or all" }}
             {{- end }}
-            {{- if ne .Values.notifications.type "discord" }}
-            {{- fail "notifications.type must be discord" }}
+            {{- if not (has .Values.notifications.type (list "discord" "slack" "json")) }}
+            {{- fail "notifications.type must be discord, slack or json" }}
+            {{- end }}
+            {{- $hooks := list }}
+            {{- $names := list "default" }}
+            {{- range .Values.notifications.webhooks }}
+            {{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$" (.name | toString)) }}
+            {{- fail "notifications.webhooks: each needs a name of small letters, digits and dashes, at most 40" }}
+            {{- end }}
+            {{- if has .name $names }}
+            {{- fail (printf "notifications.webhooks: the name %s is taken" .name) }}
+            {{- end }}
+            {{- $names = append $names .name }}
+            {{- if not (has (.type | default "discord") (list "discord" "slack" "json")) }}
+            {{- fail (printf "notifications.webhooks: the type of %s must be discord, slack or json" .name) }}
+            {{- end }}
+            {{- if not (has (.events | default "failures") (list "failures" "all")) }}
+            {{- fail (printf "notifications.webhooks: the events of %s must be failures or all" .name) }}
+            {{- end }}
+            {{- $hooks = append $hooks (omit . "existingSecret") }}
+            {{- end }}
+            {{- with $hooks }}
+            - {{ printf "--notifications-webhooks=%s" (toJson .) | quote }}
             {{- end }}
             - --notifications-type={{ .Values.notifications.type }}
             - --notifications-events={{ .Values.notifications.events }}
@@ -120,11 +141,20 @@ spec:
             - name: PROXMOX_INSECURE_SKIP_VERIFY
               value: {{ .Values.proxmox.insecureSkipVerify | quote }}
             {{- if .Values.notifications.enabled }}
+            {{- if or .Values.notifications.existingSecret (not .Values.notifications.webhooks) }}
             - name: NOTIFICATIONS_WEBHOOK_URL
               valueFrom:
                 secretKeyRef:
                   name: {{ required "notifications.existingSecret is required: create a Secret with the key webhookURL" .Values.notifications.existingSecret }}
                   key: webhookURL
+            {{- end }}
+            {{- range $i, $h := .Values.notifications.webhooks }}
+            - name: NOTIFICATIONS_WEBHOOK_URL_{{ $i }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required (printf "notifications.webhooks: %s needs an existingSecret, a Secret with the key webhookURL" $h.name) $h.existingSecret }}
+                  key: webhookURL
+            {{- end }}
             {{- end }}
             {{- if .Values.proxmox.caConfigMap }}
             - name: PROXMOX_CA_FILE
