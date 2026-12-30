@@ -312,6 +312,7 @@ _Appears in:_
 | `variables` _object (keys:string, values:string)_ | Variables are passed to the playbooks as extra variables. They are stored in<br />plain text: use VariablesSecretRef for secrets. |  | Optional: \{\} <br /> |
 | `variablesSecretRef` _[KeyReference](#keyreference)_ | VariablesSecretRef selects a Secret key that holds a YAML or JSON document of<br />extra variables. They take precedence over Variables. |  | Optional: \{\} <br /> |
 | `kubeadmJoin` _[KubeadmJoin](#kubeadmjoin)_ | KubeadmJoin, when set, joins every host to the cluster the operator runs in with<br />`kubeadm join`, after the playbooks. Each host becomes a worker node named after<br />the host. |  | Optional: \{\} <br /> |
+| `rollout` _[Rollout](#rollout)_ | Rollout, when set, brings a change to a few hosts at a time instead of to all at once. |  | Optional: \{\} <br /> |
 | `job` _[JobSpec](#jobspec)_ | Job has settings of the Jobs that configure the hosts. |  | Optional: \{\} <br /> |
 | `timeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#duration-v1-meta)_ | Timeout bounds one run, including its retries. | 30m | Optional: \{\} <br /> |
 
@@ -395,7 +396,7 @@ _Appears in:_
 | `name` _string_ | Name of the host. |  |  |
 | `address` _string_ | Address the host was last configured at. |  |  |
 | `state` _[HostState](#hoststate)_ | State is where the host is in its configuration. |  | Enum: [Pending Running Configured Failed] <br /> |
-| `configHash` _string_ | ConfigHash identifies the configuration the last run applied. |  | Optional: \{\} <br /> |
+| `configHash` _string_ | ConfigHash identifies the configuration the last run applied. A Pending host has it only<br />when that run succeeded. |  | Optional: \{\} <br /> |
 | `lastRunTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | LastRunTime is when the last run on the host finished. |  | Optional: \{\} <br /> |
 | `nodeReady` _boolean_ | NodeReady is whether the host's Kubernetes node is Ready. It is only set with<br />KubeadmJoin. |  | Optional: \{\} <br /> |
 | `message` _string_ | Message explains the state. |  | Optional: \{\} <br /> |
@@ -851,6 +852,22 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `after` _string_ | After is how long a VM must be unhealthy before it is restarted, and how long that may<br />take to help before the VM is replaced. At least `1m`. | 10m | MaxLength: 20 <br />Pattern: `^([0-9]\{1,6\}(s\|m\|h))+$` <br />Optional: \{\} <br /> |
 | `maxUnhealthy` _string_ | MaxUnhealthy is how many VMs may be unhealthy at the same time for one to be repaired: a<br />number, or a percentage of the pool's VMs, rounded up. With more, the cause is probably<br />something else, such as the network, and the operator repairs none. | 40% | Pattern: `^([0-9]\{1,5\}\|[0-9]\{1,2\}%\|100%)$` <br />Optional: \{\} <br /> |
+
+
+#### Rollout
+
+
+
+Rollout is how a change reaches hosts that are configured already. New hosts never wait.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `maxUnavailable` _string_ | MaxUnavailable is how many hosts may be configured or not available at the same time: a<br />number, or a percentage of the HostConfig's hosts, rounded up. A host isn't available<br />while its VM isn't Ready and, with KubeadmJoin, while its node isn't Ready. | 1 | Pattern: `^([1-9][0-9]\{0,4\}\|[1-9][0-9]?%\|100%)$` <br />Optional: \{\} <br /> |
 
 
 #### SSHKeyReference

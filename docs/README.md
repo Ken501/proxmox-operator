@@ -84,6 +84,7 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | HostConfig: joins hosts and a VMNodePool's VMs to the cluster with kubeadm | Done |
 | HostConfig: chooses the versions of Kubernetes and containerd, and follows new patch versions | Done |
 | HostConfig: package and image mirrors, and an HTTP proxy | Done |
+| HostConfig: brings changes to a few hosts at a time (off by default) | Done |
 | Joining k3s and RKE2 clusters | Planned |
 | Joining VMs through cloud-init (`CloudInitConfig.spec.kubernetes`) | Planned |
 | Draining and deleting the Node when its VM is deleted | Done |

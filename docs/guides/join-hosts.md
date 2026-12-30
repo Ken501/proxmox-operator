@@ -132,9 +132,10 @@ spec:
                 update_cache: true
 ```
 
-Adding or changing a playbook runs it on nodes that already joined too, without
-draining them. Avoid tasks that restart the machine or containerd: they disturb the pods
-running there.
+Adding or changing a playbook runs it on nodes that already joined too, all at once and without
+draining them. To go through them in steps, set
+[`rollout`](../concepts/hostconfig.md#rollout). Avoid tasks that restart the machine or containerd: they
+disturb the pods running there.
 
 ## Other distributions
 

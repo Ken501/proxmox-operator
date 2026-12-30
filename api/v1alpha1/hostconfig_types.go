@@ -56,6 +56,10 @@ type HostConfigSpec struct {
 	// +optional
 	KubeadmJoin *KubeadmJoin `json:"kubeadmJoin,omitempty"`
 
+	// Rollout, when set, brings a change to a few hosts at a time instead of to all at once.
+	// +optional
+	Rollout *Rollout `json:"rollout,omitempty"`
+
 	// Job has settings of the Jobs that configure the hosts.
 	// +optional
 	Job *JobSpec `json:"job,omitempty"`
@@ -64,6 +68,17 @@ type HostConfigSpec struct {
 	// +kubebuilder:default="30m"
 	// +optional
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
+}
+
+// Rollout is how a change reaches hosts that are configured already. New hosts never wait.
+type Rollout struct {
+	// MaxUnavailable is how many hosts may be configured or not available at the same time: a
+	// number, or a percentage of the HostConfig's hosts, rounded up. A host isn't available
+	// while its VM isn't Ready and, with KubeadmJoin, while its node isn't Ready.
+	// +kubebuilder:default="1"
+	// +kubebuilder:validation:Pattern=`^([1-9][0-9]{0,4}|[1-9][0-9]?%|100%)$`
+	// +optional
+	MaxUnavailable string `json:"maxUnavailable,omitempty"`
 }
 
 // JobSpec are settings of a HostConfig's Jobs.
@@ -397,7 +412,8 @@ type HostStatus struct {
 	// State is where the host is in its configuration.
 	State HostState `json:"state"`
 
-	// ConfigHash identifies the configuration the last run applied.
+	// ConfigHash identifies the configuration the last run applied. A Pending host has it only
+	// when that run succeeded.
 	// +optional
 	ConfigHash string `json:"configHash,omitempty"`
 

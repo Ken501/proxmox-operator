@@ -411,6 +411,19 @@ spec:
                 maxItems: 20
                 minItems: 1
                 type: array
+              rollout:
+                description: Rollout, when set, brings a change to a few hosts at
+                  a time instead of to all at once.
+                properties:
+                  maxUnavailable:
+                    default: "1"
+                    description: |-
+                      MaxUnavailable is how many hosts may be configured or not available at the same time: a
+                      number, or a percentage of the HostConfig's hosts, rounded up. A host isn't available
+                      while its VM isn't Ready and, with KubeadmJoin, while its node isn't Ready.
+                    pattern: ^([1-9][0-9]{0,4}|[1-9][0-9]?%|100%)$
+                    type: string
+                type: object
               ssh:
                 description: SSH is how to log in to the hosts.
                 properties:
@@ -593,8 +606,9 @@ spec:
                       description: Address the host was last configured at.
                       type: string
                     configHash:
-                      description: ConfigHash identifies the configuration the last
-                        run applied.
+                      description: |-
+                        ConfigHash identifies the configuration the last run applied. A Pending host has it only
+                        when that run succeeded.
                       type: string
                     lastRunTime:
                       description: LastRunTime is when the last run on the host finished.
