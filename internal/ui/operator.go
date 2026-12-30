@@ -148,7 +148,7 @@ func buildOperator(pools []v1alpha1.VMNodePool, configs []v1alpha1.HostConfig, n
 		}
 		o.HostConfigs = append(o.HostConfigs, c)
 	}
-	byName := map[string]*corev1.Node{}
+	byName := map[string]*corev1.Node{} // a node has its VM's name
 	for i := range nodes {
 		byName[nodes[i].Name] = &nodes[i]
 	}
@@ -161,7 +161,7 @@ func buildOperator(pools []v1alpha1.VMNodePool, configs []v1alpha1.HostConfig, n
 			p.State, p.Reason = Warning, c.Message
 		}
 		for _, v := range np.Status.VMs {
-			p.VMs = append(p.VMs, vm(v, byName[v.NodeName], hosts[v.Name]))
+			p.VMs = append(p.VMs, vm(v, byName[v.Name], hosts[v.Name]))
 		}
 		o.Pools = append(o.Pools, p)
 	}

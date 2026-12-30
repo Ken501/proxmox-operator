@@ -67,14 +67,14 @@ func operatorExample() *fakeKube {
 			ObjectMeta: metav1.ObjectMeta{Name: "workers"},
 			Spec:       v1alpha1.VMNodePoolSpec{Replicas: ptr.To(int32(1)), Scaling: &v1alpha1.Scaling{}},
 			Status: v1alpha1.VMNodePoolStatus{ReadyReplicas: 6, DesiredReplicas: 9, Conditions: ready("False", "Provisioning", "6/9 VMs ready"), VMs: []v1alpha1.VMStatus{
-				{Name: "good", VMID: 1, Phase: "Ready", NodeName: "good", HostKeys: []string{"a-host-key"}},
+				{Name: "good", VMID: 1, Phase: "Ready", HostKeys: []string{"a-host-key"}},
 				{Name: "new", Phase: "Creating"},
 				{Name: "bad", Phase: "Failed", Message: "no template"},
-				{Name: "notready", Phase: "Ready", NodeName: "notready"},
-				{Name: "lost", Phase: "Ready", NodeName: "notready", LostSince: at},
-				{Name: "ill", Phase: "Ready", NodeName: "good", UnhealthySince: at},
-				{Name: "misconfigured", Phase: "Ready", NodeName: "good"},
-				{Name: "gone", Phase: "Ready", NodeName: "no-such-node"},
+				{Name: "notready", Phase: "Ready"},
+				{Name: "lost", Phase: "Ready", LostSince: at},
+				{Name: "ill", Phase: "Ready", UnhealthySince: at},
+				{Name: "misconfigured", Phase: "Ready"},
+				{Name: "gone", Phase: "Ready"},
 			}},
 		}, {ObjectMeta: metav1.ObjectMeta{Name: "apps"}, Spec: v1alpha1.VMNodePoolSpec{Replicas: ptr.To(int32(2))}}},
 		configs: []v1alpha1.HostConfig{{
@@ -82,7 +82,8 @@ func operatorExample() *fakeKube {
 			Status: v1alpha1.HostConfigStatus{Conditions: ready("False", "HostFailed", "1 host failed"), CurrentRun: &v1alpha1.HostConfigRun{JobName: "join-3"}, Hosts: []v1alpha1.HostStatus{
 				{Name: "good", State: "Configured", LastRunTime: at}, {Name: "misconfigured", State: "Failed", Message: "task x failed"}, {Name: "new", State: "Pending"}}},
 		}},
-		nodes: []corev1.Node{kubeNode("good", "True"), kubeNode("notready", "False")},
+		// A node has its VM's name. "gone" has none.
+		nodes: []corev1.Node{kubeNode("good", "True"), kubeNode("notready", "False"), kubeNode("lost", "False"), kubeNode("ill", "True"), kubeNode("misconfigured", "True"), kubeNode("control-plane", "True")},
 	}
 	for i := range newestEvents + 5 {
 		f.events = append(f.events, event("VMNodePool", "workers", "old", -i-1))
