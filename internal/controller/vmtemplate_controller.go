@@ -34,6 +34,8 @@ const (
 
 	// buildRetry is how long a failed build waits for the next try.
 	buildRetry = 15 * time.Minute
+	// lockRetry is the same after a lock timeout, which other tasks cause and which soon passes.
+	lockRetry = time.Minute
 	// supersededFor is how long a template stays after a newer one took its place: a clone of
 	// it may still run, or be about to start.
 	supersededFor = time.Hour
@@ -344,7 +346,7 @@ func (p *templatePass) build(ctx context.Context) error {
 			t.Message = fmt.Sprintf("Proxmox node %s is offline", node)
 			continue
 		case t.Phase == v1alpha1.TemplatePhaseFailed:
-			if p.now().Sub(t.Since.Time) < buildRetry && p.vmt.Status.ObservedGeneration == p.vmt.Generation {
+			if p.now().Sub(t.Since.Time) < retryAfter(t) && p.vmt.Status.ObservedGeneration == p.vmt.Generation {
 				continue
 			}
 			if gone, err := p.discard(ctx, t); err != nil || !gone {
@@ -508,6 +510,15 @@ func (p *templatePass) fail(ctx context.Context, t *v1alpha1.BuiltTemplate, why 
 	text := fmt.Sprintf("building the template on %s: %s", t.Node, t.Message)
 	ctrl.LoggerFrom(ctx).Info(text, "node", t.Node)
 	record(p.Recorder, p.vmt, warning, "TemplateFailed", text)
+}
+
+// retryAfter returns how long a failed build waits for the next try. The message is all that is
+// left of the error, also after a restart of the operator.
+func retryAfter(t *v1alpha1.BuiltTemplate) time.Duration {
+	if proxmox.IsLocked(errors.New(t.Message)) {
+		return lockRetry
+	}
+	return buildRetry
 }
 
 // imageNeeded reports whether another node will build from the same download. Proxmox doesn't
@@ -728,7 +739,7 @@ func (p *templatePass) summary() metav1.Condition {
 		case i < 0:
 			building = append(building, node)
 		case p.vmt.Status.Templates[i].Phase == v1alpha1.TemplatePhaseFailed:
-			return notReady(v1alpha1.ReasonBuildFailed, "node %s: %s; the next try is %s after that", node, p.vmt.Status.Templates[i].Message, buildRetry)
+			return notReady(v1alpha1.ReasonBuildFailed, "node %s: %s; the next try is %s after that", node, p.vmt.Status.Templates[i].Message, retryAfter(&p.vmt.Status.Templates[i]))
 		case p.vmt.Status.Templates[i].Phase == v1alpha1.TemplatePhaseReady:
 			ready = append(ready, node)
 		default:
