@@ -96,7 +96,7 @@ func (s *Server) current(ctx context.Context) answer {
 	var kubeErr error
 	var wg sync.WaitGroup
 	if s.kube != nil {
-		wg.Go(func() { o, kubeErr = readOperator(ctx, s.kube) })
+		wg.Go(func() { o, kubeErr = readOperator(ctx, s.kube, s.now()) })
 	}
 	m, err := readMap(ctx, s.pve, s.pool)
 	wg.Wait()

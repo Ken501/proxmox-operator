@@ -108,7 +108,7 @@ type Lister interface {
 
 // readOperator reads the operator's resources. It never passes on their specs, which may have
 // something in them that isn't for everyone who sees the page.
-func readOperator(ctx context.Context, kube Lister) (*Operator, error) {
+func readOperator(ctx context.Context, kube Lister, now time.Time) (*Operator, error) {
 	var pools v1alpha1.VMNodePoolList
 	var configs v1alpha1.HostConfigList
 	var nodes corev1.NodeList
@@ -130,11 +130,15 @@ func readOperator(ctx context.Context, kube Lister) (*Operator, error) {
 			return nil, err
 		}
 	}
-	return buildOperator(pools.Items, configs.Items, nodes.Items, events.Items), nil
+	return buildOperator(pools.Items, configs.Items, nodes.Items, events.Items, now), nil
 }
 
-func buildOperator(pools []v1alpha1.VMNodePool, configs []v1alpha1.HostConfig, nodes []corev1.Node, events []corev1.Event) *Operator {
+func buildOperator(pools []v1alpha1.VMNodePool, configs []v1alpha1.HostConfig, nodes []corev1.Node, events []corev1.Event, now time.Time) *Operator {
 	o := &Operator{Pools: []Pool{}, HostConfigs: []HostConfig{}}
+	byName := map[string]*corev1.Node{} // a node has its VM's name
+	for i := range nodes {
+		byName[nodes[i].Name] = &nodes[i]
+	}
 	hosts := map[string][]HostState{} // by the host's name
 	for _, hc := range configs {
 		c := HostConfig{Object: object(hc.Name, "HostConfig", hc.DeletionTimestamp, hc.Status.Conditions, events), Summary: hc.Status.Summary, Hosts: []HostState{}}
@@ -146,11 +150,15 @@ func buildOperator(pools []v1alpha1.VMNodePool, configs []v1alpha1.HostConfig, n
 			c.Hosts = append(c.Hosts, s)
 			hosts[h.Name] = append(hosts[h.Name], s)
 		}
+		// Nodes need a moment after they joined. Only one that takes long is worth a warning.
+		ready := meta.FindStatusCondition(hc.Status.Conditions, v1alpha1.ConditionReady)
+		if c.State == Warning && ready.Reason == v1alpha1.ReasonNodesNotReady && !slices.ContainsFunc(hc.Status.Hosts, func(h v1alpha1.HostStatus) bool {
+			n := byName[h.Name]
+			return n == nil || !nodeReady(n) && !starting(n, now)
+		}) {
+			c.State = Busy
+		}
 		o.HostConfigs = append(o.HostConfigs, c)
-	}
-	byName := map[string]*corev1.Node{} // a node has its VM's name
-	for i := range nodes {
-		byName[nodes[i].Name] = &nodes[i]
 	}
 	for _, np := range pools {
 		p := Pool{Object: object(np.Name, "VMNodePool", np.DeletionTimestamp, np.Status.Conditions, events), Ready: np.Status.ReadyReplicas, Desired: ptr.Deref(np.Spec.Replicas, 0), VMs: []VM{}}
@@ -161,7 +169,7 @@ func buildOperator(pools []v1alpha1.VMNodePool, configs []v1alpha1.HostConfig, n
 			p.State, p.Reason = Warning, c.Message
 		}
 		for _, v := range np.Status.VMs {
-			p.VMs = append(p.VMs, vm(v, byName[v.Name], hosts[v.Name]))
+			p.VMs = append(p.VMs, vm(v, byName[v.Name], hosts[v.Name], now))
 		}
 		o.Pools = append(o.Pools, p)
 	}
@@ -231,7 +239,20 @@ func hostState(config string, h v1alpha1.HostStatus) HostState {
 	return s
 }
 
-func vm(v v1alpha1.VMStatus, n *corev1.Node, hosts []HostState) VM {
+// newNode is how long a node may take to become Ready after it joined, before that is a warning.
+const newNode = 5 * time.Minute
+
+func starting(n *corev1.Node, now time.Time) bool {
+	return now.Sub(n.CreationTimestamp.Time) < newNode
+}
+
+func nodeReady(n *corev1.Node) bool {
+	return slices.ContainsFunc(n.Status.Conditions, func(c corev1.NodeCondition) bool {
+		return c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue
+	})
+}
+
+func vm(v v1alpha1.VMStatus, n *corev1.Node, hosts []HostState, now time.Time) VM {
 	m := VM{Name: v.Name, ID: v.VMID, ProxmoxNode: v.Node, Phase: string(v.Phase), State: Busy, Reason: v.Message, Addresses: v.Addresses,
 		Created: when(v.CreatedAt), Hosts: hosts}
 	if m.Hosts == nil {
@@ -265,6 +286,8 @@ func vm(v v1alpha1.VMStatus, n *corev1.Node, hosts []HostState) VM {
 	switch {
 	case v.LostSince != nil:
 		m.State, m.Reason = Failed, "its Proxmox node is offline, and its Kubernetes node isn't Ready"
+	case m.Node != nil && !m.Node.Ready && starting(n, now):
+		m.State, m.Reason = Busy, "its Kubernetes node is starting"
 	case m.Node != nil && !m.Node.Ready:
 		m.State, m.Reason = Warning, "its Kubernetes node isn't Ready: "+m.Node.Reason
 	case v.UnhealthySince != nil:

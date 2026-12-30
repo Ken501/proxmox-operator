@@ -93,7 +93,7 @@ func operatorExample() *fakeKube {
 }
 
 func TestOperator(t *testing.T) {
-	o, err := readOperator(context.Background(), operatorExample())
+	o, err := readOperator(context.Background(), operatorExample(), noon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,8 +144,32 @@ func TestObjectState(t *testing.T) {
 		t.Errorf("deleted = %+v", o)
 	}
 	pool := v1alpha1.VMNodePool{Status: v1alpha1.VMNodePoolStatus{Conditions: append(ready("True", "Ready", ""), metav1.Condition{Type: "OutOfRoom", Status: "True", Message: "no node has room"})}}
-	if p := buildOperator([]v1alpha1.VMNodePool{pool}, nil, nil, nil).Pools[0]; p.State != Warning || p.Reason != "no node has room" {
+	if p := buildOperator([]v1alpha1.VMNodePool{pool}, nil, nil, nil, noon).Pools[0]; p.State != Warning || p.Reason != "no node has room" {
 		t.Errorf("without room = %+v", p.Object)
+	}
+}
+
+// A node isn't Ready at once after it joined. That isn't a problem yet.
+func TestNewNode(t *testing.T) {
+	old, young := kubeNode("a", "False"), kubeNode("b", "False")
+	old.CreationTimestamp, young.CreationTimestamp = metav1.NewTime(noon.Add(-newNode)), metav1.NewTime(noon.Add(time.Second-newNode))
+	pool := v1alpha1.VMNodePool{Status: v1alpha1.VMNodePoolStatus{VMs: []v1alpha1.VMStatus{{Name: "a", Phase: "Ready"}, {Name: "b", Phase: "Ready"}}}}
+	config := func(reason string, hosts ...string) v1alpha1.HostConfig {
+		hc := v1alpha1.HostConfig{Status: v1alpha1.HostConfigStatus{Conditions: ready("False", reason, "m")}}
+		for _, h := range hosts {
+			hc.Status.Hosts = append(hc.Status.Hosts, v1alpha1.HostStatus{Name: h, State: "Configured"})
+		}
+		return hc
+	}
+	configs := []v1alpha1.HostConfig{config("NodesNotReady", "b", "good"), config("NodesNotReady", "a", "b"), config("NodesNotReady", "b", "no-node"), config("ProxmoxNodeOffline", "b")}
+	o := buildOperator([]v1alpha1.VMNodePool{pool}, configs, []corev1.Node{old, young, kubeNode("good", "True")}, nil, noon)
+	if v := o.Pools[0].VMs; v[0].State != Warning || v[1].State != Busy || v[1].Reason != "its Kubernetes node is starting" {
+		t.Errorf("VMs = %+v", v)
+	}
+	for i, want := range []State{Busy, Warning, Warning, Warning} {
+		if o.HostConfigs[i].State != want {
+			t.Errorf("HostConfig %d = %s, want %s", i, o.HostConfigs[i].State, want)
+		}
 	}
 }
 
