@@ -260,7 +260,7 @@ spec:
                       InstallPackages prepares the host first: swap off, kernel modules and sysctls,
                       containerd, and kubeadm and kubelet of the cluster's minor version from
                       pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, Rocky Linux and AlmaLinux
-                      9 and 10, and Fedora 44 and 45. Set it to false when the image or a playbook already provides them.
+                      9 and 10, Fedora 44 and 45, and openSUSE Leap 16.1. Set it to false when the image or a playbook already provides them.
                     type: boolean
                   kubernetesPackages:
                     description: |-
@@ -270,7 +270,7 @@ spec:
                       key:
                         description: |-
                           Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts
-                          get it from the repository and trust it: `Release.key`, or `repodata/repomd.xml.key` for dnf.
+                          get it from the repository and trust it: `Release.key`, or `repodata/repomd.xml.key` for the others.
                         maxLength: 50000
                         pattern: ^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----
                         type: string

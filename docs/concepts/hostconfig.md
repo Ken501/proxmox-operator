@@ -176,12 +176,21 @@ after the playbooks. See [Joining the cluster](#joining-the-cluster).
 
 #### Distributions
 
-`installPackages` supports Debian, Ubuntu, Rocky Linux and AlmaLinux 9 and 10, and Fedora 44 and 45. Others of the Red Hat
-family, such as Red Hat Enterprise Linux and CentOS Stream, use the same tasks but aren't tested. For everything else, see
-[Other distributions](../guides/join-hosts.md#other-distributions).
+`installPackages` supports these:
 
-Fedora supports a release for about 13 months, much shorter than the others here. Plan to replace such nodes with a newer
-release every year, by changing the image of their VM template.
+| Distribution | Tested | containerd | Updates until |
+|---|---|---|---|
+| Ubuntu | 24.04 | its own, 2.x | 2029 |
+| Debian | 13 | its own, 1.7 | 2028, then 2030 with LTS |
+| Rocky Linux, AlmaLinux | 9, 10 | Docker's, 2.x | 2032, 2035 |
+| Fedora | 44, 45 | its own, 2.x | June 2027, December 2027 |
+| openSUSE Leap | 16.1 | its own, 1.7 | November 2028 |
+
+The dates are from [endoflife.date](https://endoflife.date/), as of December 2026. Fedora supports a release for about 13
+months. Plan to replace such nodes with a newer release every year, by changing the image of their VM template.
+
+Others of the Red Hat family, such as Red Hat Enterprise Linux and CentOS Stream, use the same tasks but aren't tested. For
+everything else, see [Other distributions](../guides/join-hosts.md#other-distributions).
 
 On the Red Hat family, which includes Fedora:
 
@@ -196,6 +205,13 @@ On the Red Hat family, which includes Fedora:
 - **SELinux stays as it is.** containerd doesn't separate containers with it by default.
 - **firewalld** blocks the traffic of pods unless you open the [ports of Kubernetes](https://kubernetes.io/docs/reference/networking/ports-and-protocols/)
   and of your network add-on. Do that, or turn it off, in the image or a playbook.
+
+On openSUSE Leap:
+
+- **Use the image whose name has `Minimal-VM` and `Cloud`**, from the
+  [appliances of the release](https://download.opensuse.org/distribution/leap/16.1/appliances/). The others don't have cloud-init.
+- **The versions of kubeadm, kubelet and the network plugins are locked** (`zypper locks`), so that updates of the host leave them alone.
+- **SELinux stays as it is**, as on the Red Hat family.
 
 #### `versions`
 
@@ -271,13 +287,13 @@ kubeadmJoin:
       -----END PGP PUBLIC KEY BLOCK-----
 ```
 
-- `url` is the directory with the files `Packages` and `InRelease`, or for the Red Hat family, with `repodata`. `{type}` stands for
+- `url` is the directory with the files `Packages` and `InRelease`, or for the Red Hat family and openSUSE, with `repodata`. `{type}` stands for
   `deb` or `rpm`, whichever the host uses. You can leave it out if all hosts use the same. `{minor}` stands for the cluster's minor version, such as
   `v1.36`, so that it stays right after an upgrade. Without `{minor}`, change the URL when you upgrade the
   cluster to another minor version.
 - `key` is the public key that the repository is signed with. A mirror that copies `pkgs.k8s.io` unchanged keeps its
   signature, whose key is `https://pkgs.k8s.io/core:/stable:/v1.36/deb/Release.key`. Without `key`, hosts get it from
-  `Release.key` in the repository, or for the Red Hat family, from `repodata/repomd.xml.key`. They then trust whoever runs that server, so give the key if you can. With `http://` you must.
+  `Release.key` in the repository, or for the Red Hat family and openSUSE, from `repodata/repomd.xml.key`. They then trust whoever runs that server, so give the key if you can. With `http://` you must.
 - The hosts must trust the server's certificate. For a CA of your own, add it to the image, or with
   [`files`](#files) and a playbook, which both run before the host joins.
 - Logins in the URL aren't supported.
@@ -342,8 +358,8 @@ kubeadmJoin:
 
 - apt, the download of the package key and containerd use it, for `http` and `https`. The settings stay on the host, so that later
   updates and image pulls work too.
-- On the Red Hat family, dnf only uses it while the host joins, because it has no exceptions like `noProxy`. For later updates,
-  set `proxy` in the image's `/etc/dnf/dnf.conf`.
+- dnf and zypper only use it while the host joins. For later updates, set `proxy` in the image's `/etc/dnf/dnf.conf`, or on
+  openSUSE, `/etc/sysconfig/proxy`.
 - `noProxy` are names, domains, IP addresses and networks that hosts reach directly. The API server and the host itself always are.
   apt only knows names and IPv4 addresses, so list a package mirror by its name.
 - `loginSecretRef` is a Secret in the operator's namespace with the keys `username` and `password`. On the hosts, only
