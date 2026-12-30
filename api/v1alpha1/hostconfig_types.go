@@ -214,8 +214,8 @@ type KubeadmJoin struct {
 
 	// InstallPackages prepares the host first: swap off, kernel modules and sysctls,
 	// containerd, and kubeadm and kubelet of the cluster's minor version from
-	// pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, and Rocky Linux and AlmaLinux
-	// 9 and 10. Set it to false when the image or a playbook already provides them.
+	// pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, Rocky Linux and AlmaLinux
+	// 9 and 10, and Fedora 44 and 45. Set it to false when the image or a playbook already provides them.
 	// +kubebuilder:default=true
 	// +optional
 	InstallPackages *bool `json:"installPackages,omitempty"`
