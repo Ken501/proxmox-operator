@@ -88,6 +88,8 @@ type Storage struct {
 	State  State  `json:"state"`
 	Reason string `json:"reason,omitempty"`
 	Usage  Usage  `json:"usage"`
+
+	node string // one that can be asked for its contents, or empty
 }
 
 // Reader is the part of the Proxmox client that the page needs.
@@ -99,6 +101,7 @@ type Reader interface {
 	CephPools(ctx context.Context, node string) ([]proxmox.CephPool, error)
 	Disks(ctx context.Context, node string) ([]proxmox.Disk, error)
 	Interfaces(ctx context.Context, node string) ([]proxmox.Interface, error)
+	StorageContent(ctx context.Context, node, storage, content string) ([]proxmox.Volume, error)
 	NodeUsage(ctx context.Context, node, timeframe string) ([]proxmox.Sample, error)
 	GuestUsage(ctx context.Context, node, typ string, vmid int64, timeframe string) ([]proxmox.Sample, error)
 }
@@ -168,6 +171,7 @@ func buildMap(resources []proxmox.Resource, status []proxmox.ClusterStatus, pool
 	}
 
 	shared := map[string]Storage{}
+	from := map[string]string{} // the first node on which each shared storage is available
 	for _, r := range resources {
 		switch r.Type {
 		case "qemu", "lxc":
@@ -175,10 +179,16 @@ func buildMap(resources []proxmox.Resource, status []proxmox.ClusterStatus, pool
 			n.Guests = append(n.Guests, guest(r, n, pool))
 		case "storage":
 			s := storage(r)
+			if s.State != Unknown {
+				s.node = r.Node
+			}
 			if r.Shared != 1 {
 				n := node(r.Node)
 				n.Storages = append(n.Storages, s)
 				continue
+			}
+			if old := from[s.Name]; s.node != "" && (old == "" || s.node < old) {
+				from[s.Name] = s.node
 			}
 			// Each node reports a shared storage. It is as well as where it does worst.
 			if old, ok := shared[s.Name]; !ok || severity(s.State) > severity(old.State) {
@@ -197,6 +207,7 @@ func buildMap(resources []proxmox.Resource, status []proxmox.ClusterStatus, pool
 	}
 	slices.SortFunc(m.Nodes, func(a, b Node) int { return cmp.Compare(a.Name, b.Name) })
 	for _, s := range shared {
+		s.node = from[s.Name]
 		m.Shared = append(m.Shared, s)
 	}
 	slices.SortFunc(m.Shared, func(a, b Storage) int { return cmp.Compare(a.Name, b.Name) })

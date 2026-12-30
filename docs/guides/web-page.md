@@ -13,6 +13,10 @@ or month. These are the averages that Proxmox keeps itself. Move over a chart, o
 values of one moment. A gap is a time in which Proxmox measured nothing, for example because the VM was off. For
 Proxmox nodes there is no disk use.
 
+Select a storage to see what is in it: ISO images, container templates and images to import, each with its size and
+date. Proxmox doesn't list disks and backups to a token that may only read. The rights for that also allow changing
+them, so don't give them to this token.
+
 When Ceph runs on your Proxmox nodes, its health, disks (OSDs) and pools are there too. Select "Health" to see
 everything that Ceph complains about, its monitors and its placement groups. The page asks for this twice a minute at
 most. It leaves Ceph out when there is none, or when the token may not read it: that needs `Sys.Audit` or

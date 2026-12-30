@@ -341,6 +341,40 @@ function operatorDetails({ pool, config, host }) {
   };
 }
 
+// What is in the storage in the dialog: its key, when it was read, and the elements that show it.
+let contents = { of: null };
+const VOLUMES = { iso: "ISO images", vztmpl: "Container templates", import: "Images to import", images: "Disks of VMs", rootdir: "Disks of containers", backup: "Backups", snippets: "Snippets" };
+
+async function readContents(key, node, name) {
+  if (contents.of === key && Date.now() - contents.at < 60000) return;
+  const mine = contents = { of: key, at: Date.now(), shown: contents.of === key ? contents.shown : [el("p", { class: "empty" }, "Reading what is in it…")] };
+  let problem = "";
+  try {
+    const res = await fetch(`api/contents?${new URLSearchParams(node ? { storage: name, node } : { storage: name })}`, { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    if (res.status === 401) { location.reload(); return; }
+    if (res.ok) mine.shown = contentsShown(await res.json());
+    else problem = { 403: "The token may not read what is in it: it needs Datastore.Audit.", 409: "What is in it can't be read, because no node reaches it." }[res.status] || "What is in it can't be read at the moment.";
+  } catch {
+    problem = "The web page's server doesn't answer.";
+  }
+  if (problem) mine.shown = [el("p", { class: "empty" }, problem)];
+  if (contents === mine && open === key) fill();
+}
+
+function contentsShown(c) {
+  const guests = map.nodes.flatMap((n) => n.guests);
+  const text = (v) => {
+    const g = v.guest && guests.find((x) => x.id === v.guest);
+    return [bytes(v.size), v.created ? new Date(v.created * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "", v.guest ? `of ${g ? g.name || KINDS[g.kind] : "a guest that isn't on the map"} (${v.guest})` : ""].filter(Boolean).join(" · ");
+  };
+  const kinds = [...new Set([...Object.keys(VOLUMES), ...c.volumes.map((v) => v.kind)])];
+  return [
+    ...kinds.flatMap((k) => list(VOLUMES[k] || k, c.volumes.filter((v) => v.kind === k).map((v) => el("li", null, v.name, el("span", null, text(v)))))),
+    c.total > c.volumes.length ? el("p", { class: "empty" }, `These are the newest ${c.volumes.length} of ${c.total}.`) : null,
+    el("p", { class: "empty" }, `${c.total ? "" : "Nothing that this token may see. "}Proxmox leaves out disks and backups when the token may only read.`),
+  ].filter(Boolean);
+}
+
 function find(key) {
   for (const n of map.nodes) {
     for (const g of n.guests) if (`guest/${g.id}` === key) return { node: n, guest: g };
@@ -378,14 +412,17 @@ function fill() {
     ["Used", s.usage.total ? space(s.usage) : ""],
   ];
   if (ours) rows.push(...vmRows(ours.vm, ours.of));
-  put({ title: (g || s || ours.vm).name || open, rows, more: [], usageOf: g && g.kind !== "template" ? `guest/${g.id}` : null });
+  if (s && !g) readContents(open, node && node.name, s.name);
+  put({ title: (g || s || ours.vm).name || open, rows, more: s && !g ? contents.shown : [], usageOf: g && g.kind !== "template" ? `guest/${g.id}` : null });
 }
 
 function put({ title, rows, more, usageOf }) {
   $("usage").hidden = !usageOf;
   if (usageOf) readUsage(usageOf);
   $("details-title").textContent = title;
-  $("more").replaceChildren(...more);
+  // The same elements stay as they are, so that text can be selected.
+  const old = $("more").childNodes;
+  if (more.length !== old.length || more.some((e, i) => e !== old[i])) $("more").replaceChildren(...more);
   $("details").querySelector("dl").replaceChildren(...rows.filter(([, v]) => v).flatMap(([k, v]) => [el("dt", null, k), el("dd", null, v)]));
 }
 
