@@ -337,7 +337,6 @@ networkPolicy:
   # -- More rules for the Jobs, for example when a playbook asks another server for something.
   extraJobEgress: []
 
-# For Prometheus, Grafana Alloy and Grafana. docs/operations.md lists the metrics.
 ui:
   # -- Run the web page with a map of the Proxmox cluster, in a pod of its own. It only shows
   # things and has no sign-in, so it is only reached with kubectl port-forward.
@@ -353,6 +352,7 @@ ui:
     limits:
       memory: 128Mi
 
+# For Prometheus, Grafana Alloy and Grafana. docs/operations.md lists the metrics.
 metrics:
   # -- Serve metrics, and create a Service for them.
   enabled: true
