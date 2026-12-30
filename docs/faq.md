@@ -27,9 +27,9 @@ know it. A Job per run keeps SSH keys and long-running work out of the operator'
 process, and gives each run its own log.
 
 **Does it work with k3s, RKE2, Talos or kOps?**
-VMNodePools and playbooks do. `kubeadmJoin` only supports kubeadm for now; other bootstrap
-methods are [under consideration](../ROADMAP.md#under-consideration). For
-k3s and RKE2 you can write a playbook that runs their installer.
+VMNodePools and playbooks do. Joining a cluster only works with kubeadm for now. k3s and RKE2 are
+[planned](../ROADMAP.md#later); until then, you can write a playbook that runs their installer. Talos needs
+[research first](../ROADMAP.md#under-consideration), and kOps isn't planned.
 
 **I made my own etcd certificates. Do my workers need them?**
 Not to join: only the API server talks to etcd. If something on the workers connects to etcd

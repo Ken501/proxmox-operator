@@ -157,8 +157,7 @@ use a secret, or Ansible may print it in the Job's log.
 
 ### `kubeadmJoin`
 
-Only clusters made with **kubeadm** are supported. Other bootstrap methods, such as kOps, are
-[under consideration](../../ROADMAP.md#under-consideration).
+Only clusters made with **kubeadm** are supported. k3s and RKE2 are [planned](../../ROADMAP.md#later).
 
 When set (`{}` is enough), each host joins the cluster the operator runs in as a worker,
 after the playbooks. See [Joining the cluster](#joining-the-cluster).
