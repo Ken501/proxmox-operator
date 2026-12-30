@@ -102,6 +102,8 @@ type Reader interface {
 	Disks(ctx context.Context, node string) ([]proxmox.Disk, error)
 	Interfaces(ctx context.Context, node string) ([]proxmox.Interface, error)
 	StorageContent(ctx context.Context, node, storage, content string) ([]proxmox.Volume, error)
+	Tasks(ctx context.Context) ([]proxmox.Task, error)
+	TaskLog(ctx context.Context, node, upid string, limit int) ([]string, error)
 	NodeUsage(ctx context.Context, node, timeframe string) ([]proxmox.Sample, error)
 	GuestUsage(ctx context.Context, node, typ string, vmid int64, timeframe string) ([]proxmox.Sample, error)
 }

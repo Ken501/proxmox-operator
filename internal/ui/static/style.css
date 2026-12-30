@@ -23,10 +23,10 @@ header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; m
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; width: 100%; margin-top: 8px; }
 .search { flex: 0 1 320px; display: flex; align-items: center; gap: 8px; }
 input[type=search] { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: inherit; font: inherit; }
-#notice, #operator-notice, #ceph-notice { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--warning); border-radius: 8px; background: var(--card); }
+#notice, #operator-notice, #ceph-notice, #tasks-notice { margin: 0 0 16px; padding: 10px 14px; border: 1px solid var(--warning); border-radius: 8px; background: var(--card); }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
 .node, #shared { padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
-#shared, #ceph { margin-top: 20px; }
+#shared, #ceph, #tasks { margin-top: 20px; }
 #operator { margin-bottom: 20px; }
 main > section > h2 { margin-bottom: 8px; }
 .node > .tiles { margin-top: 10px; }
@@ -60,6 +60,14 @@ dl { display: grid; grid-template-columns: fit-content(40%) 1fr; gap: 6px 16px; 
 .log { margin: 0; padding: 0; list-style: none; font-size: 13px; }
 .log li { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .log span { display: block; }
+#tasks ul { margin: 0; padding: 0; list-style: none; }
+#tasks li button { display: grid; grid-template-columns: 90px 2fr 1fr 1fr; gap: 2px 12px; width: 100%; padding: 6px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+#tasks li button:hover { background: var(--tile); }
+#tasks li small { color: var(--soft); font-size: 12.5px; }
+#tasks li .reason { grid-column: 2 / -1; margin: 0; }
+#all-tasks { margin-top: 10px; font: inherit; font-size: 13px; }
+@media (max-width: 600px) { #tasks li button { grid-template-columns: 80px 1fr; } #tasks li small { grid-column: 2; } }
+pre { max-height: 50vh; margin: 6px 0 10px; padding: 10px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--tile); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .log span:not(.warning, .failed) { color: var(--soft); }
 #usage .head { margin-top: 14px; font-size: 13px; }
 #usage h3 { margin: 0; }

@@ -270,6 +270,7 @@ function draw() {
   const focused = document.activeElement && document.activeElement.dataset.key;
   drawOperator();
   drawCeph();
+  drawTasks();
   $("cluster").textContent = map.cluster.name ? `Proxmox cluster ${map.cluster.name}` : "Proxmox cluster";
   const guests = map.nodes.flatMap((n) => n.guests);
   const count = (list, one, many) => `${list.length} ${list.length === 1 ? one : many}`;
@@ -341,6 +342,84 @@ function operatorDetails({ pool, config, host }) {
   };
 }
 
+let tasks = null;
+let allTasks = false; // whether the older ones are shown too
+const SHOWN = 10;
+const TASK = { healthy: "done", busy: "running", warning: "warnings", failed: "failed" };
+const TASKS = {
+  qmstart: "Start", qmstop: "Stop", qmshutdown: "Shut down", qmreboot: "Reboot", qmreset: "Reset", qmcreate: "Create", qmdestroy: "Delete", qmclone: "Clone", qmconfig: "Change settings", qmmigrate: "Migrate",
+  qmsnapshot: "Take a snapshot", qmdelsnapshot: "Delete a snapshot", qmrollback: "Go back to a snapshot", qmtemplate: "Make a template", qmrestore: "Restore", qmmove: "Move a disk", qmsuspend: "Pause", qmresume: "Resume", resize: "Resize a disk",
+  vzstart: "Start", vzstop: "Stop", vzshutdown: "Shut down", vzreboot: "Reboot", vzcreate: "Create", vzdestroy: "Delete", vzclone: "Clone", vzmigrate: "Migrate", vzsnapshot: "Take a snapshot", vzrestore: "Restore",
+  vzdump: "Back up", imgcopy: "Copy an image", imgdel: "Delete an image or disk", download: "Download a file", vncproxy: "Open the console", vncshell: "Open a shell", termproxy: "Open a terminal", spiceproxy: "Open the console",
+  aptupdate: "Look for updates", startall: "Start all guests", stopall: "Stop all guests", migrateall: "Migrate all guests", srvreload: "Reload a service", srvrestart: "Restart a service", srvstart: "Start a service", srvstop: "Stop a service",
+};
+
+// about returns what a task works on.
+function about(t) {
+  const g = /^\d+$/.test(t.about || "") && map.nodes.flatMap((n) => n.guests).find((x) => x.id === Number(t.about));
+  return { guest: g, text: g ? `${g.name || KINDS[g.kind]} (${g.id})` : t.about ? (/^\d+$/.test(t.about) ? `guest ${t.about}` : t.about) : "" };
+}
+
+const took = (t) => { const s = (t.end || Date.now() / 1000) - t.start; return s < 60 ? `${Math.max(0, Math.round(s))} s` : duration(s); };
+
+function drawTasks() {
+  const found = (tasks || []).filter((t) => {
+    const { guest, text } = about(t);
+    return matches([TASKS[t.type] || "", t.type, text, t.node, t.user]) && (!$("mine").checked || (guest && guest.operator)) && (!$("problems").checked || isProblem(t));
+  });
+  $("tasks").hidden = !found.length && !$("tasks-notice").textContent;
+  $("tasks").querySelector(".node").hidden = !found.length;
+  const shown = allTasks ? found : found.filter((t, i) => i < SHOWN || t.state === "busy");
+  $("tasks").querySelector("ul").replaceChildren(...shown.map((t) => el("li", null, el("button", { type: "button", "data-key": `task/${t.id}`, onclick: () => show(`task/${t.id}`) },
+    state(t, TASK), el("span", null, [TASKS[t.type] || t.type, about(t).text].filter(Boolean).join(": ")), el("small", null, `${t.node} · ${ago(t.start * 1000)}`), el("small", null, `${t.end ? "took" : "for"} ${took(t)}`),
+    t.reason ? el("span", { class: "reason" }, t.reason) : null))));
+  $("all-tasks").hidden = found.length <= SHOWN || (!allTasks && shown.length === found.length);
+  $("all-tasks").textContent = allTasks ? "Show fewer" : `Show all ${found.length}`;
+}
+
+let tasksAt = 0;
+async function refreshTasks() {
+  tasksAt = Date.now();
+  let problem = "";
+  try {
+    const res = await fetch("api/tasks", { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    if (res.ok) tasks = await res.json();
+    else if (tasks && res.status !== 401) problem = "The tasks can't be read at the moment. These are the last known ones.";
+  } catch {
+    if (tasks) problem = "The tasks aren't answered at the moment. These are the last known ones.";
+  }
+  notice("tasks-notice", problem);
+  draw();
+}
+
+// The log of the task in the dialog, like contents below.
+let log = { of: null };
+
+async function readLog(t) {
+  if (log.of === t.id && log.end === t.end && (t.end || Date.now() - log.at < 5000)) return;
+  const mine = log = { of: t.id, end: t.end, at: Date.now(), shown: log.of === t.id ? log.shown : [el("p", { class: "empty" }, "Reading its log…")] };
+  let shown;
+  try {
+    const res = await fetch(`api/tasklog?${new URLSearchParams({ id: t.id })}`, { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    if (res.status === 401) { location.reload(); return; }
+    if (res.ok) {
+      const l = await res.json();
+      shown = [el("h3", null, "Log"), l.cut ? el("p", { class: "empty" }, `Only a part of it, ${l.lines.length} lines. All of it is in Proxmox.`) : null,
+        l.lines.length ? el("pre", { tabindex: "0", "aria-label": "Log" }, l.lines.join("\n")) : el("p", { class: "empty" }, "Nothing yet.")].filter(Boolean);
+    }
+    else shown = [el("p", { class: "empty" }, res.status === 403 ? "The token may not read its log: it needs Sys.Audit on the node." : "Its log can't be read at the moment.")];
+  } catch {
+    shown = [el("p", { class: "empty" }, "The web page's server doesn't answer.")];
+  }
+  mine.shown = shown;
+  if (log !== mine || open !== `task/${t.id}`) return;
+  const old = $("more").querySelector("pre");
+  const from = old && old.scrollHeight - old.scrollTop - old.clientHeight > 20 ? old.scrollTop : null;
+  fill();
+  const pre = $("more").querySelector("pre");
+  if (pre) pre.scrollTop = from === null ? pre.scrollHeight : from; // the end says how it went, unless someone reads elsewhere
+}
+
 // What is in the storage in the dialog: its key, when it was read, and the elements that show it.
 let contents = { of: null };
 const VOLUMES = { iso: "ISO images", vztmpl: "Container templates", import: "Images to import", images: "Disks of VMs", rootdir: "Disks of containers", backup: "Backups", snippets: "Snippets" };
@@ -385,6 +464,14 @@ function find(key) {
 }
 
 function fill() {
+  if (open.startsWith("task/")) {
+    const t = tasks.find((x) => `task/${x.id}` === open);
+    if (!t) return; // it is no longer among the latest: what is shown stays
+    readLog(t);
+    put({ title: TASKS[t.type] || t.type, more: log.shown, rows: [["State", state(t, TASK)], ["Why", t.reason], ["About", about(t).text], ["Node", t.node], ["Started", `${new Date(t.start * 1000).toLocaleString()}, by ${t.user}`],
+      [t.end ? "Took" : "Running for", took(t)], ["Proxmox's name", t.type]] });
+    return;
+  }
   const ofCeph = cephDetails(open);
   if (ofCeph) { put(ofCeph); return; }
   const ofHardware = hardwareDetails(open);
@@ -570,11 +657,13 @@ async function loop() {
   // A tab in the background doesn't ask.
   if (!document.hidden && Date.now() - cephAt >= 30000) refreshCeph(); // it may take long, so nothing waits for it
   if (!document.hidden && Date.now() - hardwareAt >= 60000) refreshHardware();
+  if (!document.hidden && Date.now() - tasksAt >= 9000) refreshTasks();
   if (!document.hidden) await refresh();
   setTimeout(loop, 5000);
 }
 
 for (const id of ["search", "mine", "problems"]) $(id).addEventListener("input", draw);
+$("all-tasks").addEventListener("click", () => { allTasks = !allTasks; draw(); });
 $("details").addEventListener("close", () => { open = null; });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 loop();
