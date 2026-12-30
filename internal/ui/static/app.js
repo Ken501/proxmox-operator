@@ -272,6 +272,7 @@ function draw() {
   drawCeph();
   drawAvailability();
   drawBackups();
+  drawFirewall();
   drawTasks();
   $("cluster").textContent = map.cluster.name ? `Proxmox cluster ${map.cluster.name}` : "Proxmox cluster";
   const guests = map.nodes.flatMap((n) => n.guests);
@@ -284,7 +285,7 @@ function draw() {
     count([...map.nodes, ...guests, ...map.nodes.flatMap((n) => [...n.storages, ...hardwareOf(n)]), ...map.shared,
       ...(operator ? [// A pool counts only when it is more than the trouble of its VMs.
         ...operator.pools.flatMap((p) => (p.vms.some(isProblem) ? p.vms : [p])), ...operator.hostConfigs] : []),
-      ...(ceph ? (ceph.osds.some(isProblem) ? ceph.osds : [ceph]) : []), ...(backups ? backups.jobs : []), ...(availability ? [...availability.nodes, ...availability.replications,
+      ...(ceph ? (ceph.osds.some(isProblem) ? ceph.osds : [ceph]) : []), ...(backups ? backups.jobs : []), ...(firewall ? [firewall] : []), ...(availability ? [...availability.nodes, ...availability.replications,
         ...availability.guests.filter((g) => !(guestOf(g.guest) && isProblem(guestOf(g.guest))))] : [])].filter(isProblem), "problem", "problems"),
   ].join(" · ") + (quorum[map.cluster.state] || "");
   // Nodes that have nothing to show step back while someone filters.
@@ -392,6 +393,88 @@ async function refreshAvailability() {
   }
   const used = availability && [availability.guests, availability.nodes, availability.replications].some((l) => l.length);
   notice("availability-notice", used ? problem : "");
+  draw();
+}
+
+let firewall = null; // the cluster's; null when the token may not read it
+const FIREWALL = { healthy: "on", warning: "needs attention", stopped: "off" };
+const amount = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function drawFirewall() {
+  const { groups = [], sets = [], rules = [] } = firewall || {};
+  const tiles = !firewall ? [] : [
+    { item: firewall, tile: () => tile("firewall/cluster", "Whole cluster", amount(rules.length, "rule", "rules"), state(firewall, FIREWALL)), words: ["whole cluster"] },
+    ...groups.map((g) => ({ item: {}, tile: () => tile(`firewall/group/${g.name}`, g.name, "Security group", el("small", null, g.comment || "")), words: ["security group", g.name, g.comment] })),
+    ...sets.map((s) => ({ item: {}, tile: () => tile(`firewall/set/${s.name}`, s.name, "IP set", el("small", null, s.comment || "")), words: ["ip set", s.name, s.comment] })),
+  ].filter((t) => !filtering() || (matches(["firewall", ...t.words]) && !$("mine").checked && (!$("problems").checked || isProblem(t.item))));
+  $("firewall").hidden = !tiles.length && !$("firewall-notice").textContent;
+  $("firewall").querySelector(".node").replaceChildren(...(tiles.length ? [el("div", { class: "tiles" }, ...tiles.map((t) => t.tile()))] : []));
+}
+
+function firewallDetails(key) {
+  if (!firewall || !key.startsWith("firewall/")) return null;
+  if (key === "firewall/cluster") return { title: "Firewall of the whole cluster", more: firewallShown, rows: [["State", state(firewall, FIREWALL)], ["Why", firewall.reason], ["Other incoming traffic", firewall.in], ["Other outgoing traffic", firewall.out]] };
+  const [, kind, name] = key.split("/");
+  const of = (kind === "group" ? firewall.groups : firewall.sets || []).find((x) => x.name === name);
+  if (!of) return null;
+  readFirewall(key, { [kind]: name });
+  return { title: name, more: ofFirewall.shown, rows: [["Kind", kind === "group" ? "Security group" : "IP set"], ["Comment", of.comment]] };
+}
+
+function rulesShown(f, title) {
+  const directions = { in: "Incoming", out: "Outgoing", forward: "Forwarded", group: "Security group" };
+  return f.rules.length ? list(title, f.rules.map((r) => el("li", null, el("b", null, `${directions[r.direction] || r.direction}: ${r.action}`),
+    el("span", null, [r.match || (r.direction === "group" ? "" : "everything"), r.state === "stopped" ? "turned off" : "", r.comment].filter(Boolean).join(" · ")),
+    r.reason ? el("span", { class: r.state }, `${STATES[r.state][0]} ${r.reason}`) : null))) : [el("h3", null, title), el("p", { class: "empty" }, "None.")];
+}
+
+// The firewall of what is in the dialog, like contents below.
+let ofFirewall = { of: null };
+let firewallShown = [];
+
+async function readFirewall(key, query) {
+  if (ofFirewall.of === key && Date.now() - ofFirewall.at < 60000) return;
+  const mine = ofFirewall = { of: key, at: Date.now(), shown: ofFirewall.of === key ? ofFirewall.shown : [el("p", { class: "empty" }, "Reading the firewall…")] };
+  let problem = "";
+  try {
+    const res = await fetch(`api/firewall?${new URLSearchParams(query)}`, { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    if (res.status === 401) { location.reload(); return; }
+    if (res.ok) {
+      const f = await res.json();
+      mine.shown = "set" in query ? entriesShown(f) : "group" in query ? rulesShown(f, "Rules") : [
+        el("h3", null, "Firewall"), el("ul", { class: "log" }, el("li", null, el("span", { class: f.state }, `${STATES[f.state][0]} ${FIREWALL[f.state] || STATES[f.state][1]}`), f.reason ? el("span", { class: f.state }, f.reason) : null,
+          f.in ? el("span", null, `Other traffic: ${f.in} incoming, ${f.out} outgoing`) : null)),
+        ...(f.rules.length ? rulesShown(f, "Firewall rules") : [])];
+    } else problem = res.status === 403 ? "" : "Its firewall can't be read at the moment.";
+    if (res.status === 403) mine.shown = [];
+  } catch {
+    problem = "The web page's server doesn't answer.";
+  }
+  if (problem) mine.shown = [el("p", { class: "empty" }, problem)];
+  if (ofFirewall === mine && open === key) fill();
+}
+
+function entriesShown(f) {
+  const entries = f.entries || [];
+  return [...list("Addresses", entries.map((e) => el("li", null, `${e.except ? "not " : ""}${e.cidr}`, e.comment ? el("span", null, e.comment) : null, e.reason ? el("span", { class: "failed" }, `${STATES.failed[0]} ${e.reason}`) : null))),
+    entries.length ? null : el("p", { class: "empty" }, "It is empty."),
+    f.total > entries.length ? el("p", { class: "empty" }, `These are the first ${entries.length} of ${f.total}.`) : null].filter(Boolean);
+}
+
+let firewallAt = 0;
+async function refreshFirewall() {
+  firewallAt = Date.now();
+  let problem = "";
+  try {
+    const res = await fetch("api/firewall", { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    if (res.ok) {
+      firewall = await res.json();
+      firewallShown = [...rulesShown(firewall, "Rules"), ...list("Names for addresses", (firewall.aliases || []).map((a) => el("li", null, a.name, el("span", null, [a.cidr, a.comment].filter(Boolean).join(" · ")))))];
+    } else if (firewall && res.status !== 401) problem = "This can't be read at the moment. It is what was last known.";
+  } catch {
+    if (firewall) problem = "This isn't answered at the moment. It is what was last known.";
+  }
+  notice("firewall-notice", problem);
   draw();
 }
 
@@ -582,6 +665,8 @@ function fill() {
   if (ofCeph) { put(ofCeph); return; }
   const ofAvailability = availabilityDetails(open);
   if (ofAvailability) { put(ofAvailability); return; }
+  const firewallOf = firewallDetails(open);
+  if (firewallOf) { put(firewallOf); return; }
   const ofBackups = backupDetails(open);
   if (ofBackups) { put(ofBackups); return; }
   const ofHardware = hardwareDetails(open);
@@ -591,8 +676,9 @@ function fill() {
   const n = map.nodes.find((x) => `node/${x.name}` === open);
   if (n) {
     const missing = hardware[n.name] && hardware[n.name].missing;
+    readFirewall(open, { node: n.name });
     const more = [...list("Networks", networksOf(n).map((i) => el("li", null, el("b", null, i.name), el("span", { class: i.state }, `${STATES[i.state][0]} ${NETWORK[i.state]}${i.reason ? `: ${i.reason}` : ""}`), el("span", null, networkText(i))))),
-      ...(missing ? [el("p", { class: "empty" }, `? ${missing}`)] : [])];
+      ...(missing ? [el("p", { class: "empty" }, `? ${missing}`)] : []), ...ofFirewall.shown];
     put({ title: n.name, more, usageOf: open, rows: [["Kind", "Proxmox node"], ["State", state(n, ONLINE)], ["Why", n.reason],
       ["CPU", n.cpu.total ? cores(n.cpu) : ""], ["Memory", n.memory.total ? space(n.memory) : ""], ["Running for", n.uptime ? duration(n.uptime) : ""]] });
     return;
@@ -610,7 +696,8 @@ function fill() {
   ];
   if (ours) rows.push(...vmRows(ours.vm, ours.of));
   if (s && !g) readContents(open, node && node.name, s.name);
-  put({ title: (g || s || ours.vm).name || open, rows, more: s && !g ? contents.shown : [], usageOf: g && g.kind !== "template" ? `guest/${g.id}` : null });
+  if (g) readFirewall(open, { guest: g.id });
+  put({ title: (g || s || ours.vm).name || open, rows, more: s && !g ? contents.shown : g ? ofFirewall.shown : [], usageOf: g && g.kind !== "template" ? `guest/${g.id}` : null });
 }
 
 function put({ title, rows, more, usageOf }) {
@@ -769,6 +856,7 @@ async function loop() {
   if (!document.hidden && Date.now() - hardwareAt >= 60000) refreshHardware();
   if (!document.hidden && Date.now() - tasksAt >= 9000) refreshTasks();
   if (!document.hidden && Date.now() - availabilityAt >= 14000) refreshAvailability();
+  if (!document.hidden && Date.now() - firewallAt >= 60000) refreshFirewall();
   if (!document.hidden && Date.now() - backupsAt >= 60000) refreshBackups();
   if (!document.hidden) await refresh();
   setTimeout(loop, 5000);

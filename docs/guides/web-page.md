@@ -30,6 +30,11 @@ asks for these every 10 minutes at most. This needs `Sys.Audit` on the node.
 When Proxmox HA manages VMs or containers, or replication jobs copy their disks to another node, these are there with
 their state and what is wrong. This needs `Sys.Audit` on `/`.
 
+"Firewall" shows whether the cluster's firewall is on, its rules, and the security groups and IP sets that rules can use.
+The details of a node, VM or container show its own firewall. They warn when a VM's firewall is turned on without
+effect, because the cluster's is off or its network cards leave it out, and mark rules that Proxmox skips because of
+a mistake in them. This needs `Sys.Audit` on `/`, on the node for its firewall, and `VM.Audit` for a VM's.
+
 "Backups" shows each backup job of Proxmox with its last and next run. Select one whose last run failed to see which
 guest and why. Below are the guests that no job covers; the operator's own VMs aren't among them, because it replaces
 them instead. This needs `Sys.Audit` on `/`.

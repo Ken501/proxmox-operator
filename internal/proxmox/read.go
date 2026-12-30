@@ -2,7 +2,6 @@ package proxmox
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -72,7 +71,7 @@ func (c *Client) NodeUsage(ctx context.Context, node, timeframe string) ([]Sampl
 
 // GuestUsage is NodeUsage for a VM or container; typ is "qemu" or "lxc". It needs VM.Audit.
 func (c *Client) GuestUsage(ctx context.Context, node, typ string, vmid int64, timeframe string) ([]Sample, error) {
-	return c.usage(ctx, fmt.Sprintf("/nodes/%s/%s/%d", url.PathEscape(node), url.PathEscape(typ), vmid), timeframe)
+	return c.usage(ctx, guestPath(node, typ, vmid), timeframe)
 }
 
 func (c *Client) usage(ctx context.Context, path, timeframe string) ([]Sample, error) {

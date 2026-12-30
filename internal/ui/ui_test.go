@@ -41,8 +41,17 @@ type fakePVE struct {
 	volumesErr    error
 	contentsAsked []string // node and storage of each question
 
-	tasks           []proxmox.Task
-	tasksErr        error
+	tasks    []proxmox.Task
+	tasksErr error
+	// Firewalls, by the path of each.
+	fwOptions                   map[string]proxmox.FirewallOptions
+	fwRules                     map[string][]proxmox.FirewallRule // also by the name of a security group
+	fwGroups, fwSets, fwAliases []proxmox.FirewallName
+	fwEntries                   []proxmox.IPSetEntry
+	fwConfig                    proxmox.VMConfig
+	fwErr                       map[string]error
+	fwAsked                     []string
+	// High availability.
 	ha              []proxmox.HAEntry
 	haErr           error
 	replications    map[string][]proxmox.ReplicationJob // by node
@@ -94,6 +103,40 @@ func (f *fakePVE) StorageContent(_ context.Context, node, storage, content strin
 }
 
 func (f *fakePVE) Tasks(context.Context) ([]proxmox.Task, error) { return f.tasks, f.tasksErr }
+
+func (f *fakePVE) FirewallOptions(_ context.Context, fw string) (proxmox.FirewallOptions, error) {
+	f.fwAsked = append(f.fwAsked, fw)
+	return f.fwOptions[fw], f.fwErr[fw]
+}
+
+func (f *fakePVE) FirewallRules(_ context.Context, fw string) ([]proxmox.FirewallRule, error) {
+	return f.fwRules[fw], f.fwErr[fw+" rules"]
+}
+
+func (f *fakePVE) SecurityGroups(context.Context) ([]proxmox.FirewallName, error) {
+	return f.fwGroups, nil
+}
+
+func (f *fakePVE) SecurityGroupRules(_ context.Context, group string) ([]proxmox.FirewallRule, error) {
+	return f.fwRules[group], nil
+}
+
+func (f *fakePVE) IPSets(context.Context, string) ([]proxmox.FirewallName, error) {
+	return f.fwSets, nil
+}
+
+func (f *fakePVE) IPSet(context.Context, string, string) ([]proxmox.IPSetEntry, error) {
+	return f.fwEntries, nil
+}
+
+func (f *fakePVE) FirewallAliases(context.Context, string) ([]proxmox.FirewallName, error) {
+	return f.fwAliases, nil
+}
+
+func (f *fakePVE) GuestConfig(_ context.Context, node, typ string, id int64) (proxmox.VMConfig, error) {
+	f.fwAsked = append(f.fwAsked, proxmox.GuestFirewall(node, typ, id)+" config")
+	return f.fwConfig, nil
+}
 
 func (f *fakePVE) HAStatus(context.Context) ([]proxmox.HAEntry, error) { return f.ha, f.haErr }
 
