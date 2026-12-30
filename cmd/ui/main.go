@@ -30,10 +30,11 @@ func main() {
 	var port int
 	var probeAddr, pool, scopes, groups string
 	var signIn ui.SignInConfig
-	flag.IntVar(&port, "port", 8082, "Port of the page. Without --oidc-issuer it listens on 127.0.0.1 only, for kubectl port-forward.")
+	flag.IntVar(&port, "port", 8082, "Port of the page. Without --oidc-issuer or --dex-address it listens on 127.0.0.1 only, for kubectl port-forward.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8083", "Address the health probe binds to.")
 	flag.StringVar(&pool, "proxmox-pool", "proxmox-operator", "Proxmox resource pool of the operator, whose VMs are marked.")
 	flag.StringVar(&signIn.Issuer, "oidc-issuer", "", "URL of the OpenID Connect provider that people sign in with. Empty has no sign-in.")
+	flag.StringVar(&signIn.DexAddress, "dex-address", "", "Address of the chart's own Dex in the cluster, for example http://dex:5556, in place of --oidc-issuer. The page passes /dex on to it.")
 	flag.StringVar(&signIn.URL, "url", "", "Address that people open the page at, for example https://proxmox.example.com. Needed for signing in.")
 	flag.StringVar(&signIn.ClientID, "oidc-client-id", "", "Client ID of the page at the provider. The secret is in $OIDC_CLIENT_SECRET.")
 	flag.StringVar(&signIn.CAFile, "oidc-ca-file", "", "PEM file of CAs to trust for the provider, besides the system ones.")
@@ -61,7 +62,7 @@ func main() {
 	// Without sign-in, nothing outside the pod may reach the page.
 	bind := "127.0.0.1"
 	var gate *ui.SignIn
-	if signIn.Issuer != "" {
+	if signIn.Issuer != "" || signIn.DexAddress != "" {
 		signIn.ClientSecret = os.Getenv("OIDC_CLIENT_SECRET")
 		signIn.Scopes = strings.FieldsFunc(scopes, func(r rune) bool { return r == ',' })
 		if err := json.Unmarshal([]byte(groups), &signIn.Groups); err != nil {

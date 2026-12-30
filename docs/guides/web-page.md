@@ -11,8 +11,8 @@ There are two ways to open it:
 
 - **With `kubectl port-forward`,** as set up below. The page then only listens inside its pod, and whoever may use
   port-forward in the operator's namespace can see it.
-- **At an address of its own,** where people [sign in](#let-people-sign-in) with an account they already have. Only
-  members of the groups you choose get in.
+- **At an address of its own,** where people [sign in](sign-in.md): with GitHub, Google, LDAP or others, or with
+  accounts that you create. Only members of the groups you choose get in.
 
 ## 1. Create a token that may only read
 
@@ -68,70 +68,6 @@ kubectl -n proxmox-operator port-forward deploy/proxmox-operator-ui 8082
 Then open <http://localhost:8082>. The Deployment's name begins with the name of your Helm release when that isn't
 `proxmox-operator`. The local port may be another one, such as `9000:8082`, but the address has to be
 `localhost`: the page refuses other names, so that no website can read it through your browser.
-
-## Let people sign in
-
-The page works with any OpenID Connect provider, such as [Dex](https://dexidp.io) or
-[Keycloak](https://www.keycloak.org). You run the provider yourself; the chart doesn't bring one. You also need
-HTTPS for the page's address, usually from an ingress controller.
-
-1. **Register the page at the provider** as a client, with the address to come back to
-   `https://proxmox.example.com/auth/callback`. In Dex:
-
-    ```yaml
-    staticClients:
-      - id: proxmox-page
-        name: Proxmox cluster
-        secretEnv: PROXMOX_PAGE_SECRET
-        redirectURIs:
-          - https://proxmox.example.com/auth/callback
-    ```
-
-2. **Put the client's secret in a Secret** with the key `clientSecret`:
-
-    ```bash
-    kubectl -n proxmox-operator create secret generic proxmox-ui-signin \
-      --from-literal=clientSecret='<the client secret>'
-    ```
-
-3. **Turn it on:**
-
-    ```yaml
-    ui:
-      enabled: true
-      existingSecret: proxmox-ui
-      url: https://proxmox.example.com
-      signIn:
-        enabled: true
-        issuer: https://dex.example.com
-        clientID: proxmox-page
-        existingSecret: proxmox-ui-signin
-        allowedGroups:
-          - my-org:homelab
-      ingress:
-        enabled: true
-        className: nginx
-    ```
-
-Someone who signs in but isn't in one of the groups is refused. A session lasts 8 hours. The groups are read when
-someone signs in, so a person who leaves a group can keep looking until their session ends; restarting the page's pod
-ends all sessions at once. The pod's log says who signed in and who was refused.
-
-The page runs without your provider, but nobody can sign in while it is away. If a CA of your own signed the
-provider's certificate, put it in a ConfigMap and set `ui.signIn.caConfigMap`. If the page is refused with
-`421 Misdirected Request`, something opens it under another address than `ui.url`.
-
-### With GitHub teams
-
-GitHub alone isn't enough, since it is no OpenID Connect provider for this. Dex with its
-[GitHub connector](https://dexidp.io/docs/connectors/github/) is, and gives the teams of an organization as groups:
-the team `homelab` of `my-org` is the group `my-org:homelab`.
-
-### With the Dex of Argo CD
-
-If you have Argo CD with its own Dex, the page can use that. Add the client from step 1 under `staticClients` in the
-`dex.config` of the ConfigMap `argocd-cm`. This adds a client and changes nothing about signing in to Argo CD. The
-issuer is `https://<your Argo CD>/api/dex`.
 
 ## What the states mean
 

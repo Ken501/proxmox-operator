@@ -61,9 +61,9 @@ func (s *Server) Handler() http.Handler {
 	if s.signIn == nil {
 		return onlyLocal(secure(mux))
 	}
-	return secure(s.signIn.protect(mux, func(w http.ResponseWriter, r *http.Request) {
+	return s.signIn.protect(mux, func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, files, "signin.html")
-	}))
+	})
 }
 
 func (s *Server) serveMap(w http.ResponseWriter, r *http.Request) {

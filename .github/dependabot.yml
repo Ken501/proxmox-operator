@@ -26,6 +26,14 @@ updates:
     labels:
       - dependencies
       - release:patch
+  # Dex. Such a pull request also needs `make chart-dependencies`; the checks fail without it.
+  - package-ecosystem: helm
+    directory: /charts/proxmox-operator
+    schedule:
+      interval: monthly
+    labels:
+      - dependencies
+      - release:patch
   # The generator of the documentation website
   - package-ecosystem: pip
     directory: /website

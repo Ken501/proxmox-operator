@@ -1,3 +1,6 @@
+{{- if and .Values.dex.enabled (not (and .Values.ui.enabled .Values.ui.signIn.enabled)) }}
+{{- fail "dex.enabled needs ui.enabled and ui.signIn.enabled: Dex only signs people in to the web page" }}
+{{- end }}
 {{- if .Values.ui.enabled }}
 {{- $secret := required "ui.existingSecret is required: create a Secret with the keys tokenID and tokenSecret of a token that may only read" .Values.ui.existingSecret }}
 {{- if eq $secret .Values.proxmox.existingSecret }}
@@ -9,8 +12,18 @@
 {{- if not (regexMatch "^https://[^/?#@]+$" $url) }}
 {{- fail "ui.url must look like https://proxmox.example.com, without a path: people sign in there" }}
 {{- end }}
-{{- if not (hasPrefix "https://" $signIn.issuer) }}
-{{- fail "ui.signIn.issuer must be the provider's URL, beginning with https://" }}
+{{- if .Values.dex.enabled }}
+{{- if or $signIn.issuer $signIn.clientID }}
+{{- fail "ui.signIn.issuer and clientID are for a provider of your own: leave them empty with dex.enabled" }}
+{{- end }}
+{{- if not (or .Values.dex.config.connectors .Values.dex.config.staticPasswords) }}
+{{- fail "dex.config has no way to sign in: set connectors, or enablePasswordDB and staticPasswords" }}
+{{- end }}
+{{- if and .Values.dex.config.staticPasswords (not .Values.dex.config.enablePasswordDB) }}
+{{- fail "dex.config.staticPasswords needs dex.config.enablePasswordDB: true" }}
+{{- end }}
+{{- else if not (hasPrefix "https://" $signIn.issuer) }}
+{{- fail "ui.signIn.issuer must be the provider's URL, beginning with https://; or set dex.enabled to use the chart's own Dex" }}
 {{- end }}
 {{- if not $signIn.allowedGroups }}
 {{- fail "ui.signIn.allowedGroups is required: the groups that may see the page" }}
@@ -58,8 +71,13 @@ spec:
             - --proxmox-pool={{ .Values.proxmox.pool }}
             {{- if $signIn.enabled }}
             - --url={{ $url }}
+            {{- if .Values.dex.enabled }}
+            - --dex-address=http://{{ .Values.dex.fullnameOverride }}:{{ .Values.dex.service.ports.http.port }}
+            - --oidc-client-id={{ (index .Values.dex.config.staticClients 0).id }}
+            {{- else }}
             - --oidc-issuer={{ $signIn.issuer }}
             - --oidc-client-id={{ required "ui.signIn.clientID is required" $signIn.clientID }}
+            {{- end }}
             - --oidc-scopes={{ join "," $signIn.scopes }}
             - --oidc-groups-claim={{ $signIn.groupsClaim }}
             - {{ printf "--allowed-groups=%s" (toJson $signIn.allowedGroups) | quote }}
@@ -90,7 +108,7 @@ spec:
             - name: OIDC_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ required "ui.signIn.existingSecret is required: create a Secret with the key clientSecret" $signIn.existingSecret }}
+                  name: {{ required "ui.signIn.existingSecret is required: create a Secret with the key clientSecret" ($signIn.existingSecret | default (ternary "proxmox-operator-dex-secrets" "" .Values.dex.enabled)) }}
                   key: clientSecret
             {{- end }}
             - name: PROXMOX_INSECURE_SKIP_VERIFY
@@ -162,6 +180,19 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- if and $signIn.enabled .Values.dex.enabled }}
+---
+# What Dex's configuration takes from the page's.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: proxmox-operator-dex-page
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.uiLabels" . | nindent 4 }}
+data:
+  PAGE_URL: {{ $url | quote }}
+{{- end }}
 {{- if $signIn.enabled }}
 ---
 apiVersion: v1

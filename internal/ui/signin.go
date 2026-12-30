@@ -40,8 +40,11 @@ const (
 type SignInConfig struct {
 	// URL is where people open the page, for example https://proxmox.example.com.
 	URL string
-	// Issuer is the provider's URL.
-	Issuer       string
+	// Issuer is the provider's URL. It is empty with DexAddress.
+	Issuer string
+	// DexAddress is where the Dex of the chart is inside the cluster, for example
+	// http://dex:5556. People reach it through the page, under dexPath.
+	DexAddress   string
 	ClientID     string
 	ClientSecret string
 	// Scopes are asked for besides openid.
@@ -59,8 +62,11 @@ type SignIn struct {
 	cfg  SignInConfig
 	host string
 	http *http.Client
-	log  logr.Logger
-	now  func() time.Time
+	// dex and dexTransport are nil without DexAddress.
+	dex          *url.URL
+	dexTransport http.RoundTripper
+	log          logr.Logger
+	now          func() time.Time
 
 	mu       sync.Mutex
 	provider *oidc.Provider
@@ -73,6 +79,16 @@ func NewSignIn(cfg SignInConfig, log logr.Logger) (*SignIn, error) {
 	u, err := url.Parse(cfg.URL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return nil, errors.New("the URL of the page must look like https://proxmox.example.com, without a path")
+	}
+	var dex *url.URL
+	if cfg.DexAddress != "" {
+		if cfg.Issuer != "" {
+			return nil, errors.New("an issuer and the address of Dex exclude each other")
+		}
+		if dex, err = url.Parse(cfg.DexAddress); err != nil || dex.Host == "" || (dex.Scheme != "http" && dex.Scheme != "https") || dex.Path != "" {
+			return nil, errors.New("the address of Dex must look like http://dex:5556")
+		}
+		cfg.Issuer = "https://" + u.Host + dexPath
 	}
 	if i, err := url.Parse(cfg.Issuer); err != nil || i.Scheme != "https" || i.Host == "" {
 		return nil, errors.New("the issuer must be a URL that starts with https://")
@@ -100,10 +116,15 @@ func NewSignIn(cfg SignInConfig, log logr.Logger) (*SignIn, error) {
 		}
 		transport.TLSClientConfig.RootCAs = pool
 	}
-	return &SignIn{
+	s := &SignIn{
 		cfg: cfg, host: u.Host, log: log, now: time.Now, sessions: map[[sha256.Size]byte]time.Time{},
-		http: &http.Client{Transport: transport, Timeout: 10 * time.Second},
-	}, nil
+		http: &http.Client{Transport: transport, Timeout: 10 * time.Second}, dex: dex,
+	}
+	if dex != nil {
+		s.dexTransport = transport
+		s.http.Transport = dexTransport{host: u.Host, dex: dex, next: transport}
+	}
+	return s, nil
 }
 
 // protect lets requests through to next when they have a session. People without one get
@@ -132,7 +153,15 @@ func (s *SignIn) protect(next http.Handler, signInPage http.HandlerFunc) http.Ha
 		}
 		next.ServeHTTP(w, r)
 	})
-	return s.onlyOwnHost(http.NewCrossOriginProtection().Handler(mux))
+	page := secure(http.NewCrossOriginProtection().Handler(mux))
+	if s.dex == nil {
+		return s.onlyOwnHost(page)
+	}
+	// Dex has pages of its own, and some providers send people back to it with a form.
+	all := http.NewServeMux()
+	all.Handle(dexPath+"/", s.dexProxy())
+	all.Handle("/", page)
+	return s.onlyOwnHost(all)
 }
 
 func (s *SignIn) onlyOwnHost(next http.Handler) http.Handler {

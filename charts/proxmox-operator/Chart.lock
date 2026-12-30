@@ -1,0 +1,6 @@
+dependencies:
+- name: dex
+  repository: https://charts.dexidp.io
+  version: 0.26.0
+digest: sha256:da3d5017b8a2e070d2002390b478cd664a3207ba08be4843e991ac6d363d473c
+generated: "2026-12-30T13:04:34.5642433-05:00"

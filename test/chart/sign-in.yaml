@@ -1,0 +1,19 @@
+# Values with the web page and Dex, for the tests of the chart.
+proxmox:
+  url: https://pve.example.com:8006
+  existingSecret: proxmox-credentials
+ui:
+  enabled: true
+  existingSecret: proxmox-ui
+  url: https://proxmox.example.com
+  signIn:
+    enabled: true
+    allowedGroups: [admins]
+  ingress:
+    enabled: true
+dex:
+  enabled: true
+  config:
+    enablePasswordDB: true
+    staticPasswords:
+      - {email: alex@example.com, username: alex, userID: alex, groups: [admins], hashFromEnv: ALEX_HASH}

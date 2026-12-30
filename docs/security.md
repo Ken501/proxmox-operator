@@ -229,7 +229,9 @@ someone who may use `port-forward` in the operator's namespace can open it. It r
 
 With sign-in it is reached over the network, and shows nothing about the cluster without a session. Sessions come
 from an OpenID Connect provider, with PKCE, for members of the groups you list; an empty list is refused. They last
-8 hours and are kept in the pod's memory. The chart creates no Ingress without sign-in. The connection between the
+8 hours and are kept in the pod's memory. The chart's optional Dex runs with the same limits as the operator's pod, gets no
+rights in Kubernetes, and is only reached through the page, which limits how fast passwords can be guessed. The
+chart creates no Ingress without sign-in. The connection between the
 ingress controller and the pod isn't encrypted by the page.
 
 Its pod gets no Kubernetes token, and a Proxmox token of its own; the chart refuses the

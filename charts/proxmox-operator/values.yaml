@@ -336,6 +336,8 @@ networkPolicy:
   extraEgress: []
   # -- More rules for the Jobs, for example when a playbook asks another server for something.
   extraJobEgress: []
+  # -- More rules for Dex, for example to reach an LDAP server on port 636. HTTPS is allowed.
+  extraDexEgress: []
   # -- More rules for the web page, for example when its sign-in provider needs another port.
   extraUIEgress: []
 
@@ -350,15 +352,18 @@ ui:
   # https, without a path. Needed for signIn.
   url: ""
   signIn:
-    # -- Let people sign in with an OpenID Connect provider, such as Dex or Keycloak. The page
-    # is then reached over the network, through a Service.
+    # -- Let people sign in: with dex.enabled through the Dex that this chart brings, or with
+    # another OpenID Connect provider of yours. The page is then reached over the network,
+    # through a Service.
     enabled: false
-    # -- URL of the provider, as its discovery document has it. It must be https.
+    # -- URL of your provider, as its discovery document has it. It must be https. Leave it
+    # empty with dex.enabled.
     issuer: ""
-    # -- Client ID of the page at the provider. Register <ui.url>/auth/callback as the address
+    # -- Client ID of the page at your provider. Leave it empty with dex.enabled. Register <ui.url>/auth/callback as the address
     # that the provider sends people back to.
     clientID: ""
-    # -- Secret with the key clientSecret, the client's secret.
+    # -- Secret with the key clientSecret, the client's secret. With dex.enabled, empty means the
+    # Secret proxmox-operator-dex-secrets, which Dex reads too.
     existingSecret: ""
     # -- Groups that may see the page. Being in one is enough; everyone else is refused. With
     # Dex and GitHub, a team is my-org:my-team.
@@ -385,6 +390,96 @@ ui:
       memory: 32Mi
     limits:
       memory: 128Mi
+
+# Dex, which signs people in to the web page: its own official chart. These are the settings
+# that matter here; https://github.com/dexidp/helm-charts lists all.
+dex:
+  # -- Deploy Dex for the web page. Needs ui.enabled, ui.url and ui.signIn.enabled. When it is
+  # off, nothing of Dex is deployed.
+  enabled: false
+  # -- Name of its Deployment and Service. The page finds it there.
+  fullnameOverride: proxmox-operator-dex
+  # Dex's configuration, as in https://dexidp.io/docs/. Don't put secrets here: write
+  # $NAME in a connector, or hashFromEnv for a password, and put NAME in the Secret
+  # proxmox-operator-dex-secrets. $PAGE_URL is ui.url.
+  config:
+    # -- Address of Dex, under the page's own. Leave it.
+    issuer: '{{ .Env.PAGE_URL }}/dex'
+    # -- Where Dex keeps its state. In memory is enough: the page has its own sessions.
+    storage:
+      type: memory
+    # -- Services that people sign in with, such as GitHub, Google or LDAP.
+    # docs/guides/web-page.md has an example of each.
+    connectors: []
+    # -- Allow accounts with a password, from staticPasswords.
+    enablePasswordDB: false
+    # -- Accounts with a password: a list with email, username, userID, groups, and hashFromEnv,
+    # the name of the key in the Secret that has the password's bcrypt hash.
+    staticPasswords: []
+    # The page itself. Leave these.
+    staticClients:
+      - id: proxmox-page
+        name: Proxmox cluster
+        secretEnv: clientSecret
+        redirectURIs:
+          - '{{ .Env.PAGE_URL }}/auth/callback'
+    frontend:
+      # -- Title of the page where people sign in.
+      issuer: Proxmox cluster
+    oauth2:
+      grantTypes: [authorization_code]
+      responseTypes: [code]
+      skipApprovalScreen: true
+  # -- Where Dex reads $NAMEs from. The chart creates the ConfigMap; you create the Secret, with
+  # clientSecret and whatever the configuration names.
+  envFrom:
+    - configMapRef:
+        name: proxmox-operator-dex-page
+    - secretRef:
+        name: proxmox-operator-dex-secrets
+  # Dex needs nothing from Kubernetes.
+  rbac:
+    create: false
+    createClusterScoped: false
+  # The same limits as the operator's pod, which the restricted Pod Security Standard asks for.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+    runAsGroup: 1001
+    fsGroup: 1001
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    privileged: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+  volumes:
+    - name: tmp
+      emptyDir:
+        sizeLimit: 16Mi
+  volumeMounts:
+    - name: tmp
+      mountPath: /tmp
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  # Not on nodes that the operator may remove.
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: pvekit.dev/vmnodepool
+                operator: DoesNotExist
+  tolerations:
+    - key: node-role.kubernetes.io/control-plane
+      operator: Exists
+      effect: NoSchedule
 
 # For Prometheus, Grafana Alloy and Grafana. docs/operations.md lists the metrics.
 metrics:

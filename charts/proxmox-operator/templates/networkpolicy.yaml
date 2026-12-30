@@ -141,7 +141,7 @@ spec:
         - port: {{ . }}
           protocol: TCP
         {{- end }}
-    {{- if .Values.ui.signIn.enabled }}
+    {{- if and .Values.ui.signIn.enabled (not .Values.dex.enabled) }}
     # The provider has no fixed addresses. Its Service may lead to another port than its URL.
     - ports:
         {{- range uniq (list "443" (regexFind ":[0-9]+$" (urlParse .Values.ui.signIn.issuer).host | trimPrefix ":" | default "443")) }}
@@ -149,8 +149,54 @@ spec:
           protocol: TCP
         {{- end }}
     {{- end }}
+    {{- if .Values.dex.enabled }}
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: dex, app.kubernetes.io/instance: {{ .Release.Name }}}
+      ports:
+        - port: 5556
+          protocol: TCP
+    {{- end }}
     {{- with $np.extraUIEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
+{{- if .Values.dex.enabled }}
+---
+# Dex: only the web page may connect, besides the health probe. It reaches DNS, and services
+# that people sign in with over HTTPS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "proxmox-operator.uiName" . }}-dex
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.uiLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: dex, app.kubernetes.io/instance: {{ .Release.Name }}}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "proxmox-operator.uiSelectorLabels" . | nindent 14 }}
+      ports:
+        - port: 5556
+          protocol: TCP
+    - ports:
+        - port: 5558
+          protocol: TCP
+  egress:
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+        - port: 443
+          protocol: TCP
+    {{- with $np.extraDexEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
 {{- end }}
 {{- end }}

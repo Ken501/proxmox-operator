@@ -96,8 +96,14 @@ docker-build: ## Build the image.
 .PHONY: helm-lint
 helm-lint: ## Lint and render the Helm chart.
 	helm lint $(CHART) --strict
+	@helm dependency list $(CHART) | awk 'NR > 1 && NF && $$NF != "ok" { print; bad = 1 } END { exit bad }' || { echo "The archives in $(CHART)/charts don't match Chart.yaml: run 'make chart-dependencies' and commit the result."; exit 1; }
+	helm template proxmox-operator $(CHART) --namespace proxmox-operator -f test/chart/sign-in.yaml > /dev/null
 	helm template proxmox-operator $(CHART) --namespace proxmox-operator --set proxmox.url=https://pve.example.com:8006 --set proxmox.existingSecret=proxmox-credentials > /dev/null
 	helm template proxmox-operator $(CHART) --namespace proxmox-operator --set proxmox.url=https://pve.example.com:8006 --set proxmox.existingSecret=proxmox-credentials --set metrics.serviceMonitor.enabled=true --set metrics.dashboard.enabled=true --set metrics.prometheusRule.enabled=true > /dev/null
+
+.PHONY: chart-dependencies
+chart-dependencies: ## Fetch the versions of the subcharts in Chart.yaml into the chart.
+	HELM_REPOSITORY_CONFIG=$$(mktemp -u) helm dependency update $(CHART)
 
 ##@ Tools
 
