@@ -33,7 +33,7 @@ func TestPackages(t *testing.T) {
 		own, operator    *v1alpha1.KubernetesPackages
 		wantURL, wantKey string
 	}{
-		"default":     {wantURL: "https://pkgs.k8s.io/core:/stable:/v1.36/deb"},
+		"default":     {wantURL: "https://pkgs.k8s.io/core:/stable:/v1.36/{type}"},
 		"operator":    {operator: from("https://a.example.com/{minor}/deb/", " "+testPackagesKey), wantURL: "https://a.example.com/v1.36/deb", wantKey: testPackagesKey + "\n"},
 		"host config": {own: from("https://b.example.com/fixed", ""), operator: from("https://a.example.com", testPackagesKey), wantURL: "https://b.example.com/fixed"},
 	} {
@@ -48,6 +48,8 @@ func TestParsePackages(t *testing.T) {
 	for name, tt := range map[string]struct{ url, key, wantErr string }{
 		"none":      {},
 		"https":     {url: "https://mirror.example.com:8443/k8s/{minor}/deb/"},
+		"type":      {url: "https://mirror.example.com/{minor}/{type}"},
+		"unknown":   {url: "https://mirror.example.com/{minor}/{arch}", wantErr: "isn't the http(s) URL"},
 		"http":      {url: "http://192.0.2.1/v1.36", key: testPackagesKey},
 		"no key":    {url: "http://192.0.2.1/v1.36", wantErr: "needs the key"},
 		"only key":  {key: testPackagesKey, wantErr: "needs a url"},

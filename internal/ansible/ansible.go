@@ -73,7 +73,7 @@ type Join struct {
 	APIServerEndpoint     string
 	Token                 string
 	CACertHashes          []string
-	PackagesURL           string // the apt repository of Kubernetes
+	PackagesURL           string // the package repository of Kubernetes; {type} is deb or rpm
 	PackagesKey           string // its public key; empty for the one it has
 	ProxyURL              string // with its login; empty for none
 	NoProxy               []string
@@ -249,17 +249,17 @@ func joinVariables(j Join) map[string]any {
 		registration["ignorePreflightErrors"] = j.IgnorePreflightErrors
 	}
 	return map[string]any{
-		"pvekit_install_packages": j.InstallPackages,
-		"pvekit_packages_url":     j.PackagesURL,
-		"pvekit_packages_key":     j.PackagesKey,
-		"pvekit_proxy":            j.ProxyURL,
-		"pvekit_no_proxy":         strings.Join(j.NoProxy, ","),
-		"pvekit_apt_direct":       aptDirect(j.NoProxy),
-		"pvekit_pause":            j.PauseImage,
-		"pvekit_mirrors":          mirrorFiles(j.Mirrors),
-		"pvekit_containerd":       []string{pinned("containerd", j.ContainerdVersion), "ca-certificates", "gpg"},
-		"pvekit_kubernetes":       []string{pinned("kubeadm", j.KubernetesVersion), pinned("kubelet", j.KubernetesVersion)},
-		"pvekit_node_labels":      j.Labels,
+		"pvekit_install_packages":   j.InstallPackages,
+		"pvekit_packages_url":       j.PackagesURL,
+		"pvekit_packages_key":       j.PackagesKey,
+		"pvekit_proxy":              j.ProxyURL,
+		"pvekit_no_proxy":           strings.Join(j.NoProxy, ","),
+		"pvekit_apt_direct":         aptDirect(j.NoProxy),
+		"pvekit_pause":              j.PauseImage,
+		"pvekit_mirrors":            mirrorFiles(j.Mirrors),
+		"pvekit_containerd_version": j.ContainerdVersion,
+		"pvekit_kubernetes_version": j.KubernetesVersion,
+		"pvekit_node_labels":        j.Labels,
 		"pvekit_join": map[string]any{
 			"apiVersion": "kubeadm.k8s.io/v1beta4",
 			"kind":       "JoinConfiguration",
@@ -271,15 +271,6 @@ func joinVariables(j Join) map[string]any {
 			"nodeRegistration": registration,
 		},
 	}
-}
-
-// pinned is what apt installs for a version of a package, which the distribution adds its own
-// revision to, or for the newest one.
-func pinned(name, version string) string {
-	if version == "" {
-		return name
-	}
-	return name + "=" + version + "-*"
 }
 
 func addEmbedded(out map[string][]byte, name string) error {

@@ -467,8 +467,8 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `apiServerEndpoint` _string_ | APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.<br />When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`<br />namespace, which kubeadm creates. |  | Pattern: `^[^:/\s]+:[0-9]\{1,5\}$` <br />Optional: \{\} <br /> |
-| `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io or KubernetesPackages. It supports Debian and Ubuntu. Set it to false when the image or a<br />playbook already provides them. | true | Optional: \{\} <br /> |
-| `versions` _[NodeVersions](#nodeversions)_ | Versions are what InstallPackages installs. When unset, hosts get the newest patch of<br />the cluster's minor version, and the distribution's containerd. Hosts that joined<br />already keep theirs. |  | Optional: \{\} <br /> |
+| `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, and Rocky Linux and AlmaLinux<br />9 and 10. Set it to false when the image or a playbook already provides them. | true | Optional: \{\} <br /> |
+| `versions` _[NodeVersions](#nodeversions)_ | Versions are what InstallPackages installs. When unset, hosts get the newest patch of<br />the cluster's minor version, and the newest containerd of its package sources. Hosts that joined<br />already keep theirs. |  | Optional: \{\} <br /> |
 | `kubernetesPackages` _[KubernetesPackages](#kubernetespackages)_ | KubernetesPackages is where InstallPackages gets kubeadm and kubelet from. The default<br />is the operator's, which is pkgs.k8s.io if nothing else was configured. |  | Optional: \{\} <br /> |
 | `proxy` _[Proxy](#proxy)_ | Proxy is the HTTP proxy through which InstallPackages downloads packages, and<br />containerd pulls images. The default is the operator's, which is none if nothing else was<br />configured. Hosts always reach the API server directly. |  | Optional: \{\} <br /> |
 | `images` _[ImageSources](#imagesources)_ | Images is where containerd gets images from, when InstallPackages installs it. The default is<br />the operator's, which is the registries in the images' names if nothing else was configured. |  | Optional: \{\} <br /> |
@@ -515,7 +515,7 @@ _Appears in:_
 
 
 
-KubernetesPackages is an apt repository with the packages of Kubernetes.
+KubernetesPackages is an apt or dnf repository with the packages of Kubernetes.
 
 
 
@@ -524,8 +524,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `url` _string_ | URL of the repository, for example `https://mirror.example.com/kubernetes/\{minor\}/deb`.<br />`\{minor\}` stands for the cluster's minor version, such as `v1.36`. The hosts must<br />trust the server's certificate. |  | MaxLength: 500 <br />Pattern: `^https?://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?(/([a-zA-Z0-9._~:%+=-]\|\\{minor\\})*)*$` <br /> |
-| `key` _string_ | Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts<br />get it from `Release.key` in the repository and trust it. |  | MaxLength: 50000 <br />Pattern: `^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----` <br />Optional: \{\} <br /> |
+| `url` _string_ | URL of the repository, for example `https://mirror.example.com/kubernetes/\{minor\}/deb`.<br />`\{minor\}` stands for the cluster's minor version, such as `v1.36`, and `\{type\}` for `deb` or<br />`rpm`, whichever the host uses. The hosts must trust the server's certificate. |  | MaxLength: 500 <br />Pattern: `^https?://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?(/([a-zA-Z0-9._~:%+=-]\|\\{minor\\}\|\\{type\\})*)*$` <br /> |
+| `key` _string_ | Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts<br />get it from the repository and trust it: `Release.key`, or `repodata/repomd.xml.key` for dnf. |  | MaxLength: 50000 <br />Pattern: `^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----` <br />Optional: \{\} <br /> |
 
 
 #### KubernetesVersions
@@ -616,7 +616,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `kubernetes` _string_ | Kubernetes is the version of kubeadm and kubelet, for example `1.36.4`. Its minor<br />version must be the cluster's. `Cluster` is the API server's own version. `Latest` is the<br />newest patch version of the cluster's minor version; the operator must be allowed to<br />look for it. |  | Pattern: `^(Cluster\|Latest\|[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\})$` <br />Optional: \{\} <br /> |
 | `minAge` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#duration-v1-meta)_ | MinAge is how long the operator must have known a version before `Latest` takes it, in<br />case it has a problem. The default is 168h, a week. |  | Optional: \{\} <br /> |
-| `containerd` _string_ | Containerd is the version of containerd, for example `2.2.1`. The host's distribution<br />must have it. |  | Pattern: `^[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}$` <br />Optional: \{\} <br /> |
+| `containerd` _string_ | Containerd is the version of containerd, for example `2.2.1`. The host's package sources<br />must have it. |  | Pattern: `^[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}$` <br />Optional: \{\} <br /> |
 
 
 #### NodeWeight
