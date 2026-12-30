@@ -240,8 +240,8 @@ type KubeadmJoin struct {
 
 	// InstallPackages prepares the host first: swap off, kernel modules and sysctls,
 	// containerd, and kubeadm and kubelet of the cluster's minor version from
-	// pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, and Rocky Linux and AlmaLinux
-	// 9 and 10. Set it to false when the image or a playbook already provides them.
+	// pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, Rocky Linux and AlmaLinux
+	// 9 and 10, Fedora 44 and 45, and openSUSE Leap 16.1. Set it to false when the image or a playbook already provides them.
 	// +kubebuilder:default=true
 	// +optional
 	InstallPackages *bool `json:"installPackages,omitempty"`
@@ -353,7 +353,7 @@ type RKE2Join struct {
 	Labels map[string]string `json:"labels,omitempty"`
 }
 
-// KubernetesPackages is an apt or dnf repository with the packages of Kubernetes.
+// KubernetesPackages is an apt, dnf or zypper repository with the packages of Kubernetes.
 // +kubebuilder:validation:XValidation:rule="self.url.startsWith('https://') || has(self.key)",message="a url without https needs the key"
 type KubernetesPackages struct {
 	// URL of the repository, for example `https://mirror.example.com/kubernetes/{minor}/deb`.
@@ -364,7 +364,7 @@ type KubernetesPackages struct {
 	URL string `json:"url"`
 
 	// Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts
-	// get it from the repository and trust it: `Release.key`, or `repodata/repomd.xml.key` for dnf.
+	// get it from the repository and trust it: `Release.key`, or `repodata/repomd.xml.key` for the others.
 	// +kubebuilder:validation:Pattern=`^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----`
 	// +kubebuilder:validation:MaxLength=50000
 	// +optional

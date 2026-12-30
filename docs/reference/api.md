@@ -493,7 +493,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `apiServerEndpoint` _string_ | APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.<br />When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`<br />namespace, which kubeadm creates. |  | Pattern: `^[^:/\s]+:[0-9]\{1,5\}$` <br />Optional: \{\} <br /> |
-| `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, and Rocky Linux and AlmaLinux<br />9 and 10. Set it to false when the image or a playbook already provides them. | true | Optional: \{\} <br /> |
+| `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, Rocky Linux and AlmaLinux<br />9 and 10, Fedora 44 and 45, and openSUSE Leap 16.1. Set it to false when the image or a playbook already provides them. | true | Optional: \{\} <br /> |
 | `versions` _[NodeVersions](#nodeversions)_ | Versions are what InstallPackages installs. When unset, hosts get the newest patch of<br />the cluster's minor version, and the newest containerd of its package sources. Hosts that joined<br />already keep theirs. |  | Optional: \{\} <br /> |
 | `kubernetesPackages` _[KubernetesPackages](#kubernetespackages)_ | KubernetesPackages is where InstallPackages gets kubeadm and kubelet from. The default<br />is the operator's, which is pkgs.k8s.io if nothing else was configured. |  | Optional: \{\} <br /> |
 | `proxy` _[Proxy](#proxy)_ | Proxy is the HTTP proxy through which InstallPackages downloads packages, and<br />containerd pulls images. The default is the operator's, which is none if nothing else was<br />configured. Hosts always reach the API server directly. |  | Optional: \{\} <br /> |
@@ -541,7 +541,7 @@ _Appears in:_
 
 
 
-KubernetesPackages is an apt or dnf repository with the packages of Kubernetes.
+KubernetesPackages is an apt, dnf or zypper repository with the packages of Kubernetes.
 
 
 
@@ -551,7 +551,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `url` _string_ | URL of the repository, for example `https://mirror.example.com/kubernetes/\{minor\}/deb`.<br />`\{minor\}` stands for the cluster's minor version, such as `v1.36`, and `\{type\}` for `deb` or<br />`rpm`, whichever the host uses. The hosts must trust the server's certificate. |  | MaxLength: 500 <br />Pattern: `^https?://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?(/([a-zA-Z0-9._~:%+=-]\|\\{minor\\}\|\\{type\\})*)*$` <br /> |
-| `key` _string_ | Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts<br />get it from the repository and trust it: `Release.key`, or `repodata/repomd.xml.key` for dnf. |  | MaxLength: 50000 <br />Pattern: `^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----` <br />Optional: \{\} <br /> |
+| `key` _string_ | Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts<br />get it from the repository and trust it: `Release.key`, or `repodata/repomd.xml.key` for the others. |  | MaxLength: 50000 <br />Pattern: `^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----` <br />Optional: \{\} <br /> |
 
 
 #### KubernetesVersions

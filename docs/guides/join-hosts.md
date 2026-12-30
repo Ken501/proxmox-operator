@@ -14,7 +14,7 @@ You need:
   `kubectl -n kube-public get configmap cluster-info`;
 - the operator [installed](../getting-started/installation.md) in the namespace
   `proxmox-operator`;
-- one or more machines running **Debian, Ubuntu, Rocky Linux or AlmaLinux** ([details](../concepts/hostconfig.md#distributions)),
+- one or more machines running **Debian, Ubuntu, Rocky Linux, AlmaLinux, Fedora or openSUSE Leap** ([details](../concepts/hostconfig.md#distributions)),
   with Python 3 and an SSH server. For
   other systems, see [Other distributions](#other-distributions);
 - on each machine, a user with **passwordless sudo** whose `authorized_keys` you can edit;
@@ -142,7 +142,7 @@ disturb the pods running there.
 
 ## Other distributions
 
-`installPackages` supports [Debian, Ubuntu, Rocky Linux and AlmaLinux](../concepts/hostconfig.md#distributions). For others, set it to `false` and
+`installPackages` supports [Debian, Ubuntu, Rocky Linux, AlmaLinux, Fedora and openSUSE Leap](../concepts/hostconfig.md#distributions). For others, set it to `false` and
 install containerd (with the systemd cgroup driver), kubeadm and kubelet in the image or a
 playbook. Their minor version must not be newer than the control plane's.
 
