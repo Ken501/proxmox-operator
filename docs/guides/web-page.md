@@ -83,7 +83,7 @@ Then open <http://localhost:8082>. The Deployment's name begins with the name of
 |---|---|
 | running, online, available | all is well |
 | in progress, creating, joining… | Proxmox or the operator works on it |
-| warning | it runs, but needs a look: for example its Kubernetes node isn't Ready, or a HostConfig failed on it |
+| warning | it runs, but needs a look: for example its Kubernetes node isn't Ready, five minutes or more after it joined, or a HostConfig failed on it |
 | ready, configured | the VM, VMNodePool or HostConfig is as it should be |
 | filling up, almost full | a storage has 85%, or 95%, in use |
 | failed, offline | the cluster doesn't reach the node, or Proxmox HA gave up on the VM |
