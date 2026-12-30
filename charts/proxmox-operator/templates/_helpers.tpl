@@ -31,3 +31,17 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{/* The Secrets of the webhooks, as a JSON list. HostConfigs can't use them. */}}
+{{- define "proxmox-operator.webhookSecrets" -}}
+{{- $secrets := list }}
+{{- with .Values.notifications }}
+{{- if .enabled }}
+{{- $secrets = append $secrets .existingSecret }}
+{{- range .webhooks }}
+{{- $secrets = append $secrets .existingSecret }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $secrets | compact | uniq | toJson }}
+{{- end }}

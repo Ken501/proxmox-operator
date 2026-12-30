@@ -78,7 +78,7 @@ The operator serves Prometheus metrics on the port `metrics` of its Service. Its
 | `proxmox_operator_hosts{hostconfig,state}` | a HostConfig's hosts by state |
 | `proxmox_operator_host_runs_total{hostconfig,result}` | hosts configured, by result: `ok`, `failed`, `unreachable`, or `none` when the run left no result |
 | `proxmox_operator_proxmox_request_duration_seconds{method,code}` | histogram: Proxmox requests; `code` is `none` without an answer |
-| `proxmox_operator_notifications_total{result}` | notifications to the webhook: `sent`, `failed`, or `dropped` when too many were waiting |
+| `proxmox_operator_notifications_total{webhook, result}` | notifications to a webhook: `sent`, `failed`, or `dropped` when too many were waiting. `webhook` is its name, or `default` |
 | `proxmox_operator_build_info{version}` | always 1 |
 
 With more than one replica, only the leader reports the resources. The operator also serves
@@ -169,6 +169,33 @@ an hour, and an object gets at most five different ones for the same reason in t
 slow or failing webhook never holds up the operator: it tries a message up to four times, then
 logs an error. After a changed Secret, restart the operator:
 `kubectl -n proxmox-operator rollout restart deployment proxmox-operator`.
+
+#### More than one webhook
+
+`webhooks` sends notifications to more places, for example failures to a channel that people watch and everything to
+another one:
+
+```yaml
+notifications:
+  enabled: true
+  type: slack
+  existingSecret: notifications
+  webhooks:
+    - name: everything
+      type: slack
+      existingSecret: notifications-all
+      events: all
+    - name: own-program
+      type: json
+      existingSecret: notifications-program
+```
+
+Each needs a `name` and a Secret like the one above, which has its URL under `webhookURL`. `type`, `events` and `format` mean the same as
+above; without them, it is Discord, `failures` and the default format, whatever the first webhook has. You can also
+leave out the first one and have only a list.
+
+Each webhook has a queue of its own, so a slow or broken one doesn't hold up the others. Its name is in the
+operator's log and in the metric `proxmox_operator_notifications_total`.
 
 #### Plain JSON
 

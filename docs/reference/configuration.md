@@ -44,9 +44,10 @@ would change it. To see those of a published version:
 | `logFormat` | `json` | `json`, or `console` for people reading it directly |
 | `notifications.enabled` | `false` | send notifications to a webhook of a chat service or a program of yours; see [Notifications](../operations.md#notifications) |
 | `notifications.type` | `discord` | the service: `discord`, `slack`, or `json` for [a program of yours](../operations.md#plain-json) |
-| `notifications.existingSecret` | `""` | required when enabled: Secret in the release namespace whose key `webhookURL` has the webhook's URL |
+| `notifications.existingSecret` | `""` | required when enabled, unless there are `webhooks`: Secret in the release namespace whose key `webhookURL` has the webhook's URL |
 | `notifications.events` | `failures` | `failures`, or `all` to also hear about normal events |
 | `notifications.format` | empty | how the messages look: `username`, `avatarURL`, `content`, `title` and `message`; see [Your own format](../operations.md#your-own-format) |
+| `notifications.webhooks` | `[]` | [more places](../operations.md#more-than-one-webhook) to send notifications to, each with a `name`, `existingSecret`, `type`, `events` and `format` |
 | `replicaCount` | `2` | operator replicas: one is active, the others wait; see [High availability](../operations.md#high-availability) |
 | `podDisruptionBudget.enabled` | `true` | with more than one replica, let node drains stop only one at a time |
 | `image.repository` | `ghcr.io/ken501/proxmox-operator` | the operator's image |
@@ -131,6 +132,7 @@ nodeSelector:
 | `--notifications-type` | `discord` | see `notifications.type` |
 | `--notifications-events` | `failures` | see `notifications.events` |
 | `--notifications-format` | `{}` | see `notifications.format`, as a JSON object |
+| `--notifications-webhooks` | `[]` | see `notifications.webhooks`, as a JSON list without `existingSecret` |
 | `--namespace` | `$POD_NAMESPACE` | the operator's namespace, where HostConfigs run |
 | `--zap-log-level` | `info` | `error`, `info`, `debug` or `2` for `trace` |
 | `--zap-encoder` | `json` | see `logFormat` |
@@ -141,7 +143,8 @@ nodeSelector:
 | Variable | Meaning |
 |---|---|
 | `POD_NAMESPACE` | the operator's namespace; the chart sets it |
-| `NOTIFICATIONS_WEBHOOK_URL` | the webhook, a secret; empty sends no notifications |
+| `NOTIFICATIONS_WEBHOOK_URL` | the webhook, a secret; empty sends no notifications to it |
+| `NOTIFICATIONS_WEBHOOK_URL_0`, `_1`, … | the webhooks of `--notifications-webhooks`, in the same order |
 | `PROXMOX_URL` | API URL |
 | `PROXMOX_TOKEN_ID` | token ID, `user@realm!token` |
 | `PROXMOX_TOKEN_SECRET` | token secret |

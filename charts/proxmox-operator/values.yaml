@@ -193,12 +193,12 @@ logFormat: json
 
 # Messages to a chat service or a program of yours, for example when a VM can't be created.
 notifications:
-  # -- Send them. It needs existingSecret.
+  # -- Send them. It needs existingSecret or webhooks.
   enabled: false
   # -- Which service the webhook belongs to: discord, slack, or json for one that takes plain JSON,
   # such as n8n or a program of yours. docs/operations.md has the fields it gets.
   type: discord
-  # -- Required when enabled. Name of a Secret in the release namespace whose key `webhookURL`
+  # -- Required when enabled, unless there are webhooks below. Name of a Secret in the release namespace whose key `webhookURL`
   # has the webhook's URL. The chart never creates it: whoever has the URL can post messages.
   existingSecret: ""
   # -- failures sends only what went wrong. all also sends what went well, such as a VM that is
@@ -217,6 +217,10 @@ notifications:
     title: ""
     # -- Go template for its text, with the same fields.
     message: ""
+  # -- More places to send them to, next to the one above or instead of it. Each has a name of its own, an
+  # existingSecret, and optionally type, events and format, which mean the same as above, for example
+  # [{name: everything, existingSecret: notifications-all, type: slack, events: all}].
+  webhooks: []
 
 # The operator's identity in Kubernetes, which its permissions are granted to.
 serviceAccount:

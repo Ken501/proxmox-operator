@@ -35,8 +35,8 @@ var (
 	}, []string{"hostconfig", "result"})
 	notifications = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "proxmox_operator_notifications_total",
-		Help: "Notifications to the webhook, by result: sent, failed or dropped.",
-	}, []string{"result"})
+		Help: "Notifications by webhook and result: sent, failed or dropped.",
+	}, []string{"webhook", "result"})
 	proxmoxRequests = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "proxmox_operator_proxmox_request_duration_seconds",
 		Help:    "Duration of Proxmox VE API requests, by method and HTTP status code; the code is \"none\" without an answer.",
@@ -54,8 +54,8 @@ func ObserveProxmoxRequest(method string, status int, d time.Duration) {
 }
 
 // ObserveNotifications counts notifications in the metrics.
-func ObserveNotifications(result string, n int) {
-	notifications.WithLabelValues(result).Add(float64(n))
+func ObserveNotifications(webhook, result string, n int) {
+	notifications.WithLabelValues(webhook, result).Add(float64(n))
 }
 
 // RegisterMetrics registers the operator's own metrics. elected is closed once this
