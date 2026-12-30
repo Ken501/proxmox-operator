@@ -51,6 +51,11 @@ type fakePVE struct {
 	fwConfig                    proxmox.VMConfig
 	fwErr                       map[string]error
 	fwAsked                     []string
+	// Software-defined networks, as Proxmox's answers.
+	sdnZones, sdnVnets    string
+	sdnSubnets, sdnStatus map[string]string // by network, by node or "node zone"
+	sdnErr                map[string]error  // also by these
+	sdnAsked              []string
 	// High availability.
 	ha              []proxmox.HAEntry
 	haErr           error
@@ -136,6 +141,35 @@ func (f *fakePVE) FirewallAliases(context.Context, string) ([]proxmox.FirewallNa
 func (f *fakePVE) GuestConfig(_ context.Context, node, typ string, id int64) (proxmox.VMConfig, error) {
 	f.fwAsked = append(f.fwAsked, proxmox.GuestFirewall(node, typ, id)+" config")
 	return f.fwConfig, nil
+}
+
+func sdnAnswer[T any](answer string, err error) (l []T, _ error) {
+	if answer != "" && err == nil {
+		err = json.Unmarshal([]byte(answer), &l)
+	}
+	return l, err
+}
+
+func (f *fakePVE) SDNZones(context.Context) ([]proxmox.SDNObject, error) {
+	return sdnAnswer[proxmox.SDNObject](f.sdnZones, f.sdnErr["zones"])
+}
+
+func (f *fakePVE) SDNVnets(context.Context) ([]proxmox.SDNObject, error) {
+	return sdnAnswer[proxmox.SDNObject](f.sdnVnets, f.sdnErr["vnets"])
+}
+
+func (f *fakePVE) SDNSubnets(_ context.Context, vnet string) ([]proxmox.SDNObject, error) {
+	f.sdnAsked = append(f.sdnAsked, vnet)
+	return sdnAnswer[proxmox.SDNObject](f.sdnSubnets[vnet], f.sdnErr[vnet])
+}
+
+func (f *fakePVE) SDNZoneStatus(_ context.Context, node string) ([]proxmox.SDNStatus, error) {
+	f.sdnAsked = append(f.sdnAsked, node)
+	return sdnAnswer[proxmox.SDNStatus](f.sdnStatus[node], f.sdnErr[node])
+}
+
+func (f *fakePVE) SDNVnetStatus(_ context.Context, node, zone string) ([]proxmox.SDNStatus, error) {
+	return sdnAnswer[proxmox.SDNStatus](f.sdnStatus[node+" "+zone], f.sdnErr[node+" "+zone])
 }
 
 func (f *fakePVE) HAStatus(context.Context) ([]proxmox.HAEntry, error) { return f.ha, f.haErr }

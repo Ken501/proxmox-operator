@@ -43,6 +43,7 @@ type Server struct {
 	backupLogs   backupLogs
 	availability kept[*Availability]
 	firewalls    kept[*Firewall]
+	sdn          kept[*SDN]
 	ceph         cephCache
 	hardware     hardwareCache
 }
@@ -84,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/backups", s.serveBackups)
 	mux.HandleFunc("GET /api/availability", s.serveAvailability)
 	mux.HandleFunc("GET /api/firewall", s.serveFirewall)
+	mux.HandleFunc("GET /api/sdn", s.serveSDN)
 	if s.signIn == nil {
 		return onlyLocal(secure(mux))
 	}

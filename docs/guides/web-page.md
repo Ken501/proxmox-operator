@@ -30,6 +30,10 @@ asks for these every 10 minutes at most. This needs `Sys.Audit` on the node.
 When Proxmox HA manages VMs or containers, or replication jobs copy their disks to another node, these are there with
 their state and what is wrong. This needs `Sys.Audit` on `/`.
 
+"Virtual networks" shows the zones, networks and subnets of Proxmox's software-defined networks, when there are any. It
+names changes that someone made but didn't apply yet, and networks that don't work on a node. This needs `SDN.Audit`
+on `/sdn`.
+
 "Firewall" shows whether the cluster's firewall is on, its rules, and the security groups and IP sets that rules can use.
 The details of a node, VM or container show its own firewall. They warn when a VM's firewall is turned on without
 effect, because the cluster's is off or its network cards leave it out, and mark rules that Proxmox skips because of
