@@ -78,6 +78,9 @@ would change it. To see those of a published version:
 | `networkPolicy.hostCIDRs` | `[]` | networks of the hosts that HostConfigs configure; when empty, the Jobs reach none |
 | `networkPolicy.hostPorts` | `[22]` | their SSH ports |
 | `networkPolicy.extraEgress`, `networkPolicy.extraJobEgress` | `[]` | more egress rules for the operator, and for the Jobs |
+| `ui.enabled` | `false` | run the [web page](../guides/web-page.md) with a map of the Proxmox cluster |
+| `ui.existingSecret` | *required with `ui.enabled`* | Secret with `tokenID` and `tokenSecret` of a token that may only read; not the operator's |
+| `ui.resources` | see `values.yaml` | CPU and memory of the page's pod |
 | `metrics.enabled` | `true` | serve Prometheus metrics and create a Service |
 | `metrics.port` | `8080` | port the metrics are served on |
 | `metrics.serviceMonitor.enabled` | `false` | create a ServiceMonitor (Prometheus Operator) |

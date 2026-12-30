@@ -338,6 +338,21 @@ networkPolicy:
   extraJobEgress: []
 
 # For Prometheus, Grafana Alloy and Grafana. docs/operations.md lists the metrics.
+ui:
+  # -- Run the web page with a map of the Proxmox cluster, in a pod of its own. It only shows
+  # things and has no sign-in, so it is only reached with kubectl port-forward.
+  enabled: false
+  # -- Secret with the keys tokenID and tokenSecret of a Proxmox API token for the page. Give
+  # it a token that may only read, not the operator's. The page shows what this token may see.
+  existingSecret: ""
+  # -- CPU and memory of the page's pod.
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
 metrics:
   # -- Serve metrics, and create a Service for them.
   enabled: true

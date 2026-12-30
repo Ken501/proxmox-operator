@@ -1,0 +1,112 @@
+{{- if .Values.ui.enabled }}
+{{- $secret := required "ui.existingSecret is required: create a Secret with the keys tokenID and tokenSecret of a token that may only read" .Values.ui.existingSecret }}
+{{- if eq $secret .Values.proxmox.existingSecret }}
+{{- fail "ui.existingSecret must not be the operator's Secret: the web page needs a token of its own that may only read" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "proxmox-operator.uiName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "proxmox-operator.uiLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "proxmox-operator.uiSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "proxmox-operator.uiLabels" . | nindent 8 }}
+    spec:
+      # The page doesn't talk to Kubernetes.
+      automountServiceAccountToken: false
+      hostNetwork: false
+      hostPID: false
+      hostIPC: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: ui
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/ui"]
+          args:
+            - --port=8082
+            - --health-probe-bind-address=:8083
+            - --proxmox-pool={{ .Values.proxmox.pool }}
+            - --zap-log-level={{ if eq .Values.logLevel "trace" }}2{{ else }}{{ .Values.logLevel }}{{ end }}
+            - --zap-encoder={{ .Values.logFormat }}
+          env:
+            - name: PROXMOX_URL
+              value: {{ .Values.proxmox.url | quote }}
+            {{- with .Values.proxmox.fallbackURLs }}
+            - name: PROXMOX_FALLBACK_URLS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            - name: PROXMOX_TOKEN_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: tokenID
+            - name: PROXMOX_TOKEN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: tokenSecret
+            - name: PROXMOX_INSECURE_SKIP_VERIFY
+              value: {{ .Values.proxmox.insecureSkipVerify | quote }}
+            {{- if .Values.proxmox.caConfigMap }}
+            - name: PROXMOX_CA_FILE
+              value: /etc/proxmox-operator/ca/ca.crt
+            {{- end }}
+          ports:
+            # The page itself, on port 8082, isn't listed: it only listens inside the pod.
+            - name: probes
+              containerPort: 8083
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: probes
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: probes
+            periodSeconds: 10
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.ui.resources | nindent 12 }}
+          {{- if .Values.proxmox.caConfigMap }}
+          volumeMounts:
+            - name: proxmox-ca
+              mountPath: /etc/proxmox-operator/ca
+              readOnly: true
+          {{- end }}
+      {{- if .Values.proxmox.caConfigMap }}
+      volumes:
+        - name: proxmox-ca
+          configMap:
+            name: {{ .Values.proxmox.caConfigMap }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

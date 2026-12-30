@@ -221,6 +221,14 @@ another VLAN than the VMs, grant the role on that VLAN too, or on the whole brid
 `--privsep 0` gives the token the rights of its user, which has no password and can't log in. The token can't see
 or touch VMs outside the pool, except to clone the templates.
 
+## The web page
+
+The [web page](guides/web-page.md) is off by default. It has no sign-in yet, so it only listens on `127.0.0.1` in its
+pod: only someone who may use `port-forward` in the operator's namespace can open it. It refuses requests under any
+name but `localhost`. Its pod gets no Kubernetes token, and a Proxmox token of its own; the chart refuses the
+operator's Secret. Its code only reads from Proxmox, but what the token may do is up to you: give it a role that
+only reads. The page loads nothing from other servers.
+
 ## Cloud-init data
 
 `userData` is stored in the CloudInitConfig and in each VM's ISO on Proxmox, both

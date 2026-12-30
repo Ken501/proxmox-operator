@@ -45,3 +45,18 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 {{- $secrets | compact | uniq | toJson }}
 {{- end }}
+
+{{/* The web page has labels of its own: the operator's Service, policies and budget must not
+     pick its pod. */}}
+{{- define "proxmox-operator.uiName" -}}
+{{- printf "%s-ui" (include "proxmox-operator.fullname" . | trunc 60 | trimSuffix "-") }}
+{{- end }}
+
+{{- define "proxmox-operator.uiSelectorLabels" -}}
+app.kubernetes.io/name: {{ printf "%s-ui" (include "proxmox-operator.name" . | trunc 60 | trimSuffix "-") }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{- define "proxmox-operator.uiLabels" -}}
+{{- merge (include "proxmox-operator.uiSelectorLabels" . | fromYaml) (include "proxmox-operator.labels" . | fromYaml) | toYaml }}
+{{- end }}

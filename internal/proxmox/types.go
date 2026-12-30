@@ -78,8 +78,29 @@ type Resource struct {
 	Mem    Int `json:"mem"`
 	// CPU is the used share of MaxCPU, from 0 to 1.
 	CPU Float `json:"cpu"`
+	// Lock says what holds a VM or container at the moment, for example "clone" or "backup".
+	Lock string `json:"lock"`
+	// Uptime is in seconds.
+	Uptime Int `json:"uptime"`
 	// Storage.
 	Storage string `json:"storage"`
+	// PluginType is the kind of storage, for example "nfs".
+	PluginType string `json:"plugintype"`
+	Content    string `json:"content"`
+	Shared     Int    `json:"shared"`
+	// Nodes and storages, in bytes.
+	Disk    Int `json:"disk"`
+	MaxDisk Int `json:"maxdisk"`
+}
+
+// ClusterStatus is an entry of /cluster/status: the cluster itself, or one of its nodes.
+type ClusterStatus struct {
+	Type string `json:"type"` // cluster, node
+	Name string `json:"name"`
+	// Quorate is 1 when enough nodes are there for the cluster to make changes.
+	Quorate Int `json:"quorate"`
+	// Online is 1 when the cluster reaches the node.
+	Online Int `json:"online"`
 }
 
 // IsTemplate reports whether the resource is a VM template.

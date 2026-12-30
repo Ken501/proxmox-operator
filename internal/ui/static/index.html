@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proxmox cluster</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1 id="cluster">Proxmox cluster</h1>
+  <p id="summary"></p>
+  <div class="filters">
+    <label class="search">Find <input id="search" type="search" placeholder="name, ID, tag or pool" autocomplete="off"></label>
+    <label><input id="mine" type="checkbox"> Only the operator's</label>
+    <label><input id="problems" type="checkbox"> Only problems</label>
+  </div>
+</header>
+<p id="notice" role="status" hidden></p>
+<main>
+  <section id="nodes" aria-label="Nodes"></section>
+  <section id="shared" aria-label="Shared storages" hidden><h2>Shared storages</h2><div class="tiles"></div></section>
+</main>
+<dialog id="details" aria-labelledby="details-title">
+  <h2 id="details-title"></h2>
+  <dl></dl>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<footer><span id="updated"></span></footer>
+</body>
+</html>
