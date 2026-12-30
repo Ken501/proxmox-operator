@@ -518,10 +518,6 @@ type VMStatus struct {
 	// +optional
 	HostKeysMessage string `json:"hostKeysMessage,omitempty"`
 
-	// NodeName is the name of the Kubernetes node the VM registered as.
-	// +optional
-	NodeName string `json:"nodeName,omitempty"`
-
 	// CreatedAt is when the operator created the VM.
 	// +optional
 	CreatedAt *metav1.Time `json:"createdAt,omitempty"`

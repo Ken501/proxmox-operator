@@ -457,7 +457,7 @@ Where to find each value, and whether you can use it in a name:
 
 | Value | In a name | On the Kubernetes node | In `status.vms` | Changes later |
 |---|---|---|---|---|
-| name | | the node's name | `name`, `nodeName` | no |
+| name | | the node's name | `name` | no |
 | VMID | `{vmid}` | label `pvekit.dev/vmid` | `vmid` | no |
 | Proxmox node | `{proxmoxNode}` | label `pvekit.dev/proxmox-node` | `node` | when the VM moves |
 | node pool | `{pool}` | label `pvekit.dev/vmnodepool` | | no |
