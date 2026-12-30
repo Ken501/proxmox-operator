@@ -48,7 +48,7 @@ func main() {
 	flag.StringVar(&signIn.GroupsClaim, "oidc-groups-claim", "groups", "Claim of the ID token that has the groups.")
 	flag.StringVar(&scopes, "oidc-scopes", "profile,groups", "Scopes to ask for besides openid, separated by commas.")
 	flag.StringVar(&groups, "allowed-groups", "[]", "Groups that may see the page: a JSON list. Needed for signing in.")
-	flag.StringVar(&actionGroups, "action-groups", "[]", "Groups that may also replace VMs and run HostConfigs again: a JSON list. Empty lets nobody. It needs signing in and --operator-resources.")
+	flag.StringVar(&actionGroups, "action-groups", "[]", "Groups that may also take actions: a JSON list. Empty lets nobody. It needs signing in. With --operator-resources they may replace VMs and run HostConfigs again, and with a token in $PROXMOX_ACTIONS_TOKEN_ID and $PROXMOX_ACTIONS_TOKEN_SECRET start and stop guests.")
 	// The errors name what failed; a stack trace adds nothing.
 	opts := zap.Options{StacktraceLevel: zapcore.PanicLevel}
 	opts.BindFlags(flag.CommandLine)
@@ -56,12 +56,13 @@ func main() {
 	log := zap.New(zap.UseFlagOptions(&opts)).WithName("ui")
 
 	insecure, _ := strconv.ParseBool(os.Getenv("PROXMOX_INSECURE_SKIP_VERIFY"))
-	pve, err := proxmox.NewClient(proxmox.Config{
+	cfg := proxmox.Config{
 		URL:          os.Getenv("PROXMOX_URL"),
 		FallbackURLs: strings.FieldsFunc(os.Getenv("PROXMOX_FALLBACK_URLS"), func(r rune) bool { return r == ',' }),
 		TokenID:      os.Getenv("PROXMOX_TOKEN_ID"), TokenSecret: os.Getenv("PROXMOX_TOKEN_SECRET"),
 		CAFile: os.Getenv("PROXMOX_CA_FILE"), InsecureSkipVerify: insecure, Timeout: 10 * time.Second,
-	})
+	}
+	pve, err := proxmox.NewClient(cfg)
 	if err != nil {
 		log.Error(err, "invalid Proxmox configuration")
 		os.Exit(1)
@@ -103,11 +104,23 @@ func main() {
 	}
 	page := ui.NewServer(pve, pool, lister, gate, log)
 	if len(signIn.ActionGroups) > 0 {
-		if gate == nil || kube == nil {
-			log.Error(errors.New("they need signing in and --operator-resources"), "actions can't be allowed")
+		actionsToken := os.Getenv("PROXMOX_ACTIONS_TOKEN_ID")
+		if gate == nil || kube == nil && actionsToken == "" {
+			log.Error(errors.New("they need signing in, and --operator-resources or a Proxmox token of their own"), "actions can't be allowed")
 			os.Exit(1)
 		}
-		page.AllowActions(kube)
+		if kube != nil {
+			page.AllowActions(kube)
+		}
+		if actionsToken != "" {
+			cfg.TokenID, cfg.TokenSecret = actionsToken, os.Getenv("PROXMOX_ACTIONS_TOKEN_SECRET")
+			power, err := proxmox.NewClient(cfg)
+			if err != nil {
+				log.Error(err, "invalid Proxmox token for actions")
+				os.Exit(1)
+			}
+			page.AllowPower(power)
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)

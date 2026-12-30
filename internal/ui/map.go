@@ -1,4 +1,5 @@
-// Package ui serves a web page with a map of the Proxmox cluster. It only reads.
+// Package ui serves a web page with a map of the Proxmox cluster. It only reads, except
+// for the actions of chosen groups, see actions.go.
 package ui
 
 import (

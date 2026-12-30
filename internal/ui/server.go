@@ -28,8 +28,10 @@ type Server struct {
 	kube Lister
 	// writer is nil when nobody may change anything.
 	writer Writer
-	log    logr.Logger
-	now    func() time.Time
+	// power is nil when nobody may start or stop guests.
+	power Power
+	log   logr.Logger
+	now   func() time.Time
 	// signIn is nil when the page has no sign-in and only listens on this computer.
 	signIn *SignIn
 
@@ -62,6 +64,8 @@ type answer struct {
 	SignIn bool `json:"signIn"`
 	// MayAct tells it to offer this visitor the actions.
 	MayAct bool `json:"mayAct"`
+	// MayPower is the same for starting and stopping guests.
+	MayPower bool `json:"mayPower"`
 }
 
 // NewServer returns a server for the cluster that pve reads. pool is the operator's
@@ -90,7 +94,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/availability", s.serveAvailability)
 	mux.HandleFunc("GET /api/firewall", s.serveFirewall)
 	mux.HandleFunc("GET /api/sdn", s.serveSDN)
-	if s.writer != nil {
+	if s.writer != nil || s.power != nil {
 		mux.HandleFunc("POST /api/actions", s.serveAction)
 	}
 	if s.signIn == nil {
@@ -107,6 +111,7 @@ func (s *Server) serveMap(w http.ResponseWriter, r *http.Request) {
 	a := s.current(r.Context())
 	a.SignIn = s.signIn != nil
 	a.MayAct = s.writer != nil && visitorOf(r).mayAct
+	a.MayPower = s.power != nil && visitorOf(r).mayAct
 	if err := json.NewEncoder(w).Encode(a); err != nil {
 		s.log.V(1).Info("the page's connection was lost", "cause", err.Error())
 	}

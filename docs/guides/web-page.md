@@ -118,12 +118,14 @@ Then open <http://localhost:8082>. The Deployment's name begins with the name of
 
 ## Let people take actions
 
-People in groups that you choose can do two things from the page. Select a VM of a VMNodePool, or a HostConfig:
+People in groups that you choose can change some things from the page. Select a VM of a VMNodePool, or a HostConfig:
 
 | Action | What it does |
 |---|---|
 | **Replace** a VM | the operator creates a new VM, moves the pods off the old one and deletes it, as described in [replacing one VM](../concepts/vmnodepool.md#replacing-one-vm). Until the VM is being deleted, **Don't replace it** takes that back |
 | **Run again** a HostConfig | its playbooks run again on all its hosts, a few at a time as `rollout` says |
+
+With [a second token](#start-and-stop-vms), they can also start, restart, shut down and stop VMs and containers.
 
 It needs the page at [an address of its own](sign-in.md), since the page has to know who asks:
 
@@ -139,11 +141,49 @@ ui:
 
 - **The page asks before it does anything.** What protects nodes and pods applies as usual, such as
   PodDisruptionBudgets and `pvekit.dev/do-not-disrupt`.
-- **Who did what is recorded** in the log of the page's pod, and for an hour as an event of the resource, which the
-  page and `kubectl describe` show. Everyone who may see the page sees these names.
+- **Who did what is recorded** in the log of the page's pod. For VMNodePools and HostConfigs there is an event too, for
+  an hour, which the page and `kubectl describe` show. Everyone who may see the page sees these names.
 - **Someone who leaves the group** can go on until their session ends, after 8 hours at most.
-- **The page only sets the annotations** `pvekit.dev/replace` and `pvekit.dev/rerun`. The chart creates a
+- **In Kubernetes, the page only sets the annotations** `pvekit.dev/replace` and `pvekit.dev/rerun`. The chart creates a
   ValidatingAdmissionPolicy that lets its pod change nothing else.
+
+### Start and stop VMs
+
+This works for every VM and container that you allow, also those that the operator didn't create. It takes another
+Proxmox token, so that the page's first one can still only read. On a Proxmox node, as `root`:
+
+```bash
+pveum role add ProxmoxOperatorUIPower --privs "VM.PowerMgmt"
+pveum user add proxmox-ui-power@pve
+pveum acl modify /vms --users proxmox-ui-power@pve --roles ProxmoxOperatorUIPower
+pveum user token add proxmox-ui-power@pve page --privsep 0
+```
+
+Instead of `/vms`, which is all of them, you can name a pool such as `/pool/test`, or single ones such as `/vms/105`.
+Repeat the third line for more. Leave out what nobody should turn off from a web page, such as control plane nodes.
+
+Put the token in a Secret of its own, and name it in the values:
+
+```bash
+kubectl -n proxmox-operator create secret generic proxmox-ui-power \
+  --from-literal=tokenID='proxmox-ui-power@pve!page' \
+  --from-literal=tokenSecret='<the token secret>'
+```
+
+```yaml
+ui:
+  actions:
+    groups:
+      - my-org:operators
+    existingSecret: proxmox-ui-power
+```
+
+- **Restart** and **shut down** ask the guest. When it doesn't answer, Proxmox's task fails after a while, and the guest
+  goes on running. **Stop** is like pulling the plug.
+- **The operator starts its own VMs again** when someone turns them off. To get rid of one, replace it or lower
+  `replicas`.
+- **The buttons are there for every guest** that runs or is stopped. Where the token may not do it, the page says so.
+- **In Proxmox's task list,** all of this is by the user `proxmox-ui-power@pve`. Who it was is in the log of the page's pod.
 
 ## What the states mean
 

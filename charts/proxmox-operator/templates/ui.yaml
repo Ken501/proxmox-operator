@@ -28,11 +28,19 @@
 {{- if not $signIn.allowedGroups }}
 {{- fail "ui.signIn.allowedGroups is required: the groups that may see the page" }}
 {{- end }}
-{{- if and .Values.ui.actions.groups (not .Values.ui.operatorResources) }}
-{{- fail "ui.actions.groups needs ui.operatorResources: the actions are for the operator's resources" }}
+{{- with .Values.ui.actions.existingSecret }}
+{{- if or (eq . $secret) (eq . $.Values.proxmox.existingSecret) }}
+{{- fail "ui.actions.existingSecret must be a Secret of its own: neither the page's token, which may only read, nor the operator's, which may delete VMs" }}
 {{- end }}
-{{- else if .Values.ui.actions.groups }}
-{{- fail "ui.actions.groups needs ui.signIn: without it, nobody knows who asks for an action" }}
+{{- if not $.Values.ui.actions.groups }}
+{{- fail "ui.actions.existingSecret needs ui.actions.groups: the people who may use this token" }}
+{{- end }}
+{{- end }}
+{{- if and .Values.ui.actions.groups (not .Values.ui.operatorResources) (not .Values.ui.actions.existingSecret) }}
+{{- fail "ui.actions.groups needs ui.operatorResources or ui.actions.existingSecret: without them, there are no actions" }}
+{{- end }}
+{{- else if or .Values.ui.actions.groups .Values.ui.actions.existingSecret }}
+{{- fail "ui.actions needs ui.signIn: without it, nobody knows who asks for an action" }}
 {{- else if .Values.ui.ingress.enabled }}
 {{- fail "ui.ingress needs ui.signIn: without it, anyone who reaches the Ingress could see your cluster" }}
 {{- end }}
@@ -116,6 +124,18 @@ spec:
                 secretKeyRef:
                   name: {{ $secret }}
                   key: tokenSecret
+            {{- with .Values.ui.actions.existingSecret }}
+            - name: PROXMOX_ACTIONS_TOKEN_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: tokenID
+            - name: PROXMOX_ACTIONS_TOKEN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . }}
+                  key: tokenSecret
+            {{- end }}
             {{- if $signIn.enabled }}
             - name: OIDC_CLIENT_SECRET
               valueFrom:

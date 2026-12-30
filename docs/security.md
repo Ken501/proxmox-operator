@@ -246,6 +246,10 @@ API server only lets it set the annotations `pvekit.dev/replace` and `pvekit.dev
 pod can still replace your VMs one after another and run your playbooks again. Requests from other websites are refused,
 and each action is logged with the name and the provider's ID of who asked.
 
+With `ui.actions.existingSecret`, they can also start and stop guests, with a Proxmox token of its own that needs nothing
+but `VM.PowerMgmt`. The page doesn't limit which guests: give the token only those that these people may turn off. The
+chart refuses the operator's Secret here as well.
+
 ## Cloud-init data
 
 `userData` is stored in the CloudInitConfig and in each VM's ISO on Proxmox, both
