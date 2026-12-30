@@ -454,7 +454,7 @@ var poolCares = predicate.Funcs{
 	UpdateFunc: func(e event.UpdateEvent) bool {
 		was, is := e.ObjectOld.(*v1alpha1.HostConfig), e.ObjectNew.(*v1alpha1.HostConfig)
 		if joins(was) != joins(is) || joins(is) && (was.Spec.VMNodePoolRef.Name != is.Spec.VMNodePoolRef.Name ||
-			!equality.Semantic.DeepEqual(was.Spec.KubeadmJoin.Versions, is.Spec.KubeadmJoin.Versions) || latestOf(was) != latestOf(is)) {
+			!equality.Semantic.DeepEqual(versionsOf(was), versionsOf(is)) || latestOf(was) != latestOf(is)) {
 			return true
 		}
 		before := map[string]bool{}

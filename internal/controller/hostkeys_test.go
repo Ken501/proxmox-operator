@@ -103,6 +103,7 @@ func TestVMHostKeysUnknown(t *testing.T) {
 	}{
 		"forbidden": {&proxmox.APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed (/vms/100, VM.GuestAgent.FileRead)"}, false, "grant VM.GuestAgent.FileRead"},
 		"disabled":  {&proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "Agent error: Command guest-file-open has been disabled"}, false, "may not read files"},
+		"denied":    {&proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "Agent error: failed to open file '/var/lib/cloud/instances/x/sem/config_ssh' (mode: 'r'): Permission denied"}, false, "may not read files"},
 		"no marker": {missingFile("config_ssh"), true, "cloud-init hasn't made"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -312,6 +312,9 @@ _Appears in:_
 | `variables` _object (keys:string, values:string)_ | Variables are passed to the playbooks as extra variables. They are stored in<br />plain text: use VariablesSecretRef for secrets. |  | Optional: \{\} <br /> |
 | `variablesSecretRef` _[KeyReference](#keyreference)_ | VariablesSecretRef selects a Secret key that holds a YAML or JSON document of<br />extra variables. They take precedence over Variables. |  | Optional: \{\} <br /> |
 | `kubeadmJoin` _[KubeadmJoin](#kubeadmjoin)_ | KubeadmJoin, when set, joins every host to the cluster the operator runs in with<br />`kubeadm join`, after the playbooks. Each host becomes a worker node named after<br />the host. |  | Optional: \{\} <br /> |
+| `k3sJoin` _[K3sJoin](#k3sjoin)_ | K3sJoin, when set, joins every host to the k3s cluster the operator runs in, as an agent,<br />after the playbooks. Each host becomes a node named after the host. |  | Optional: \{\} <br /> |
+| `rke2Join` _[RKE2Join](#rke2join)_ | RKE2Join, when set, joins every host to the RKE2 cluster the operator runs in, as an agent,<br />after the playbooks. Each host becomes a node named after the host. |  | Optional: \{\} <br /> |
+| `rollout` _[Rollout](#rollout)_ | Rollout, when set, brings a change to a few hosts at a time instead of to all at once. |  | Optional: \{\} <br /> |
 | `job` _[JobSpec](#jobspec)_ | Job has settings of the Jobs that configure the hosts. |  | Optional: \{\} <br /> |
 | `timeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#duration-v1-meta)_ | Timeout bounds one run, including its retries. | 30m | Optional: \{\} <br /> |
 
@@ -395,9 +398,10 @@ _Appears in:_
 | `name` _string_ | Name of the host. |  |  |
 | `address` _string_ | Address the host was last configured at. |  |  |
 | `state` _[HostState](#hoststate)_ | State is where the host is in its configuration. |  | Enum: [Pending Running Configured Failed] <br /> |
-| `configHash` _string_ | ConfigHash identifies the configuration the last run applied. |  | Optional: \{\} <br /> |
+| `configHash` _string_ | ConfigHash identifies the configuration the last run applied. A Pending host has it only<br />when that run succeeded. |  | Optional: \{\} <br /> |
 | `lastRunTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | LastRunTime is when the last run on the host finished. |  | Optional: \{\} <br /> |
 | `nodeReady` _boolean_ | NodeReady is whether the host's Kubernetes node is Ready. It is only set with<br />KubeadmJoin. |  | Optional: \{\} <br /> |
+| `drainStartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | DrainStartedAt is since when the host's node is kept free of pods for a changed<br />configuration, with `rollout.drain`. It's unset when pods can go to the node again. |  | Optional: \{\} <br /> |
 | `message` _string_ | Message explains the state. |  | Optional: \{\} <br /> |
 
 
@@ -410,7 +414,9 @@ ImageSources are where containerd gets images from.
 
 
 _Appears in:_
+- [K3sJoin](#k3sjoin)
 - [KubeadmJoin](#kubeadmjoin)
+- [RKE2Join](#rke2join)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -432,6 +438,27 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `image` _string_ | Image replaces the Ansible image of the operator's Helm values (`hostConfigs.image`),<br />for example for more collections. The Helm value `hostConfigs.allowedImages` must allow<br />it. Another image doesn't configure hosts again. |  | MaxLength: 512 <br />Pattern: `^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$` <br />Optional: \{\} <br /> |
+
+
+#### K3sJoin
+
+
+
+K3sJoin configures how hosts join the k3s cluster the operator runs in.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `serverURL` _string_ | ServerURL is the address of a k3s server, or of what stands in front of several, for example<br />`https://k3s.example.com:6443`. The hosts must reach it. |  | MaxLength: 300 <br />Pattern: `^https://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?$` <br /> |
+| `version` _string_ | Version of k3s, for example `1.36.8+k3s1`. Its minor version must be the cluster's.<br />`Cluster` is the API server's own version. When unset, hosts get that too, but nodes that<br />joined already aren't outdated when the cluster gets another one. |  | Pattern: `^(Cluster\|[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}\+k3s[0-9]\{1,3\})$` <br />Optional: \{\} <br /> |
+| `downloadURL` _string_ | DownloadURL is where hosts get k3s from: the file `v<version>/k3s` below it, and the checksums<br />`v<version>/sha256sum-amd64.txt`. The default is the project's releases on GitHub. A host that has the<br />version in /usr/local/bin/k3s already downloads nothing. |  | MaxLength: 500 <br />Pattern: `^https://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?(/[a-zA-Z0-9._~-]+)*/?$` <br />Optional: \{\} <br /> |
+| `proxy` _[Proxy](#proxy)_ | Proxy is the HTTP proxy for that download and for the images. The default is the operator's.<br />Hosts always reach the server directly. |  | Optional: \{\} <br /> |
+| `images` _[ImageSources](#imagesources)_ | Images is where k3s gets images from. The default is the operator's. |  | Optional: \{\} <br /> |
+| `labels` _object (keys:string, values:string)_ | Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added too. |  | Optional: \{\} <br /> |
 
 
 #### KeyReference
@@ -467,7 +494,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `apiServerEndpoint` _string_ | APIServerEndpoint is the `host:port` of the Kubernetes API server the hosts join.<br />When unset, it is read from the `cluster-info` ConfigMap in the `kube-public`<br />namespace, which kubeadm creates. |  | Pattern: `^[^:/\s]+:[0-9]\{1,5\}$` <br />Optional: \{\} <br /> |
-| `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, and Rocky Linux and AlmaLinux<br />9 and 10. Set it to false when the image or a playbook already provides them. | true | Optional: \{\} <br /> |
+| `installPackages` _boolean_ | InstallPackages prepares the host first: swap off, kernel modules and sysctls,<br />containerd, and kubeadm and kubelet of the cluster's minor version from<br />pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, Rocky Linux and AlmaLinux<br />9 and 10, Fedora 44 and 45, and openSUSE Leap 16.1. Set it to false when the image or a playbook already provides them. | true | Optional: \{\} <br /> |
 | `versions` _[NodeVersions](#nodeversions)_ | Versions are what InstallPackages installs. When unset, hosts get the newest patch of<br />the cluster's minor version, and the newest containerd of its package sources. Hosts that joined<br />already keep theirs. |  | Optional: \{\} <br /> |
 | `kubernetesPackages` _[KubernetesPackages](#kubernetespackages)_ | KubernetesPackages is where InstallPackages gets kubeadm and kubelet from. The default<br />is the operator's, which is pkgs.k8s.io if nothing else was configured. |  | Optional: \{\} <br /> |
 | `proxy` _[Proxy](#proxy)_ | Proxy is the HTTP proxy through which InstallPackages downloads packages, and<br />containerd pulls images. The default is the operator's, which is none if nothing else was<br />configured. Hosts always reach the API server directly. |  | Optional: \{\} <br /> |
@@ -515,7 +542,7 @@ _Appears in:_
 
 
 
-KubernetesPackages is an apt or dnf repository with the packages of Kubernetes.
+KubernetesPackages is an apt, dnf or zypper repository with the packages of Kubernetes.
 
 
 
@@ -525,7 +552,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `url` _string_ | URL of the repository, for example `https://mirror.example.com/kubernetes/\{minor\}/deb`.<br />`\{minor\}` stands for the cluster's minor version, such as `v1.36`, and `\{type\}` for `deb` or<br />`rpm`, whichever the host uses. The hosts must trust the server's certificate. |  | MaxLength: 500 <br />Pattern: `^https?://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?(/([a-zA-Z0-9._~:%+=-]\|\\{minor\\}\|\\{type\\})*)*$` <br /> |
-| `key` _string_ | Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts<br />get it from the repository and trust it: `Release.key`, or `repodata/repomd.xml.key` for dnf. |  | MaxLength: 50000 <br />Pattern: `^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----` <br />Optional: \{\} <br /> |
+| `key` _string_ | Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts<br />get it from the repository and trust it: `Release.key`, or `repodata/repomd.xml.key` for the others. |  | MaxLength: 50000 <br />Pattern: `^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----` <br />Optional: \{\} <br /> |
 
 
 #### KubernetesVersions
@@ -793,7 +820,9 @@ Proxy is an HTTP proxy.
 
 
 _Appears in:_
+- [K3sJoin](#k3sjoin)
 - [KubeadmJoin](#kubeadmjoin)
+- [RKE2Join](#rke2join)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -816,6 +845,27 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `name` _string_ | Name of the Secret. |  | MinLength: 1 <br /> |
+
+
+#### RKE2Join
+
+
+
+RKE2Join configures how hosts join the RKE2 cluster the operator runs in.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `serverURL` _string_ | ServerURL is the address of an RKE2 server, or of what stands in front of several, for example<br />`https://rke2.example.com:9345`. Nodes register at<br />port 9345, not at the API server's 6443. The hosts must reach both. |  | MaxLength: 300 <br />Pattern: `^https://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?$` <br /> |
+| `version` _string_ | Version of RKE2, for example `1.36.8+rke2r1`. Its minor version must be the cluster's.<br />`Cluster` is the API server's own version. When unset, hosts get that too, but nodes that<br />joined already aren't outdated when the cluster gets another one. |  | Pattern: `^(Cluster\|[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}\+rke2r[0-9]\{1,3\})$` <br />Optional: \{\} <br /> |
+| `downloadURL` _string_ | DownloadURL is where hosts get RKE2 from: the file `v<version>/rke2.linux-amd64.tar.gz` below it, and the checksums<br />`v<version>/sha256sum-amd64.txt`. The default is the project's releases on GitHub. A host that has the<br />version in /usr/local/bin/rke2 already downloads nothing. |  | MaxLength: 500 <br />Pattern: `^https://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?(/[a-zA-Z0-9._~-]+)*/?$` <br />Optional: \{\} <br /> |
+| `proxy` _[Proxy](#proxy)_ | Proxy is the HTTP proxy for that download and for the images. The default is the operator's.<br />Hosts always reach the server directly. |  | Optional: \{\} <br /> |
+| `images` _[ImageSources](#imagesources)_ | Images is where RKE2 gets images from. The default is the operator's. |  | Optional: \{\} <br /> |
+| `labels` _object (keys:string, values:string)_ | Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added too. |  | Optional: \{\} <br /> |
 
 
 #### RegistryMirror
@@ -851,6 +901,23 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `after` _string_ | After is how long a VM must be unhealthy before it is restarted, and how long that may<br />take to help before the VM is replaced. At least `1m`. | 10m | MaxLength: 20 <br />Pattern: `^([0-9]\{1,6\}(s\|m\|h))+$` <br />Optional: \{\} <br /> |
 | `maxUnhealthy` _string_ | MaxUnhealthy is how many VMs may be unhealthy at the same time for one to be repaired: a<br />number, or a percentage of the pool's VMs, rounded up. With more, the cause is probably<br />something else, such as the network, and the operator repairs none. | 40% | Pattern: `^([0-9]\{1,5\}\|[0-9]\{1,2\}%\|100%)$` <br />Optional: \{\} <br /> |
+
+
+#### Rollout
+
+
+
+Rollout is how a change reaches hosts that are configured already. New hosts never wait.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `maxUnavailable` _string_ | MaxUnavailable is how many hosts may be configured or not available at the same time: a<br />number, or a percentage of the HostConfig's hosts, rounded up. A host isn't available<br />while its VM isn't Ready and, with KubeadmJoin, while its node isn't Ready. | 1 | Pattern: `^([1-9][0-9]\{0,4\}\|[1-9][0-9]?%\|100%)$` <br />Optional: \{\} <br /> |
+| `drain` _boolean_ | Drain moves the pods off a host's node before a changed configuration goes to it, and lets<br />pods on the node again when it is Ready after the run. Needs kubeadmJoin, k3sJoin or rke2Join. |  | Optional: \{\} <br /> |
 
 
 #### SSHKeyReference

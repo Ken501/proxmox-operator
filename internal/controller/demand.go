@@ -272,9 +272,25 @@ func joinOf(np *v1alpha1.VMNodePool, configs []v1alpha1.HostConfig) *v1alpha1.Ho
 	return nil
 }
 
+// joinsCluster reports whether a HostConfig joins its hosts to Kubernetes, in either way.
+func joinsCluster(hc *v1alpha1.HostConfig) bool {
+	return hc.Spec.KubeadmJoin != nil || agentOf(hc) != nil
+}
+
+// joinLabels are the labels that a HostConfig itself gives its nodes.
+func joinLabels(hc *v1alpha1.HostConfig) map[string]string {
+	if hc.Spec.KubeadmJoin != nil {
+		return hc.Spec.KubeadmJoin.Labels
+	}
+	if a := agentOf(hc); a != nil {
+		return a.labels
+	}
+	return nil
+}
+
 // joins reports whether a HostConfig joins its node pool's VMs to Kubernetes.
 func joins(hc *v1alpha1.HostConfig) bool {
-	return hc.Spec.VMNodePoolRef != nil && hc.Spec.KubeadmJoin != nil && hc.DeletionTimestamp.IsZero() && !isPaused(hc)
+	return hc.Spec.VMNodePoolRef != nil && joinsCluster(hc) && hc.DeletionTimestamp.IsZero() && !isPaused(hc)
 }
 
 // unschedulable returns since when the scheduler has had no place for a pod.
@@ -369,7 +385,7 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 			maps.Copy(shape.Labels, k.Labels)
 			shape.Taints = k.Taints
 		}
-		maps.Copy(shape.Labels, hc.Spec.KubeadmJoin.Labels)
+		maps.Copy(shape.Labels, joinLabels(hc))
 		maps.Copy(shape.Labels, vmLabels(np, v1alpha1.VMStatus{}, size))
 		if role := roleOf(np); p.LabelNodes && role != "" {
 			shape.Labels[rolePrefix+role] = "" // set once the node has joined

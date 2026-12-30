@@ -184,6 +184,130 @@ spec:
                     pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$
                     type: string
                 type: object
+              k3sJoin:
+                description: |-
+                  K3sJoin, when set, joins every host to the k3s cluster the operator runs in, as an agent,
+                  after the playbooks. Each host becomes a node named after the host.
+                properties:
+                  downloadURL:
+                    description: |-
+                      DownloadURL is where hosts get k3s from: the file `v<version>/k3s` below it, and the checksums
+                      `v<version>/sha256sum-amd64.txt`. The default is the project's releases on GitHub. A host that has the
+                      version in /usr/local/bin/k3s already downloads nothing.
+                    maxLength: 500
+                    pattern: ^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[a-zA-Z0-9._~-]+)*/?$
+                    type: string
+                  images:
+                    description: Images is where k3s gets images from. The default
+                      is the operator's.
+                    properties:
+                      mirrors:
+                        description: |-
+                          Mirrors are asked first for the images of a registry. When a mirror doesn't have an image or
+                          can't be reached, containerd asks the registry itself.
+                        items:
+                          description: RegistryMirror is a server that has the images
+                            of a registry.
+                          properties:
+                            ca:
+                              description: |-
+                                CA is the certificate (PEM) of the authority that signed the mirror's certificate, when the hosts
+                                don't trust it already.
+                              maxLength: 50000
+                              pattern: ^\s*-----BEGIN CERTIFICATE-----
+                              type: string
+                            registry:
+                              description: |-
+                                Registry as it is in the images' names, for example `registry.k8s.io` or `docker.io`. `*` is
+                                every registry without a mirror of its own.
+                              maxLength: 253
+                              pattern: ^(\*|[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?)$
+                              type: string
+                            url:
+                              description: |-
+                                URL of the mirror, for example `https://mirror.example.com`. With a path, it is the complete
+                                address of the registry's API, for example `https://mirror.example.com/v2/k8s`.
+                              maxLength: 500
+                              pattern: ^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[a-zA-Z0-9._~-]+)*/?$
+                              type: string
+                          required:
+                          - registry
+                          - url
+                          type: object
+                        maxItems: 50
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - registry
+                        x-kubernetes-list-type: map
+                      pause:
+                        description: |-
+                          Pause is the image of the container that keeps a pod's network, for example
+                          `registry.example.com/pause:3.10.1`. The default is containerd's own, from registry.k8s.io.
+                        maxLength: 500
+                        pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$
+                        type: string
+                    type: object
+                  labels:
+                    additionalProperties:
+                      type: string
+                    description: Labels are added to the nodes. With VMNodePoolRef,
+                      the pool's labels are added too.
+                    type: object
+                  proxy:
+                    description: |-
+                      Proxy is the HTTP proxy for that download and for the images. The default is the operator's.
+                      Hosts always reach the server directly.
+                    properties:
+                      loginSecretRef:
+                        description: |-
+                          LoginSecretRef is a Secret in the operator's namespace with the keys `username` and `password`,
+                          for a proxy that needs a login.
+                        properties:
+                          name:
+                            description: Name of the Secret.
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      noProxy:
+                        description: |-
+                          NoProxy are names, domains (`.example.com`), IP addresses and networks (`192.0.2.0/24`) that hosts
+                          reach directly. The API server is always one of them. apt only knows names and addresses.
+                        items:
+                          maxLength: 253
+                          pattern: ^[a-zA-Z0-9.:/-]+$
+                          type: string
+                        maxItems: 100
+                        type: array
+                        x-kubernetes-list-type: set
+                      url:
+                        description: |-
+                          URL of the proxy, for example `http://proxy.example.com:3128`. It is used for http and https.
+                          A login belongs in LoginSecretRef.
+                        maxLength: 300
+                        pattern: ^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$
+                        type: string
+                    required:
+                    - url
+                    type: object
+                  serverURL:
+                    description: |-
+                      ServerURL is the address of a k3s server, or of what stands in front of several, for example
+                      `https://k3s.example.com:6443`. The hosts must reach it.
+                    maxLength: 300
+                    pattern: ^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?$
+                    type: string
+                  version:
+                    description: |-
+                      Version of k3s, for example `1.36.8+k3s1`. Its minor version must be the cluster's.
+                      `Cluster` is the API server's own version. When unset, hosts get that too, but nodes that
+                      joined already aren't outdated when the cluster gets another one.
+                    pattern: ^(Cluster|[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\+k3s[0-9]{1,3})$
+                    type: string
+                required:
+                - serverURL
+                type: object
               kubeadmJoin:
                 description: |-
                   KubeadmJoin, when set, joins every host to the cluster the operator runs in with
@@ -259,8 +383,8 @@ spec:
                     description: |-
                       InstallPackages prepares the host first: swap off, kernel modules and sysctls,
                       containerd, and kubeadm and kubelet of the cluster's minor version from
-                      pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, and Rocky Linux and AlmaLinux
-                      9 and 10. Set it to false when the image or a playbook already provides them.
+                      pkgs.k8s.io or KubernetesPackages. It supports Debian, Ubuntu, Rocky Linux and AlmaLinux
+                      9 and 10, Fedora 44 and 45, and openSUSE Leap 16.1. Set it to false when the image or a playbook already provides them.
                     type: boolean
                   kubernetesPackages:
                     description: |-
@@ -270,7 +394,7 @@ spec:
                       key:
                         description: |-
                           Key is the public key that the repository is signed with, ASCII-armored. When unset, hosts
-                          get it from the repository and trust it: `Release.key`, or `repodata/repomd.xml.key` for dnf.
+                          get it from the repository and trust it: `Release.key`, or `repodata/repomd.xml.key` for the others.
                         maxLength: 50000
                         pattern: ^\s*-----BEGIN PGP PUBLIC KEY BLOCK-----
                         type: string
@@ -411,6 +535,149 @@ spec:
                 maxItems: 20
                 minItems: 1
                 type: array
+              rke2Join:
+                description: |-
+                  RKE2Join, when set, joins every host to the RKE2 cluster the operator runs in, as an agent,
+                  after the playbooks. Each host becomes a node named after the host.
+                properties:
+                  downloadURL:
+                    description: |-
+                      DownloadURL is where hosts get RKE2 from: the file `v<version>/rke2.linux-amd64.tar.gz` below it, and the checksums
+                      `v<version>/sha256sum-amd64.txt`. The default is the project's releases on GitHub. A host that has the
+                      version in /usr/local/bin/rke2 already downloads nothing.
+                    maxLength: 500
+                    pattern: ^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[a-zA-Z0-9._~-]+)*/?$
+                    type: string
+                  images:
+                    description: Images is where RKE2 gets images from. The default
+                      is the operator's.
+                    properties:
+                      mirrors:
+                        description: |-
+                          Mirrors are asked first for the images of a registry. When a mirror doesn't have an image or
+                          can't be reached, containerd asks the registry itself.
+                        items:
+                          description: RegistryMirror is a server that has the images
+                            of a registry.
+                          properties:
+                            ca:
+                              description: |-
+                                CA is the certificate (PEM) of the authority that signed the mirror's certificate, when the hosts
+                                don't trust it already.
+                              maxLength: 50000
+                              pattern: ^\s*-----BEGIN CERTIFICATE-----
+                              type: string
+                            registry:
+                              description: |-
+                                Registry as it is in the images' names, for example `registry.k8s.io` or `docker.io`. `*` is
+                                every registry without a mirror of its own.
+                              maxLength: 253
+                              pattern: ^(\*|[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?)$
+                              type: string
+                            url:
+                              description: |-
+                                URL of the mirror, for example `https://mirror.example.com`. With a path, it is the complete
+                                address of the registry's API, for example `https://mirror.example.com/v2/k8s`.
+                              maxLength: 500
+                              pattern: ^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[a-zA-Z0-9._~-]+)*/?$
+                              type: string
+                          required:
+                          - registry
+                          - url
+                          type: object
+                        maxItems: 50
+                        type: array
+                        x-kubernetes-list-map-keys:
+                        - registry
+                        x-kubernetes-list-type: map
+                      pause:
+                        description: |-
+                          Pause is the image of the container that keeps a pod's network, for example
+                          `registry.example.com/pause:3.10.1`. The default is containerd's own, from registry.k8s.io.
+                        maxLength: 500
+                        pattern: ^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$
+                        type: string
+                    type: object
+                  labels:
+                    additionalProperties:
+                      type: string
+                    description: Labels are added to the nodes. With VMNodePoolRef,
+                      the pool's labels are added too.
+                    type: object
+                  proxy:
+                    description: |-
+                      Proxy is the HTTP proxy for that download and for the images. The default is the operator's.
+                      Hosts always reach the server directly.
+                    properties:
+                      loginSecretRef:
+                        description: |-
+                          LoginSecretRef is a Secret in the operator's namespace with the keys `username` and `password`,
+                          for a proxy that needs a login.
+                        properties:
+                          name:
+                            description: Name of the Secret.
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                      noProxy:
+                        description: |-
+                          NoProxy are names, domains (`.example.com`), IP addresses and networks (`192.0.2.0/24`) that hosts
+                          reach directly. The API server is always one of them. apt only knows names and addresses.
+                        items:
+                          maxLength: 253
+                          pattern: ^[a-zA-Z0-9.:/-]+$
+                          type: string
+                        maxItems: 100
+                        type: array
+                        x-kubernetes-list-type: set
+                      url:
+                        description: |-
+                          URL of the proxy, for example `http://proxy.example.com:3128`. It is used for http and https.
+                          A login belongs in LoginSecretRef.
+                        maxLength: 300
+                        pattern: ^https?://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$
+                        type: string
+                    required:
+                    - url
+                    type: object
+                  serverURL:
+                    description: |-
+                      ServerURL is the address of an RKE2 server, or of what stands in front of several, for example
+                      `https://rke2.example.com:9345`. Nodes register at
+                      port 9345, not at the API server's 6443. The hosts must reach both.
+                    maxLength: 300
+                    pattern: ^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?$
+                    type: string
+                  version:
+                    description: |-
+                      Version of RKE2, for example `1.36.8+rke2r1`. Its minor version must be the cluster's.
+                      `Cluster` is the API server's own version. When unset, hosts get that too, but nodes that
+                      joined already aren't outdated when the cluster gets another one.
+                    pattern: ^(Cluster|[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\+rke2r[0-9]{1,3})$
+                    type: string
+                required:
+                - serverURL
+                type: object
+              rollout:
+                description: Rollout, when set, brings a change to a few hosts at
+                  a time instead of to all at once.
+                properties:
+                  drain:
+                    description: |-
+                      Drain moves the pods off a host's node before a changed configuration goes to it, and lets
+                      pods on the node again when it is Ready after the run. Needs kubeadmJoin, k3sJoin or rke2Join.
+                    type: boolean
+                  maxUnavailable:
+                    default: "1"
+                    description: |-
+                      MaxUnavailable is how many hosts may be configured or not available at the same time: a
+                      number, or a percentage of the HostConfig's hosts, rounded up. A host isn't available
+                      while its VM isn't Ready and, with KubeadmJoin, while its node isn't Ready.
+                    pattern: ^([1-9][0-9]{0,4}|[1-9][0-9]?%|100%)$
+                    type: string
+                type: object
               ssh:
                 description: SSH is how to log in to the hosts.
                 properties:
@@ -493,8 +760,16 @@ spec:
             x-kubernetes-validations:
             - message: set exactly one of hosts or vmNodePoolRef
               rule: has(self.hosts) != has(self.vmNodePoolRef)
-            - message: set at least one of files, playbooks and kubeadmJoin
+            - message: set at least one of files, playbooks, kubeadmJoin, k3sJoin
+                and rke2Join
               rule: has(self.files) || has(self.playbooks) || has(self.kubeadmJoin)
+                || has(self.k3sJoin) || has(self.rke2Join)
+            - message: set only one of kubeadmJoin, k3sJoin and rke2Join
+              rule: '[has(self.kubeadmJoin), has(self.k3sJoin), has(self.rke2Join)].filter(x,
+                x).size() <= 1'
+            - message: rollout.drain needs kubeadmJoin, k3sJoin or rke2Join
+              rule: '!has(self.rollout) || !has(self.rollout.drain) || !self.rollout.drain
+                || has(self.kubeadmJoin) || has(self.k3sJoin) || has(self.rke2Join)'
           status:
             description: HostConfigStatus is the observed state of a HostConfig.
             properties:
@@ -593,8 +868,15 @@ spec:
                       description: Address the host was last configured at.
                       type: string
                     configHash:
-                      description: ConfigHash identifies the configuration the last
-                        run applied.
+                      description: |-
+                        ConfigHash identifies the configuration the last run applied. A Pending host has it only
+                        when that run succeeded.
+                      type: string
+                    drainStartedAt:
+                      description: |-
+                        DrainStartedAt is since when the host's node is kept free of pods for a changed
+                        configuration, with `rollout.drain`. It's unset when pods can go to the node again.
+                      format: date-time
                       type: string
                     lastRunTime:
                       description: LastRunTime is when the last run on the host finished.

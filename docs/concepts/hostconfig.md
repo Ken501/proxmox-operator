@@ -1,7 +1,7 @@
 # HostConfig
 
 A HostConfig configures machines over SSH with [Ansible](https://docs.ansible.com/) and
-can join them to your cluster with kubeadm. The machines are the VMs of a
+can join them to your cluster with kubeadm, k3s or RKE2. The machines are the VMs of a
 [VMNodePool](vmnodepool.md), or any hosts you list: VMs made by hand, or physical servers.
 
 - **Scope:** cluster
@@ -93,7 +93,7 @@ configured once its keys are known, normally right after it is `Ready`.
 
 - When the keys can't be known, `hostKeysMessage` says why, and any key is accepted from that VM.
   On Proxmox VE 9 this needs the permission `VM.GuestAgent.FileRead`; on 8, the one for reading
-  addresses is enough.
+  addresses is enough. Rocky Linux, AlmaLinux and Fedora don't let the guest agent read the keys.
 - The keys are read again after the VM was powered off. If a playbook replaces a VM's host keys,
   shut the VM down: the operator starts it again and learns the new ones.
 - A machine that answers with another key is refused, and nothing is configured on it. Its message in
@@ -157,7 +157,7 @@ use a secret, or Ansible may print it in the Job's log.
 
 ### `kubeadmJoin`
 
-Only clusters made with **kubeadm** are supported. k3s and RKE2 are [planned](../../ROADMAP.md#later).
+For clusters made with **kubeadm**. For others, there are [`k3sJoin`](#k3sjoin) and [`rke2Join`](#rke2join).
 
 When set (`{}` is enough), each host joins the cluster the operator runs in as a worker,
 after the playbooks. See [Joining the cluster](#joining-the-cluster).
@@ -175,23 +175,42 @@ after the playbooks. See [Joining the cluster](#joining-the-cluster).
 
 #### Distributions
 
-`installPackages` supports Debian, Ubuntu, and Rocky Linux and AlmaLinux 9 and 10. Others of the Red Hat family, such as
-Red Hat Enterprise Linux and CentOS Stream, use the same tasks but aren't tested. Fedora isn't supported yet. For everything else, see
-[Other distributions](../guides/join-hosts.md#other-distributions).
+`installPackages` supports these:
 
-On the Red Hat family:
+| Distribution | Tested | containerd | Updates until |
+|---|---|---|---|
+| Ubuntu | 24.04 | its own, 2.x | 2029 |
+| Debian | 13 | its own, 1.7 | 2028, then 2030 with LTS |
+| Rocky Linux, AlmaLinux | 9, 10 | Docker's, 2.x | 2032, 2035 |
+| Fedora | 44, 45 | its own, 2.x | June 2027, December 2027 |
+| openSUSE Leap | 16.1 | its own, 1.7 | November 2028 |
+
+The dates are from [endoflife.date](https://endoflife.date/), as of December 2026. Fedora supports a release for about 13
+months. Plan to replace such nodes with a newer release every year, by changing the image of their VM template.
+
+Others of the Red Hat family, such as Red Hat Enterprise Linux and CentOS Stream, use the same tasks but aren't tested. For
+everything else, see [Other distributions](../guides/join-hosts.md#other-distributions).
+
+On the Red Hat family, which includes Fedora:
 
 - **containerd** comes from the host's own package sources if they have a package `containerd` or `containerd.io`. Otherwise the
   operator adds Docker's repository, `download.docker.com`, for this one package. To get it from a server of your own, add that
   as a package source to the VM template.
-- **Version 10 needs a newer CPU type** than many VMs have: `x86-64-v3` or `host`. Set it with
+- **Version 10 of Rocky Linux and AlmaLinux needs a newer CPU type** than many VMs have: `x86-64-v3` or `host`. Set it with
   [`vm.cpuType`](vmnodepool.md#cpu-type). AlmaLinux also has images for `x86-64-v2`.
-- **Version 10 may restart once before it joins.** A kernel module that Kubernetes needs is in the package
+- **Version 10 of Rocky Linux and AlmaLinux may restart once before it joins.** A kernel module that Kubernetes needs is in the package
   `kernel-modules-extra`. When the package sources no longer have it for the running kernel, the operator installs the newest
   kernel and restarts the host.
 - **SELinux stays as it is.** containerd doesn't separate containers with it by default.
 - **firewalld** blocks the traffic of pods unless you open the [ports of Kubernetes](https://kubernetes.io/docs/reference/networking/ports-and-protocols/)
   and of your network add-on. Do that, or turn it off, in the image or a playbook.
+
+On openSUSE Leap:
+
+- **Use the image whose name has `Minimal-VM` and `Cloud`**, from the
+  [appliances of the release](https://download.opensuse.org/distribution/leap/16.1/appliances/). The others don't have cloud-init.
+- **The versions of kubeadm, kubelet and the network plugins are locked** (`zypper locks`), so that updates of the host leave them alone.
+- **SELinux stays as it is**, as on the Red Hat family.
 
 #### `versions`
 
@@ -267,13 +286,13 @@ kubeadmJoin:
       -----END PGP PUBLIC KEY BLOCK-----
 ```
 
-- `url` is the directory with the files `Packages` and `InRelease`, or for the Red Hat family, with `repodata`. `{type}` stands for
+- `url` is the directory with the files `Packages` and `InRelease`, or for the Red Hat family and openSUSE, with `repodata`. `{type}` stands for
   `deb` or `rpm`, whichever the host uses. You can leave it out if all hosts use the same. `{minor}` stands for the cluster's minor version, such as
   `v1.36`, so that it stays right after an upgrade. Without `{minor}`, change the URL when you upgrade the
   cluster to another minor version.
 - `key` is the public key that the repository is signed with. A mirror that copies `pkgs.k8s.io` unchanged keeps its
   signature, whose key is `https://pkgs.k8s.io/core:/stable:/v1.36/deb/Release.key`. Without `key`, hosts get it from
-  `Release.key` in the repository, or for the Red Hat family, from `repodata/repomd.xml.key`. They then trust whoever runs that server, so give the key if you can. With `http://` you must.
+  `Release.key` in the repository, or for the Red Hat family and openSUSE, from `repodata/repomd.xml.key`. They then trust whoever runs that server, so give the key if you can. With `http://` you must.
 - The hosts must trust the server's certificate. For a CA of your own, add it to the image, or with
   [`files`](#files) and a playbook, which both run before the host joins.
 - Logins in the URL aren't supported.
@@ -338,8 +357,8 @@ kubeadmJoin:
 
 - apt, the download of the package key and containerd use it, for `http` and `https`. The settings stay on the host, so that later
   updates and image pulls work too.
-- On the Red Hat family, dnf only uses it while the host joins, because it has no exceptions like `noProxy`. For later updates,
-  set `proxy` in the image's `/etc/dnf/dnf.conf`.
+- dnf and zypper only use it while the host joins. For later updates, set `proxy` in the image's `/etc/dnf/dnf.conf`, or on
+  openSUSE, `/etc/sysconfig/proxy`.
 - `noProxy` are names, domains, IP addresses and networks that hosts reach directly. The API server and the host itself always are.
   apt only knows names and IPv4 addresses, so list a package mirror by its name.
 - `loginSecretRef` is a Secret in the operator's namespace with the keys `username` and `password`. On the hosts, only
@@ -351,6 +370,84 @@ HostConfig's own `proxy` replaces it as a whole. Only hosts that join afterwards
 also when the login changes.
 
 The operator itself doesn't use this proxy.
+### `k3sJoin`
+
+For clusters made with [k3s](https://k3s.io). Each host joins the cluster the operator runs in as an agent, after the
+playbooks.
+
+```yaml
+spec:
+  k3sJoin:
+    serverURL: https://k3s.example.com:6443
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `serverURL` | required | the address of a k3s server, or of what stands in front of several |
+| `version` | the API server's | the version of k3s, such as `1.36.8+k3s1`, or `Cluster` |
+| `downloadURL` | the releases of k3s on GitHub | where hosts download k3s from |
+| `images` | the registries | [mirrors](#images) for the images, and the `pause` image |
+| `proxy` | none | [HTTP proxy](#proxy) for the download and the images |
+| `labels` | none | labels of the nodes |
+
+**For each run, the operator** creates a bootstrap token that expires and is deleted when the run ends, as with
+kubeadm. It gives the hosts the token together with the hash of the cluster's CA, so they join no other cluster. Nobody
+has to copy the server's own token, which never expires. A host that has
+`/var/lib/rancher/k3s/agent/client-kubelet.crt` already joined and is left alone. Nodes that joined don't need the token
+again, also not after a restart.
+
+**On the host**, it downloads the one file `k3s`, checks it with the SHA-256 sums of the same release, and writes
+`/etc/rancher/k3s/config.yaml` and the service `k3s-agent`, like k3s' own installer. k3s has containerd and the network
+plugin built in. Swap stays as it is.
+
+- **`version`:** the minor version must be the cluster's. With `version` set, nodes with another one are outdated, and a
+  VMNodePool can [replace them](vmnodepool.md#outdated-vms). `Cluster` follows the cluster: update the servers, and the
+  nodes follow.
+- **`downloadURL`:** a server of your own needs `v1.36.8+k3s1/k3s` and `v1.36.8+k3s1/sha256sum-amd64.txt` below that URL; for arm64
+  `k3s-arm64` and `sha256sum-arm64.txt`. Without one, put `k3s` into the VM template as `/usr/local/bin/k3s`: a host that has the
+  right version downloads nothing.
+- **Mirrors:** if a mirror doesn't have an image or doesn't answer, k3s asks the registry itself.
+- **Distributions:** tested with Ubuntu 24.04, Debian 13, Rocky Linux 9 and 10, Fedora 45 and openSUSE Leap 16.1.
+- **SELinux stays as it is.** Hosts that use it also get the package `k3s-selinux`, which tells SELinux what k3s may do, and
+  `container-selinux` from the distribution. The first one comes from `rpm.rancher.io`, k3s' own package source, and hosts check its signature. A host that
+  has the policy already asks nobody: if your hosts can't reach that server, install both packages in the VM template. By default, k3s
+  doesn't separate containers with SELinux.
+- **Version 10 of Rocky Linux and AlmaLinux** needs a [newer CPU type](#distributions) here too, and may restart once before it joins.
+
+These connections must be open:
+
+| From | To | Port |
+|---|---|---|
+| the hosts | the k3s servers | TCP 6443 |
+| all nodes | all nodes | UDP 8472, for the network plugin that k3s brings (VXLAN) |
+| all nodes | all nodes | TCP 10250, for logs, `kubectl exec` and metrics |
+
+The rest of [Joining the cluster](#joining-the-cluster) about labels, taints and waiting for the nodes holds for k3s too.
+
+### `rke2Join`
+
+For clusters made with [RKE2](https://docs.rke2.io). It has the same fields as [`k3sJoin`](#k3sjoin) and works the same way,
+because RKE2 contains k3s:
+
+```yaml
+spec:
+  rke2Join:
+    serverURL: https://rke2.example.com:9345
+```
+
+What differs:
+
+- **`serverURL` has port 9345,** where nodes register, not the API server's 6443. The hosts need both ports.
+- **`version`** looks like `1.36.8+rke2r1`.
+- **`downloadURL`:** hosts get `rke2.linux-amd64.tar.gz` and its SHA-256 sums from the releases of RKE2 on GitHub, or from below
+  that URL. They unpack it in `/usr/local`, as RKE2's own installer does.
+- **Images:** RKE2 pulls more and larger ones than k3s when a node joins, by default from Docker Hub. Without a
+  [mirror](#images), many new nodes can reach its rate limit.
+- **Files on the host** are in `/etc/rancher/rke2` and `/var/lib/rancher/rke2`, and the service is `rke2-agent`.
+- **SELinux:** the package is `rke2-selinux`.
+- **Ports between nodes** depend on your network plugin; see [RKE2's list](https://docs.rke2.io/install/requirements).
+- **Tested** with the same distributions as k3s, and with RKE2's default network plugin only.
+
 ### `job`
 
 `job.image` is the Ansible image for this HostConfig, instead of the Helm value
@@ -368,6 +465,63 @@ job:
 - **The pull policy, pull secrets, CPU and memory** in the Helm values apply to it too.
 - **Another image doesn't configure hosts again.** Hosts that are new, changed or failed get it
   with their next run. To use it for all, [run it again](#how-a-run-works).
+
+### `rollout`
+
+By default, a change runs on all hosts at once, up to 40 in a run. A playbook that restarts containerd or the network
+then disturbs every node at the same time, and a mistake reaches all of them. With `rollout`, a change goes
+to a few hosts at a time:
+
+```yaml
+spec:
+  rollout:
+    maxUnavailable: "1"   # or a percentage of the hosts, such as "25%"
+    drain: true           # move the pods away first; the default is false
+```
+
+`maxUnavailable` is a number, or a percentage that is rounded up. The default is `1`.
+
+- **The next hosts wait until the last ones are back.** With `kubeadmJoin`, that means until their nodes are Ready,
+  and at least a minute after the run, because Kubernetes takes most of a minute to notice a kubelet that stopped. The
+  operator doesn't know the nodes of other HostConfigs, so there it only waits for the run.
+- **Hosts that are down count too:** a host whose VM or node isn't Ready takes one of the places. If it can be
+  configured, it goes first.
+- **A failed host stops the rollout.** The others keep their earlier configuration, and only the failed
+  host is tried again. After you change the HostConfig once more, the failed hosts get that first, and the others follow when
+  it worked. If you take the change back, the hosts it never reached need no run.
+- **New hosts don't wait.** They join with the next run, also while a rollout is stopped.
+- **Pods stay on a node** while Ansible works on it, unless you set [`drain`](#moving-the-pods-away-first).
+
+To see how far it is:
+
+```bash
+kubectl get hostconfig workers -o jsonpath='{range .status.hosts[*]}{.name}{"\t"}{.state}{"\t"}{.message}{"\n"}{end}'
+```
+
+Changing `rollout` doesn't configure hosts again.
+
+#### Moving the pods away first
+
+With `drain: true`, the operator empties a node before a changed configuration goes to its host. Use it when your
+playbooks restart containerd, the network or the machine. It needs `kubeadmJoin`, `k3sJoin` or `rke2Join`.
+
+1. It cordons the node and evicts its pods. PodDisruptionBudgets are respected. Pods of DaemonSets stay, and so does the
+   operator's own pod.
+2. The run starts when the pods of all hosts of this step are gone. After the Helm value `drainTimeout`, 10
+   minutes by default, it starts with those that are left.
+3. When the node has been Ready for a minute after the run, pods can go to it again, and the next host follows.
+
+- **Make sure that the other nodes have room.** The operator doesn't check it. With
+  [`scaling.pendingPods`](vmnodepool.md#scaling-for-pending-pods), evicted pods that find no place can make the pool add a VM.
+- **A node whose run failed stays cordoned** until a run succeeds, so that nothing starts on a node that is half configured.
+- **A node that was cordoned before stays cordoned** afterwards.
+- **Hosts are left out** while their node, or a pod on it, has the annotation `pvekit.dev/do-not-disrupt: "true"`. They keep
+  their earlier configuration until it's gone.
+- **If you change your mind:** when you take the change back, turn `drain` off or delete the HostConfig, the node takes pods
+  again. With the annotation `pvekit.dev/paused`, everything stays as it is.
+- **New hosts aren't drained,** and neither are nodes that aren't Ready.
+
+The node has the annotation `pvekit.dev/drained-for` meanwhile. The Helm value `drainNodes` must be `true`, as it is by default.
 
 ### `timeout`
 
@@ -407,12 +561,12 @@ sequenceDiagram
    join. It's retried twice when a host fails. The Job avoids running on the nodes it
    configures when there are others. It uses the operator's
    [`nodeSelector` and `tolerations`](../reference/configuration.md#running-on-the-control-plane).
-4. The operator records each host's result. A failed host doesn't hold back the others,
-   and is tried again ten minutes later.
+4. The operator records each host's result. A failed host doesn't hold back the others, unless there is
+   a [`rollout`](#rollout), and is tried again ten minutes later.
 
 A change to the spec, or to a Secret or ConfigMap it uses for files, playbooks or variables, configures
-every host again. Changes in ConfigMaps and Secrets are noticed within the operator's
-`resyncPeriod`. Changing only `ssh`, `job` or `timeout` doesn't start a run.
+every host again, all at once or [in steps](#rollout). Changes in ConfigMaps and Secrets are noticed within the operator's
+`resyncPeriod`. Changing only `ssh`, `job`, `rollout` or `timeout` doesn't start a run.
 
 To run again without a change:
 
@@ -428,7 +582,7 @@ With `kubeadmJoin`, for each run the operator:
    which kubeadm creates. The hosts must reach that address;
 2. creates a bootstrap token in `kube-system`, valid for `timeout` plus five minutes, and
    deletes it when the run ends;
-3. with `installPackages`, turns swap off, loads the kernel modules, sets the sysctls,
+3. with `installPackages`, turns swap off for good (in `/etc/fstab`, and systemd's `swap.target`), loads the kernel modules, sets the sysctls,
    and installs containerd and the cluster's minor version of kubeadm and kubelet from
    `pkgs.k8s.io` or [your mirror](#kubernetespackages);
 4. runs `kubeadm join`, pinning the cluster's CA. A host that has
@@ -471,7 +625,7 @@ status:
 
 | State | Meaning |
 |---|---|
-| `Pending` | waits for a run |
+| `Pending` | waits for a run; with a [`rollout`](#rollout), the message says what for |
 | `Running` | in the current run |
 | `Configured` | the last run succeeded with the current configuration |
 | `Failed` | the last run failed; tried again after ten minutes |
@@ -484,6 +638,7 @@ status:
 | `Ready` | False | `Running` | a Job is running; the message names it, and says why its pod hasn't started if it hasn't |
 | `Ready` | False | `HostFailed` | a host failed; the message names the task it failed on and the command that shows the log |
 | `Ready` | False | `WaitingForHosts` | the VMNodePool has no Ready VM yet |
+| `Ready` | False | `RollingOut` | hosts wait to get a change, because of [`rollout`](#rollout) |
 | `Ready` | False | `NodesNotReady` | hosts joined but their nodes aren't Ready |
 | `Ready` | False | `VMNodePoolNotFound`, `SecretNotFound`, `ConfigMapNotFound` | something the HostConfig names doesn't exist |
 | `Ready` | False | `SecretNotAllowed` | it names a Secret that the operator itself runs with, such as the Proxmox token |
@@ -501,10 +656,11 @@ The API server rejects a HostConfig when:
 
 - its name isn't a DNS label of at most 40 characters;
 - it sets both or neither of `hosts` and `vmNodePoolRef`;
-- it sets none of `files`, `playbooks` and `kubeadmJoin`;
+- it sets none of `files`, `playbooks`, `kubeadmJoin`, `k3sJoin` and `rke2Join`, or more than one of the last three;
 - a file's path isn't absolute, or it sets both or neither of `secretRef` and `configMapRef`;
 - a playbook sets both or neither of `inline` and `configMapRef`;
-- a host's name isn't a DNS label, or its address isn't an IP address or DNS name.
+- a host's name isn't a DNS label, or its address isn't an IP address or DNS name;
+- `rollout.maxUnavailable` isn't a number from 1, or a percentage from `1%` to `100%`.
 
 ## Deleting a HostConfig
 

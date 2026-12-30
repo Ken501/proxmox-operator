@@ -65,7 +65,8 @@ jobs:
       - name: Lint and render the chart
         run: make helm-lint
 
-  # The operator joins a container with Ubuntu or Rocky Linux to a kind cluster over SSH, with kubeadm
+  # The operator joins a container with one of these distributions to a kind cluster over SSH, with
+  # kubeadm, and one with Ubuntu to a cluster of k3s and one of RKE2
   kind:
     name: ${{ matrix.name }}
     strategy:
@@ -74,8 +75,22 @@ jobs:
         include:
           - name: HostConfig in kind # a required check
             host: mirror.gcr.io/library/ubuntu:24.04
+            test: test/kind/run.sh
           - name: HostConfig in kind (Rocky Linux)
             host: mirror.gcr.io/rockylinux/rockylinux:10
+            test: test/kind/run.sh
+          - name: HostConfig in kind (Fedora)
+            host: mirror.gcr.io/library/fedora:45
+            test: test/kind/run.sh
+          - name: HostConfig in kind (openSUSE Leap)
+            host: mirror.gcr.io/opensuse/leap:16.1
+            test: test/kind/run.sh
+          - name: HostConfig in k3s
+            host: mirror.gcr.io/library/ubuntu:24.04
+            test: test/k3s/run.sh k3s
+          - name: HostConfig in RKE2
+            host: mirror.gcr.io/library/ubuntu:24.04
+            test: test/k3s/run.sh rke2
     runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER) || 'ubuntu-latest' }}
     container:
       image: mirror.gcr.io/library/docker:29
@@ -103,7 +118,7 @@ jobs:
           install -m 755 "linux-$arch/helm" /usr/local/bin/helm
 
       - name: Test
-        run: test/kind/run.sh
+        run: ${{ matrix.test }}
         env:
           HOST_BASE: ${{ matrix.host }}
 

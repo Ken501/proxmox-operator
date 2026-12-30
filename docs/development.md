@@ -24,7 +24,8 @@ setup-envtest) into `./bin` at pinned versions. `make help` lists the targets.
 | `hack/` | generator configuration |
 | `test/chart/` | the chart's Pod Security test |
 | `test/e2e/` | the end-to-end test against Proxmox |
-| `test/kind/` | the end-to-end test of HostConfig in kind; `HOST_BASE` is the distribution of the host, for example `mirror.gcr.io/library/debian:trixie` or `mirror.gcr.io/rockylinux/rockylinux:10` |
+| `test/kind/` | the end-to-end test of HostConfig in kind; `HOST_BASE` is the distribution of the host, for example `mirror.gcr.io/library/debian:trixie`, `mirror.gcr.io/rockylinux/rockylinux:10`, `mirror.gcr.io/library/fedora:45` or `mirror.gcr.io/opensuse/leap:16.1` |
+| `test/k3s/` | the same for joining a cluster of k3s, or with `rke2` as its argument, of RKE2 |
 | `website/` | builds the [documentation website](#the-documentation-website) from `docs/` |
 
 ## Changing the API

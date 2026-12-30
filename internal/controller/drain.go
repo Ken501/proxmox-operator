@@ -78,27 +78,34 @@ func (p *pass) drain(ctx context.Context, e *v1alpha1.VMStatus) bool {
 // evictPods cordons a node and evicts its pods. It returns how many are still there, and
 // those a PodDisruptionBudget protects.
 func (p *pass) evictPods(ctx context.Context, node *corev1.Node) (left int, blocked []string, err error) {
-	if !node.Spec.Unschedulable {
+	// A HostConfig that cordoned it must not uncordon it anymore.
+	if _, other := node.Annotations[drainedForAnnotation]; other || !node.Spec.Unschedulable {
 		base := node.DeepCopy()
 		node.Spec.Unschedulable = true
+		delete(node.Annotations, drainedForAnnotation)
 		if err := p.Patch(ctx, node, client.MergeFrom(base)); err != nil {
 			return 0, nil, err
 		}
 	}
+	return evictFrom(ctx, p.Client, p.Reader, node, func(*corev1.Pod) bool { return false })
+}
+
+// evictFrom evicts the pods on a node, except those that stay.
+func evictFrom(ctx context.Context, c client.Client, reader client.Reader, node *corev1.Node, stays func(*corev1.Pod) bool) (left int, blocked []string, err error) {
 	var pods corev1.PodList
-	if err := p.Reader.List(ctx, &pods, client.MatchingFields{"spec.nodeName": node.Name}); err != nil {
+	if err := reader.List(ctx, &pods, client.MatchingFields{"spec.nodeName": node.Name}); err != nil {
 		return 0, nil, err
 	}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		if !movable(pod) {
+		if !movable(pod) || stays(pod) {
 			continue
 		}
 		left++
 		if pod.DeletionTimestamp != nil {
 			continue
 		}
-		held, err := p.evict(ctx, pod)
+		held, err := evict(ctx, c, pod)
 		switch {
 		case apierrors.IsNotFound(err):
 			left--
@@ -113,12 +120,12 @@ func (p *pass) evictPods(ctx context.Context, node *corev1.Node) (left int, bloc
 
 // evict asks the API server to evict a pod. held is true when a PodDisruptionBudget doesn't
 // allow it now.
-func (p *pass) evict(ctx context.Context, pod *corev1.Pod, opts ...client.SubResourceCreateOption) (held bool, err error) {
+func evict(ctx context.Context, c client.Client, pod *corev1.Pod, opts ...client.SubResourceCreateOption) (held bool, err error) {
 	// While the budget is new, the API server says to come back in 10 seconds, and the client
 	// would do so ten times before it returns.
 	limited, cancel := context.WithTimeout(ctx, evictWait)
 	defer cancel()
-	err = p.SubResource("eviction").Create(limited, pod, &policyv1.Eviction{}, opts...)
+	err = c.SubResource("eviction").Create(limited, pod, &policyv1.Eviction{}, opts...)
 	if apierrors.IsTooManyRequests(err) || err != nil && limited.Err() != nil && ctx.Err() == nil {
 		return true, nil
 	}

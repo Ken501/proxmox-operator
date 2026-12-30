@@ -2,11 +2,12 @@
   hosts: all
   gather_facts: true
   vars:
-    pvekit_rpm: "{{ ansible_facts['os_family'] == 'RedHat' }}"
-    pvekit_repo: "{{ pvekit_packages_url | replace('{type}', 'rpm' if pvekit_rpm else 'deb') }}"
+    pvekit_manager: "{{ {'Debian': 'apt', 'RedHat': 'dnf', 'Suse': 'zypper'}[ansible_facts['os_family']] | default('') }}"
+    pvekit_repo: "{{ pvekit_packages_url | replace('{type}', 'deb' if pvekit_manager == 'apt' else 'rpm') }}"
     # What follows the name of a package for a version, which the distribution adds its own revision to
-    pvekit_containerd_pin: "{{ ('-' if pvekit_rpm else '=') ~ pvekit_containerd_version ~ '-*' if pvekit_containerd_version else '' }}"
-    pvekit_kubernetes_pin: "{{ ('-' if pvekit_rpm else '=') ~ pvekit_kubernetes_version ~ '-*' if pvekit_kubernetes_version else '' }}"
+    pvekit_pin: "{{ {'apt': ['=', '-*'], 'dnf': ['-', '-*'], 'zypper': ['=', '']}[pvekit_manager] }}"
+    pvekit_containerd_pin: "{{ pvekit_containerd_version | ternary(pvekit_pin | join(pvekit_containerd_version), '') }}"
+    pvekit_kubernetes_pin: "{{ pvekit_kubernetes_version | ternary(pvekit_pin | join(pvekit_kubernetes_version), '') }}"
     pvekit_proxy_environment: "{{ {'http_proxy': pvekit_proxy, 'https_proxy': pvekit_proxy, 'no_proxy': pvekit_no_proxy} if pvekit_proxy else {} }}"
   tasks:
     # kubeadm writes this file when a node joins, so joined hosts are left alone
@@ -20,8 +21,15 @@
       block:
         - name: Check the distribution
           ansible.builtin.assert:
-            that: ansible_facts['os_family'] in ['Debian', 'RedHat']
-            fail_msg: installPackages supports Debian, Ubuntu and the Red Hat family; set it to false and install containerd, kubeadm and kubelet with a playbook
+            that: pvekit_manager | length > 0
+            fail_msg: installPackages supports Debian, Ubuntu, the Red Hat family and openSUSE; set it to false and install containerd, kubeadm and kubelet with a playbook
+
+        # Not every swap area is in /etc/fstab: systemd also makes units for compressed memory (zram) and
+        # for partitions that it finds. It would start them again after a reboot, or even before
+        - name: Keep systemd from turning swap on
+          ansible.builtin.systemd_service:
+            name: swap.target
+            masked: true
 
         - name: Turn swap off
           ansible.builtin.command: swapoff -a
@@ -39,49 +47,8 @@
             regexp: '^([^#\n]\S*\s+\S+\s+swap\s.*)$'
             replace: '# \1'
 
-        - name: Load the kernel modules at boot
-          ansible.builtin.copy:
-            dest: /etc/modules-load.d/pvekit-kubernetes.conf
-            content: "overlay\nbr_netfilter\n"
-            mode: "0644"
-
-        # Since version 10, the Red Hat family has br_netfilter in a package of its own
-        - name: Look for the kernel modules
-          when: pvekit_rpm
-          ansible.builtin.command: modprobe -n -a overlay br_netfilter
-          changed_when: false
-          failed_when: false
-          register: pvekit_modules
-
-        - name: Install the kernel modules
-          when: pvekit_rpm and pvekit_modules.rc != 0
-          environment: "{{ pvekit_proxy_environment }}"
-          block:
-            - name: Look for the modules of the running kernel
-              ansible.builtin.command: dnf -q -y repoquery kernel-modules-extra-{{ ansible_facts['kernel'] }}
-              changed_when: false
-              register: pvekit_modules_package
-
-            - name: Install the modules of the running kernel
-              when: pvekit_modules_package.stdout | length > 0
-              ansible.builtin.dnf:
-                name: kernel-modules-extra-{{ ansible_facts['kernel'] }}
-
-            # The package sources only keep the modules of some kernels
-            - name: Install the newest kernel with its modules
-              when: pvekit_modules_package.stdout | length == 0
-              ansible.builtin.dnf:
-                name: [kernel, kernel-modules-extra]
-                state: latest
-
-            - name: Restart the host with the newest kernel
-              when: pvekit_modules_package.stdout | length == 0
-              ansible.builtin.reboot:
-                reboot_timeout: 900
-
-        - name: Load the kernel modules now
-          ansible.builtin.command: modprobe -a overlay br_netfilter
-          changed_when: false
+        - name: Load the kernel modules
+          ansible.builtin.import_tasks: modules.yaml
 
         - name: Set the network sysctls
           ansible.builtin.copy:
@@ -108,7 +75,7 @@
             - /etc/containerd/pvekit-proxy.env
 
         - name: Set the proxy of apt
-          when: pvekit_proxy | length > 0 and not pvekit_rpm
+          when: pvekit_proxy | length > 0 and pvekit_manager == 'apt'
           ansible.builtin.copy:
             dest: /etc/apt/apt.conf.d/95pvekit-proxy
             content: |
@@ -124,11 +91,11 @@
         # One that doesn't work, from the template or an earlier run, would stop apt here
         - name: Remove an old source of the Kubernetes packages
           ansible.builtin.file:
-            path: "{{ '/etc/yum.repos.d/kubernetes.repo' if pvekit_rpm else '/etc/apt/sources.list.d/kubernetes.list' }}"
+            path: "{{ {'apt': '/etc/apt/sources.list.d/kubernetes.list', 'dnf': '/etc/yum.repos.d/kubernetes.repo', 'zypper': '/etc/zypp/repos.d/kubernetes.repo'}[pvekit_manager] }}"
             state: absent
 
         - name: Install containerd
-          when: not pvekit_rpm
+          when: pvekit_manager == 'apt'
           ansible.builtin.apt:
             name: ["containerd{{ pvekit_containerd_pin }}", ca-certificates, gpg]
             update_cache: true
@@ -139,7 +106,7 @@
 
         # Most of the Red Hat family don't have containerd
         - name: Install containerd with dnf
-          when: pvekit_rpm
+          when: pvekit_manager == 'dnf'
           environment: "{{ pvekit_proxy_environment }}"
           block:
             - name: Look for containerd in the host's package sources
@@ -161,6 +128,17 @@
               ansible.builtin.dnf:
                 name: "{{ 'containerd' if 'containerd' in pvekit_containerd_found.stdout_lines else 'containerd.io' }}{{ pvekit_containerd_pin }}"
                 allow_downgrade: true
+
+        # Not the module for zypper: it isn't part of Ansible itself, so an image of your own may lack it
+        - name: Install containerd with zypper
+          when: pvekit_manager == 'zypper'
+          ansible.builtin.command:
+            argv: [zypper, --non-interactive, install, --oldpackage, "containerd{{ pvekit_containerd_pin }}"]
+          environment: "{{ pvekit_proxy_environment | combine({'ZYPP_LOCK_TIMEOUT': '300'}) }}"
+          changed_when: true
+          register: pvekit_zypper
+          # 102 and 103 ask for a restart of the host or of zypper after the installation
+          failed_when: pvekit_zypper.rc not in [0, 102, 103]
 
         - name: Create the containerd configuration directory
           ansible.builtin.file:
@@ -268,7 +246,7 @@
             daemon_reload: true
 
         - name: Install Kubernetes with apt
-          when: not pvekit_rpm
+          when: pvekit_manager == 'apt'
           block:
             - name: Create the keyring directory
               ansible.builtin.file:
@@ -311,7 +289,7 @@
               changed_when: false
 
         - name: Install Kubernetes with dnf
-          when: pvekit_rpm
+          when: pvekit_manager == 'dnf'
           environment: "{{ pvekit_proxy_environment }}"
           block:
             - name: Add the given Kubernetes package key
@@ -332,11 +310,65 @@
                 repo_gpgcheck: true
                 exclude: kubeadm kubelet kubectl cri-tools kubernetes-cni
 
+            # kubelet needs the network plugins, but Fedora has a package that passes for this one and
+            # puts them where neither containerd nor the network add-ons look
             - name: Install kubeadm and kubelet
               ansible.builtin.dnf:
-                name: ["kubeadm{{ pvekit_kubernetes_pin }}", "kubelet{{ pvekit_kubernetes_pin }}"]
+                name: ["kubeadm{{ pvekit_kubernetes_pin }}", "kubelet{{ pvekit_kubernetes_pin }}", kubernetes-cni]
                 disable_excludes: kubernetes
                 allow_downgrade: true
+
+        - name: Install Kubernetes with zypper
+          when: pvekit_manager == 'zypper'
+          environment: "{{ pvekit_proxy_environment | combine({'ZYPP_LOCK_TIMEOUT': '300'}) }}"
+          block:
+            - name: Copy the given Kubernetes package key
+              when: pvekit_packages_key | length > 0
+              ansible.builtin.copy:
+                dest: /etc/zypp/pvekit-kubernetes.key
+                content: "{{ pvekit_packages_key }}"
+                mode: "0644"
+
+            # zypper refuses a repository that is signed with a key it doesn't know
+            - name: Trust the Kubernetes package key
+              ansible.builtin.rpm_key:
+                key: "{{ '/etc/zypp/pvekit-kubernetes.key' if pvekit_packages_key else pvekit_repo ~ '/repodata/repomd.xml.key' }}"
+
+            - name: Add the Kubernetes packages
+              ansible.builtin.copy:
+                dest: /etc/zypp/repos.d/kubernetes.repo
+                content: |
+                  [kubernetes]
+                  name=Kubernetes
+                  enabled=1
+                  autorefresh=1
+                  baseurl={{ pvekit_repo }}/
+                  gpgcheck=1
+                  repo_gpgcheck=1
+                mode: "0644"
+
+            # Of the template, for example
+            - name: Release versions that are held
+              ansible.builtin.command: zypper --non-interactive removelock kubeadm kubelet kubernetes-cni
+              changed_when: false
+
+            - name: Install kubeadm and kubelet
+              ansible.builtin.command:
+                argv:
+                  - zypper
+                  - --non-interactive
+                  - install
+                  - --oldpackage
+                  - "kubeadm{{ pvekit_kubernetes_pin }}"
+                  - "kubelet{{ pvekit_kubernetes_pin }}"
+                  - kubernetes-cni
+              changed_when: true
+              register: pvekit_zypper
+              failed_when: pvekit_zypper.rc not in [0, 102, 103]
+
+            - name: Hold their versions
+              ansible.builtin.command: zypper --non-interactive addlock kubeadm kubelet kubernetes-cni
+              changed_when: false
 
         - name: Start kubelet at boot
           ansible.builtin.systemd_service:

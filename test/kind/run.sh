@@ -142,13 +142,16 @@ sed "s/HOST_ADDRESS/$address/" test/kind/hostconfig.yaml | k apply -f -
 step "Wait for containerd on the host, then copy the cluster's network images"
 for _ in $(seq 180); do
   # Written after the join playbook's last restart of containerd
-  docker exec $HOST test -e /etc/apt/keyrings/kubernetes-apt-keyring.asc && break
+  docker exec $HOST grep -rqs pkgs.k8s.io /etc/apt/sources.list.d /etc/yum.repos.d /etc/zypp/repos.d && break
   sleep 2
 done
 images=$(docker exec $CP crictl images -o json | grep -oE '"[^"]*(kindnetd|kube-proxy|/pause):[^"]+"' | tr -d '"')
 # shellcheck disable=SC2086 # one argument per image
 docker exec $CP ctr -n k8s.io images export --platform "linux/$(docker version -f '{{.Server.Arch}}')" /root/images.tar $images
 docker cp -q $CP:/root/images.tar "$work/images.tar"
+# openSUSE has ctr in a package of its own and under another name; only this test needs it
+docker exec -e ZYPP_LOCK_TIMEOUT=300 $HOST sh -c 'command -v ctr ||
+  { zypper -n install containerd-ctr && ln -s containerd-ctr /usr/sbin/ctr; }' >/dev/null
 load $HOST "$work/images.tar"
 
 step "Wait for the HostConfig to be Ready"
@@ -173,6 +176,7 @@ step "Check the results"
 [ "$(docker exec $HOST cat /etc/pvekit-e2e)" = "hello from a Secret" ]
 [ -z "$(k -n kube-system get secrets --field-selector type=bootstrap.kubernetes.io/token -l pvekit.dev/hostconfig -o name)" ]
 docker exec $HOST test ! -e /etc/kubernetes/pvekit-join.json
+[ "$(docker exec $HOST systemctl is-enabled swap.target)" = masked ]
 docker exec $HOST grep -q '^resolvConf: /run/systemd/resolve/resolv.conf$' /var/lib/kubelet/config.yaml
 docker exec $HOST test ! -e /run/systemd/resolve/resolv.conf
 [ "$(docker exec $HOST grep -o -- '--resolv-conf=[^ "]*' /var/lib/kubelet/kubeadm-flags.env)" = --resolv-conf=/etc/resolv.conf ]
@@ -181,12 +185,15 @@ step "Start a pod on the host"
 # With the pod network, which the operator's own pods don't show: they don't run there
 k run e2e-pod --image="$ANSIBLE_IMAGE" --image-pull-policy=IfNotPresent --overrides='{"spec":{"nodeName":"'$HOST'"}}' --command -- sleep 600
 k wait pod/e2e-pod --for=condition=Ready --timeout=180s
-k delete pod e2e-pod --now --wait=false
 
-step "Run it again: a joined host must be left alone"
+step "Run it again: the pod must leave first, and a joined host must be left alone"
+k patch hostconfig e2e --type=merge -p '{"spec":{"rollout":{"drain":true}}}'
 k annotate hostconfig e2e pvekit.dev/rerun=again
-k wait hostconfig/e2e --for=jsonpath='{.status.runs}'=2 --timeout=60s
+k wait hostconfig/e2e --for=jsonpath='{.status.runs}'=2 --timeout=120s
+[ -z "$(k get pod e2e-pod --ignore-not-found -o name)" ]
+[ "$(k get node $HOST -o jsonpath='{.spec.unschedulable}')" = true ]
 k wait hostconfig/e2e --for=condition=Ready --timeout=300s
+[ -z "$(k get node $HOST -o jsonpath='{.spec.unschedulable}')" ]
 # The Job must not run on the node it configures
 [ "$(k -n $NS get pods -l batch.kubernetes.io/job-name=hostconfig-e2e-2 -o jsonpath='{.items[0].spec.nodeName}')" = $CP ]
 

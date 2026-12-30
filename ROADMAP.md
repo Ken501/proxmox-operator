@@ -15,7 +15,6 @@ planned, roughly in order. It isn't a promise, and there are no dates. The
 - A web UI that shows the Proxmox cluster and its nodes.
 - LXC containers next to VMs.
 - Newer minor versions of Kubernetes, and help with upgrading a cluster to them.
-- Joining k3s clusters, then RKE2 clusters.
 - Joining Kubernetes through cloud-init, without SSH.
 - A stable API (`v1beta1`, then `v1`).
 
