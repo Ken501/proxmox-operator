@@ -274,16 +274,16 @@ func joinOf(np *v1alpha1.VMNodePool, configs []v1alpha1.HostConfig) *v1alpha1.Ho
 
 // joinsCluster reports whether a HostConfig joins its hosts to Kubernetes, in either way.
 func joinsCluster(hc *v1alpha1.HostConfig) bool {
-	return hc.Spec.KubeadmJoin != nil || hc.Spec.K3sJoin != nil
+	return hc.Spec.KubeadmJoin != nil || agentOf(hc) != nil
 }
 
 // joinLabels are the labels that a HostConfig itself gives its nodes.
 func joinLabels(hc *v1alpha1.HostConfig) map[string]string {
-	switch {
-	case hc.Spec.KubeadmJoin != nil:
+	if hc.Spec.KubeadmJoin != nil {
 		return hc.Spec.KubeadmJoin.Labels
-	case hc.Spec.K3sJoin != nil:
-		return hc.Spec.K3sJoin.Labels
+	}
+	if a := agentOf(hc); a != nil {
+		return a.labels
 	}
 	return nil
 }

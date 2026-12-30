@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/ansible"
 )
 
 const k3sServer = "https://k3s.example.com:6443"
@@ -44,7 +45,7 @@ func TestHostConfigJoinsK3s(t *testing.T) {
 
 	// Not a k3s cluster
 	got := runHostConfig(t, r, "k3s")
-	if c := condition(t, got.Status.Conditions, "Ready"); c.Reason != v1alpha1.ReasonJoinNotPossible || !strings.Contains(c.Message, "isn't a k3s cluster") {
+	if c := condition(t, got.Status.Conditions, "Ready"); c.Reason != v1alpha1.ReasonJoinNotPossible || !strings.Contains(c.Message, "isn't a cluster of k3s") {
 		t.Fatalf("condition = %+v", c)
 	}
 	r.ServerVersion = func() (string, error) { return "v1.36.8+k3s1", nil }
@@ -64,9 +65,9 @@ func TestHostConfigJoinsK3s(t *testing.T) {
 		t.Fatal(err)
 	}
 	var join struct {
-		Version string         `json:"pvekit_k3s_version"`
-		URL     string         `json:"pvekit_k3s_url"`
-		Config  map[string]any `json:"pvekit_k3s_config"`
+		Version string         `json:"pvekit_agent_version"`
+		URL     string         `json:"pvekit_agent_url"`
+		Config  map[string]any `json:"pvekit_agent_config"`
 		Labels  string         `json:"pvekit_node_labels"`
 		Proxy   string         `json:"pvekit_proxy"`
 		NoProxy string         `json:"pvekit_no_proxy"`
@@ -87,7 +88,7 @@ func TestHostConfigJoinsK3s(t *testing.T) {
 	if join.Proxy != "http://proxy.example.com:3128" || !strings.Contains(join.NoProxy, "k3s.example.com") {
 		t.Errorf("proxy = %s, not for %s", join.Proxy, join.NoProxy)
 	}
-	if !strings.Contains(string(files.Data["site.yaml"]), "k3s.yaml") || files.Data["join.yaml"] != nil {
+	if !strings.Contains(string(files.Data["site.yaml"]), "agent.yaml") || files.Data["join.yaml"] != nil {
 		t.Errorf("site = %s", files.Data["site.yaml"])
 	}
 
@@ -102,19 +103,43 @@ func TestHostConfigJoinsK3s(t *testing.T) {
 	}
 }
 
-func TestK3sVersion(t *testing.T) {
-	for _, c := range []struct{ want, server, got string }{
-		{"", "v1.36.8+k3s1", "1.36.8+k3s1"},
-		{"Cluster", "v1.36.8+k3s1", "1.36.8+k3s1"},
-		{"1.36.9+k3s2", "v1.36.8+k3s1", "1.36.9+k3s2"},
-		{"1.37.0+k3s1", "v1.36.8+k3s1", ""},
-		{"", "v1.36.8", ""},
-		{"", "v1.36.8+rke2r1", ""},
+func TestAgentVersion(t *testing.T) {
+	for _, c := range []struct {
+		kind              ansible.Agent
+		want, server, got string
+	}{
+		{ansible.K3s, "", "v1.36.8+k3s1", "1.36.8+k3s1"},
+		{ansible.K3s, "Cluster", "v1.36.8+k3s1", "1.36.8+k3s1"},
+		{ansible.K3s, "1.36.9+k3s2", "v1.36.8+k3s1", "1.36.9+k3s2"},
+		{ansible.K3s, "1.37.0+k3s1", "v1.36.8+k3s1", ""},
+		{ansible.K3s, "", "v1.36.8", ""},
+		{ansible.K3s, "", "v1.36.8+rke2r1", ""},
+		{ansible.RKE2, "", "v1.36.8+rke2r1", "1.36.8+rke2r1"},
+		{ansible.RKE2, "1.36.7+rke2r2", "v1.36.8+rke2r1", "1.36.7+rke2r2"},
+		{ansible.RKE2, "", "v1.36.8+k3s1", ""},
 	} {
-		got, err := k3sVersion(&v1alpha1.K3sJoin{Version: c.want}, c.server)
+		got, err := (&agent{kind: c.kind, version: c.want}).choose(c.server)
 		if got != c.got || (err == nil) != (c.got != "") {
-			t.Errorf("k3sVersion(%q, %q) = %q, %v; want %q", c.want, c.server, got, err, c.got)
+			t.Errorf("%s %q for %q = %q, %v; want %q", c.kind, c.want, c.server, got, err, c.got)
 		}
+	}
+}
+
+func TestAgentOfRKE2(t *testing.T) {
+	proxy, images := &v1alpha1.Proxy{URL: "http://p.example.com"}, &v1alpha1.ImageSources{Pause: "example.com/pause:1"}
+	hc := newHostConfig("rke2", func(s *v1alpha1.HostConfigSpec) {
+		s.RKE2Join = &v1alpha1.RKE2Join{ServerURL: "https://rke2.example.com:9345", Version: "1.36.8+rke2r1", Proxy: proxy, Images: images, Labels: map[string]string{"a": "b"}}
+	})
+	a := agentOf(hc)
+	if a == nil || a.kind != ansible.RKE2 || a.url != "https://rke2.example.com:9345" || a.downloads != rke2Downloads || a.proxy != proxy || a.images != images {
+		t.Fatalf("agent = %+v", a)
+	}
+	if !joinsCluster(hc) || joinLabels(hc)["a"] != "b" || versionsOf(hc).Kubernetes != "1.36.8+rke2r1" {
+		t.Error("labels or version are missing")
+	}
+	hc.Spec.RKE2Join.DownloadURL = "https://mirror.example.com/rke2"
+	if a := agentOf(hc); a.downloads != "https://mirror.example.com/rke2" {
+		t.Errorf("downloads = %s", a.downloads)
 	}
 }
 
@@ -156,6 +181,7 @@ func TestK3sJoinValidation(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		join v1alpha1.K3sJoin
+		rke2 *v1alpha1.RKE2Join
 		both bool
 		ok   bool
 	}{
@@ -166,10 +192,16 @@ func TestK3sJoinValidation(t *testing.T) {
 		{name: "a path", join: v1alpha1.K3sJoin{ServerURL: k3sServer + "/x"}},
 		{name: "kubeadm's version", join: v1alpha1.K3sJoin{ServerURL: k3sServer, Version: "1.36.8"}},
 		{name: "a download without https", join: v1alpha1.K3sJoin{ServerURL: k3sServer, DownloadURL: "http://mirror.example.com"}},
+		{name: "k3s' version for RKE2", rke2: &v1alpha1.RKE2Join{ServerURL: "https://rke2.example.com:9345", Version: "1.36.8+k3s1"}},
+		{name: "RKE2", rke2: &v1alpha1.RKE2Join{ServerURL: "https://rke2.example.com:9345", Version: "1.36.8+rke2r1"}, ok: true},
+		{name: "k3s and RKE2", join: v1alpha1.K3sJoin{ServerURL: k3sServer}, rke2: &v1alpha1.RKE2Join{ServerURL: "https://rke2.example.com:9345"}},
 		{name: "both", join: v1alpha1.K3sJoin{ServerURL: k3sServer}, both: true},
 	} {
 		hc := newHostConfig("k3s-valid", func(s *v1alpha1.HostConfigSpec) {
-			s.Playbooks, s.K3sJoin = nil, &c.join
+			s.Playbooks, s.RKE2Join = nil, c.rke2
+			if c.rke2 == nil || c.join.ServerURL != "" {
+				s.K3sJoin = &c.join
+			}
 			if c.both {
 				s.KubeadmJoin = &v1alpha1.KubeadmJoin{}
 			}

@@ -71,7 +71,7 @@ func (p *pass) otherVersions(ctx context.Context) map[string]bool {
 			continue
 		}
 		kubelet := plainVersion(info.KubeletVersion)
-		if hc.Spec.K3sJoin != nil {
+		if agentOf(hc) != nil {
 			kubelet = strings.TrimPrefix(info.KubeletVersion, "v") // +k3s2 is another release
 		}
 		differs := kubernetes != "" && kubelet != kubernetes ||
@@ -94,8 +94,8 @@ func (p *pass) wantedVersions(hc *v1alpha1.HostConfig) (kubernetes, containerd s
 	if err != nil {
 		return "", "", err
 	}
-	if hc.Spec.K3sJoin != nil {
-		kubernetes, err = k3sVersion(hc.Spec.K3sJoin, server)
+	if a := agentOf(hc); a != nil {
+		kubernetes, err = a.choose(server)
 		return kubernetes, "", err
 	}
 	v, err := version.ParseGeneric(server)
@@ -105,13 +105,13 @@ func (p *pass) wantedVersions(hc *v1alpha1.HostConfig) (kubernetes, containerd s
 	return nodeVersions(hc, v)
 }
 
-// versionsOf are the versions that a HostConfig sets, or nil. k3s has containerd built in.
+// versionsOf are the versions that a HostConfig sets, or nil. k3s and RKE2 have containerd built in.
 func versionsOf(hc *v1alpha1.HostConfig) *v1alpha1.NodeVersions {
-	switch {
-	case hc.Spec.KubeadmJoin != nil:
+	if hc.Spec.KubeadmJoin != nil {
 		return hc.Spec.KubeadmJoin.Versions
-	case hc.Spec.K3sJoin != nil && hc.Spec.K3sJoin.Version != "":
-		return &v1alpha1.NodeVersions{Kubernetes: hc.Spec.K3sJoin.Version}
+	}
+	if a := agentOf(hc); a != nil && a.version != "" {
+		return &v1alpha1.NodeVersions{Kubernetes: a.version}
 	}
 	return nil
 }

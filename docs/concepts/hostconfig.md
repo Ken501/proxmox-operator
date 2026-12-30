@@ -1,7 +1,7 @@
 # HostConfig
 
 A HostConfig configures machines over SSH with [Ansible](https://docs.ansible.com/) and
-can join them to your cluster with kubeadm or k3s. The machines are the VMs of a
+can join them to your cluster with kubeadm, k3s or RKE2. The machines are the VMs of a
 [VMNodePool](vmnodepool.md), or any hosts you list: VMs made by hand, or physical servers.
 
 - **Scope:** cluster
@@ -157,7 +157,7 @@ use a secret, or Ansible may print it in the Job's log.
 
 ### `kubeadmJoin`
 
-For clusters made with **kubeadm**. For k3s, there is [`k3sJoin`](#k3sjoin). RKE2 is [planned](../../ROADMAP.md#later).
+For clusters made with **kubeadm**. For others, there are [`k3sJoin`](#k3sjoin) and [`rke2Join`](#rke2join).
 
 When set (`{}` is enough), each host joins the cluster the operator runs in as a worker,
 after the playbooks. See [Joining the cluster](#joining-the-cluster).
@@ -401,6 +401,30 @@ These connections must be open:
 
 The rest of [Joining the cluster](#joining-the-cluster) about labels, taints and waiting for the nodes holds for k3s too.
 
+### `rke2Join`
+
+For clusters made with [RKE2](https://docs.rke2.io). It has the same fields as [`k3sJoin`](#k3sjoin) and works the same way,
+because RKE2 contains k3s:
+
+```yaml
+spec:
+  rke2Join:
+    serverURL: https://rke2.example.com:9345
+```
+
+What differs:
+
+- **`serverURL` has port 9345,** where nodes register, not the API server's 6443. The hosts need both ports.
+- **`version`** looks like `1.36.8+rke2r1`.
+- **`downloadURL`:** hosts get `rke2.linux-amd64.tar.gz` and its SHA-256 sums from the releases of RKE2 on GitHub, or from below
+  that URL. They unpack it in `/usr/local`, as RKE2's own installer does.
+- **Images:** RKE2 pulls more and larger ones than k3s when a node joins, by default from Docker Hub. Without a
+  [mirror](#images), many new nodes can reach its rate limit.
+- **Files on the host** are in `/etc/rancher/rke2` and `/var/lib/rancher/rke2`, and the service is `rke2-agent`.
+- **SELinux:** the package that is needed is `rke2-selinux`.
+- **Ports between nodes** depend on your network plugin; see [RKE2's list](https://docs.rke2.io/install/requirements).
+- **Tested** with Ubuntu 24.04 and RKE2's default network plugin only.
+
 ### `job`
 
 `job.image` is the Ansible image for this HostConfig, instead of the Helm value
@@ -586,7 +610,7 @@ The API server rejects a HostConfig when:
 
 - its name isn't a DNS label of at most 40 characters;
 - it sets both or neither of `hosts` and `vmNodePoolRef`;
-- it sets none of `files`, `playbooks`, `kubeadmJoin` and `k3sJoin`, or both of the last two;
+- it sets none of `files`, `playbooks`, `kubeadmJoin`, `k3sJoin` and `rke2Join`, or more than one of the last three;
 - a file's path isn't absolute, or it sets both or neither of `secretRef` and `configMapRef`;
 - a playbook sets both or neither of `inline` and `configMapRef`;
 - a host's name isn't a DNS label, or its address isn't an IP address or DNS name;

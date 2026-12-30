@@ -87,7 +87,7 @@ hostConfigs:
   # about 100 MiB for a few machines and more for many (docs/operations.md), plus what your
   # playbooks need. When the memory limit is too low, the run fails and is tried again.
   resources: {}
-  # -- Allow HostConfigs to join machines to this Kubernetes cluster (kubeadmJoin and k3sJoin). For that
+  # -- Allow HostConfigs to join machines to this Kubernetes cluster (kubeadmJoin, k3sJoin, rke2Join). For that
   # the operator may create and delete, but not read, Secrets in kube-system, where Kubernetes
   # keeps bootstrap tokens. Set it to false when you don't join nodes, to take away that
   # permission.

@@ -66,7 +66,7 @@ jobs:
         run: make helm-lint
 
   # The operator joins a container with Ubuntu or Rocky Linux to a kind cluster over SSH, with
-  # kubeadm, and one with Ubuntu to a k3s cluster
+  # kubeadm, and one with Ubuntu to a cluster of k3s and one of RKE2
   kind:
     name: ${{ matrix.name }}
     strategy:
@@ -81,7 +81,10 @@ jobs:
             test: test/kind/run.sh
           - name: HostConfig in k3s
             host: mirror.gcr.io/library/ubuntu:24.04
-            test: test/k3s/run.sh
+            test: test/k3s/run.sh k3s
+          - name: HostConfig in RKE2
+            host: mirror.gcr.io/library/ubuntu:24.04
+            test: test/k3s/run.sh rke2
     runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_RUNNER) || 'ubuntu-latest' }}
     container:
       image: mirror.gcr.io/library/docker:29

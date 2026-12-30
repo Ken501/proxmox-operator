@@ -313,6 +313,7 @@ _Appears in:_
 | `variablesSecretRef` _[KeyReference](#keyreference)_ | VariablesSecretRef selects a Secret key that holds a YAML or JSON document of<br />extra variables. They take precedence over Variables. |  | Optional: \{\} <br /> |
 | `kubeadmJoin` _[KubeadmJoin](#kubeadmjoin)_ | KubeadmJoin, when set, joins every host to the cluster the operator runs in with<br />`kubeadm join`, after the playbooks. Each host becomes a worker node named after<br />the host. |  | Optional: \{\} <br /> |
 | `k3sJoin` _[K3sJoin](#k3sjoin)_ | K3sJoin, when set, joins every host to the k3s cluster the operator runs in, as an agent,<br />after the playbooks. Each host becomes a node named after the host. |  | Optional: \{\} <br /> |
+| `rke2Join` _[RKE2Join](#rke2join)_ | RKE2Join, when set, joins every host to the RKE2 cluster the operator runs in, as an agent,<br />after the playbooks. Each host becomes a node named after the host. |  | Optional: \{\} <br /> |
 | `rollout` _[Rollout](#rollout)_ | Rollout, when set, brings a change to a few hosts at a time instead of to all at once. |  | Optional: \{\} <br /> |
 | `job` _[JobSpec](#jobspec)_ | Job has settings of the Jobs that configure the hosts. |  | Optional: \{\} <br /> |
 | `timeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#duration-v1-meta)_ | Timeout bounds one run, including its retries. | 30m | Optional: \{\} <br /> |
@@ -414,6 +415,7 @@ ImageSources are where containerd gets images from.
 _Appears in:_
 - [K3sJoin](#k3sjoin)
 - [KubeadmJoin](#kubeadmjoin)
+- [RKE2Join](#rke2join)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -819,6 +821,7 @@ Proxy is an HTTP proxy.
 _Appears in:_
 - [K3sJoin](#k3sjoin)
 - [KubeadmJoin](#kubeadmjoin)
+- [RKE2Join](#rke2join)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -841,6 +844,27 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `name` _string_ | Name of the Secret. |  | MinLength: 1 <br /> |
+
+
+#### RKE2Join
+
+
+
+RKE2Join configures how hosts join the RKE2 cluster the operator runs in.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `serverURL` _string_ | ServerURL is the address of an RKE2 server, or of what stands in front of several, for example<br />`https://rke2.example.com:9345`. Nodes register at<br />port 9345, not at the API server's 6443. The hosts must reach both. |  | MaxLength: 300 <br />Pattern: `^https://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?$` <br /> |
+| `version` _string_ | Version of RKE2, for example `1.36.8+rke2r1`. Its minor version must be the cluster's.<br />`Cluster` is the API server's own version. When unset, hosts get that too, but nodes that<br />joined already aren't outdated when the cluster gets another one. |  | Pattern: `^(Cluster\|[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}\+rke2r[0-9]\{1,3\})$` <br />Optional: \{\} <br /> |
+| `downloadURL` _string_ | DownloadURL is where hosts get RKE2 from: the file `v<version>/rke2.linux-amd64.tar.gz` below it, and the checksums<br />`v<version>/sha256sum-amd64.txt`. The default is the project's releases on GitHub. A host that has the<br />version in /usr/local/bin/rke2 already downloads nothing. |  | MaxLength: 500 <br />Pattern: `^https://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?(/[a-zA-Z0-9._~-]+)*/?$` <br />Optional: \{\} <br /> |
+| `proxy` _[Proxy](#proxy)_ | Proxy is the HTTP proxy for that download and for the images. The default is the operator's.<br />Hosts always reach the server directly. |  | Optional: \{\} <br /> |
+| `images` _[ImageSources](#imagesources)_ | Images is where RKE2 gets images from. The default is the operator's. |  | Optional: \{\} <br /> |
+| `labels` _object (keys:string, values:string)_ | Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added too. |  | Optional: \{\} <br /> |
 
 
 #### RegistryMirror

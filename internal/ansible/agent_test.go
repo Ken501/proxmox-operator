@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-func TestK3sRegistries(t *testing.T) {
-	registries, certificates := k3sRegistries([]Mirror{
+func TestAgentRegistries(t *testing.T) {
+	registries, certificates := agentRegistries(K3s, []Mirror{
 		{Registry: "docker.io", URL: "https://mirror.example.com/v2/hub/"},
 		{Registry: "*", URL: "https://all.example.com:5000", CA: "a certificate"},
 	})
@@ -22,17 +22,17 @@ func TestK3sRegistries(t *testing.T) {
 	}
 }
 
-func TestK3sFiles(t *testing.T) {
-	run := Run{Hosts: []Host{{Name: "a", Address: "192.0.2.1"}}, User: "ops", Join: &Join{K3s: &K3s{ServerURL: "https://k3s.example.com", Token: "t", Version: "1.36.8+k3s1", DownloadURL: "https://example.com"}}}
+func TestAgentFiles(t *testing.T) {
+	run := Run{Hosts: []Host{{Name: "a", Address: "192.0.2.1"}}, User: "ops", Join: &Join{Agent: &AgentJoin{Agent: K3s, ServerURL: "https://k3s.example.com", Token: "t", Version: "1.36.8+k3s1", DownloadURL: "https://example.com"}}}
 	files, err := Files(run)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files["k3s.yaml"] == nil || files["join.yaml"] != nil || !strings.Contains(string(files["join.json"]), `"node-taint":[]`) {
+	if files["agent.yaml"] == nil || files["join.yaml"] != nil || !strings.Contains(string(files["join.json"]), `"node-taint":[]`) {
 		t.Errorf("join.json = %s", files["join.json"])
 	}
 	// Someone who may only write VMNodePools must not run templates in the Job
-	run.Join.K3s.Taints = []string{"{{ 7 }}=:NoSchedule"}
+	run.Join.Agent.Taints = []string{"{{ 7 }}=:NoSchedule"}
 	if _, err := Files(run); err == nil {
 		t.Error("a template in a taint was accepted")
 	}

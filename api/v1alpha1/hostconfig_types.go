@@ -7,8 +7,8 @@ import (
 // HostConfigSpec describes how remote hosts are configured: which hosts, how to log in
 // to them over SSH, and what Ansible runs on them.
 // +kubebuilder:validation:XValidation:rule="has(self.hosts) != has(self.vmNodePoolRef)",message="set exactly one of hosts or vmNodePoolRef"
-// +kubebuilder:validation:XValidation:rule="has(self.files) || has(self.playbooks) || has(self.kubeadmJoin) || has(self.k3sJoin)",message="set at least one of files, playbooks, kubeadmJoin and k3sJoin"
-// +kubebuilder:validation:XValidation:rule="!has(self.kubeadmJoin) || !has(self.k3sJoin)",message="set only one of kubeadmJoin and k3sJoin"
+// +kubebuilder:validation:XValidation:rule="has(self.files) || has(self.playbooks) || has(self.kubeadmJoin) || has(self.k3sJoin) || has(self.rke2Join)",message="set at least one of files, playbooks, kubeadmJoin, k3sJoin and rke2Join"
+// +kubebuilder:validation:XValidation:rule="[has(self.kubeadmJoin), has(self.k3sJoin), has(self.rke2Join)].filter(x, x).size() <= 1",message="set only one of kubeadmJoin, k3sJoin and rke2Join"
 type HostConfigSpec struct {
 	// Hosts are the machines to configure. They can be any machines the cluster
 	// reaches over SSH, not only VMs the operator created.
@@ -61,6 +61,11 @@ type HostConfigSpec struct {
 	// after the playbooks. Each host becomes a node named after the host.
 	// +optional
 	K3sJoin *K3sJoin `json:"k3sJoin,omitempty"`
+
+	// RKE2Join, when set, joins every host to the RKE2 cluster the operator runs in, as an agent,
+	// after the playbooks. Each host becomes a node named after the host.
+	// +optional
+	RKE2Join *RKE2Join `json:"rke2Join,omitempty"`
 
 	// Rollout, when set, brings a change to a few hosts at a time instead of to all at once.
 	// +optional
@@ -302,6 +307,44 @@ type K3sJoin struct {
 	Proxy *Proxy `json:"proxy,omitempty"`
 
 	// Images is where k3s gets images from. The default is the operator's.
+	// +optional
+	Images *ImageSources `json:"images,omitempty"`
+
+	// Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added too.
+	// +optional
+	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// RKE2Join configures how hosts join the RKE2 cluster the operator runs in.
+type RKE2Join struct {
+	// ServerURL is the address of an RKE2 server, or of what stands in front of several, for example
+	// `https://rke2.example.com:9345`. Nodes register at
+	// port 9345, not at the API server's 6443. The hosts must reach both.
+	// +kubebuilder:validation:Pattern=`^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?$`
+	// +kubebuilder:validation:MaxLength=300
+	ServerURL string `json:"serverURL"`
+
+	// Version of RKE2, for example `1.36.8+rke2r1`. Its minor version must be the cluster's.
+	// `Cluster` is the API server's own version. When unset, hosts get that too, but nodes that
+	// joined already aren't outdated when the cluster gets another one.
+	// +kubebuilder:validation:Pattern=`^(Cluster|[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\+rke2r[0-9]{1,3})$`
+	// +optional
+	Version string `json:"version,omitempty"`
+
+	// DownloadURL is where hosts get RKE2 from: the file `v<version>/rke2.linux-amd64.tar.gz` below it, and the checksums
+	// `v<version>/sha256sum-amd64.txt`. The default is the project's releases on GitHub. A host that has the
+	// version in /usr/local/bin/rke2 already downloads nothing.
+	// +kubebuilder:validation:Pattern=`^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?(/[a-zA-Z0-9._~-]+)*/?$`
+	// +kubebuilder:validation:MaxLength=500
+	// +optional
+	DownloadURL string `json:"downloadURL,omitempty"`
+
+	// Proxy is the HTTP proxy for that download and for the images. The default is the operator's.
+	// Hosts always reach the server directly.
+	// +optional
+	Proxy *Proxy `json:"proxy,omitempty"`
+
+	// Images is where RKE2 gets images from. The default is the operator's.
 	// +optional
 	Images *ImageSources `json:"images,omitempty"`
 

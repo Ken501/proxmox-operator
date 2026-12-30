@@ -40,8 +40,8 @@ const tokenMargin = 5 * time.Minute
 
 // join creates the run's bootstrap token and returns how its hosts join the cluster.
 func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig, in *inputs, timeout time.Duration) (*ansible.Join, error) {
-	if hc.Spec.K3sJoin != nil {
-		return r.joinK3s(ctx, hc, in, timeout)
+	if a := agentOf(hc); a != nil {
+		return r.joinAgent(ctx, hc, a, in, timeout)
 	}
 	spec := hc.Spec.KubeadmJoin
 	endpoint, hashes, err := r.clusterInfo(ctx)
@@ -149,9 +149,9 @@ func (r *HostConfigReconciler) sources(j *ansible.Join, hc *v1alpha1.HostConfig,
 // the operator's as a whole, so that a login is never sent to another proxy.
 func (r *HostConfigReconciler) proxyOf(hc *v1alpha1.HostConfig) *v1alpha1.Proxy {
 	j := hc.Spec.KubeadmJoin
-	if k := hc.Spec.K3sJoin; k != nil {
-		if k.Proxy != nil {
-			return k.Proxy
+	if a := agentOf(hc); a != nil {
+		if a.proxy != nil {
+			return a.proxy
 		}
 		return r.Proxy
 	}

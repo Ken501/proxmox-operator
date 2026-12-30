@@ -84,7 +84,7 @@ kubectl get vmnodepool <name> -o jsonpath='{.status.conditions[?(@.type=="Scalin
 |---|---|
 | no condition `ScalingForPendingPods` | the pool has no `scaling.pendingPods: true` |
 | `NotAllowed` | the Helm value `scaleForPendingPods` is off |
-| `NotJoined` | no HostConfig with `kubeadmJoin` or `k3sJoin` points at the pool, or it is paused |
+| `NotJoined` | no HostConfig with `kubeadmJoin`, `k3sJoin` or `rke2Join` points at the pool, or it is paused |
 | `LimitReached` | the pool's `limits` allow no more VMs |
 | `its node selector or node affinity doesn't match` | the label isn't one of the pool's: add it to `kubernetes.labels` |
 | `it doesn't tolerate the pool's taint` | add the toleration to the pod |

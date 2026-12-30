@@ -381,6 +381,9 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 	if hc.Spec.K3sJoin != nil { // apart, so that the others keep their hash
 		_ = enc.Encode(hc.Spec.K3sJoin)
 	}
+	if hc.Spec.RKE2Join != nil {
+		_ = enc.Encode(hc.Spec.RKE2Join)
+	}
 	key, err := hashKey(ctx, r.Reader, r.Client, r.Namespace)
 	if err != nil {
 		return nil, err

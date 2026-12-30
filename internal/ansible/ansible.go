@@ -85,11 +85,21 @@ type Join struct {
 	Labels                string // the kubelet's --node-labels
 	Taints                any    // nil keeps kubeadm's default for workers: none
 	IgnorePreflightErrors []string
-	K3s                   *K3s // joins a k3s cluster instead; then the fields for packages and kubeadm are unused
+	Agent                 *AgentJoin // joins a cluster of k3s or RKE2 instead; then the fields for packages and kubeadm are unused
 }
 
-// K3s is how hosts join a k3s cluster.
-type K3s struct {
+// Agent is what runs on nodes instead of the packages of Kubernetes.
+type Agent string
+
+// The value is also the name of its files, and part of its versions.
+const (
+	K3s  Agent = "k3s"
+	RKE2 Agent = "rke2"
+)
+
+// AgentJoin is how hosts join a cluster of k3s or RKE2.
+type AgentJoin struct {
+	Agent       Agent
 	ServerURL   string
 	Token       string // with the hash of the CA
 	Version     string // for example 1.36.8+k3s1
@@ -170,8 +180,8 @@ func Files(r Run) (map[string][]byte, error) {
 	}
 	if r.Join != nil {
 		playbook, variables := "join.yaml", joinVariables
-		if r.Join.K3s != nil {
-			playbook, variables = "k3s.yaml", k3sVariables
+		if r.Join.Agent != nil {
+			playbook, variables = "agent.yaml", agentVariables
 		}
 		if err := addEmbedded(out, playbook); err != nil {
 			return nil, err
