@@ -18,6 +18,11 @@ everything that Ceph complains about, its monitors and its placement groups. The
 most. It leaves Ceph out when there is none, or when the token may not read it: that needs `Sys.Audit` or
 `Datastore.Audit` on `/`.
 
+Each node also shows its disks. A disk is "worn" when an SSD has used 90% or more of the life its maker rated it for,
+and "failing" when its own check (SMART) says so. A worn SSD can still work for long, but plan to replace it. Select
+the node to see its network interfaces; one that should be up but is down is shown with the node's problems. The page
+asks for these every 10 minutes at most. This needs `Sys.Audit` on the node.
+
 The page only shows things: it can't start, stop or change anything. It is off by default, and runs in a pod of its
 own, so a problem with it can't affect the operator or your VMs.
 
@@ -98,6 +103,7 @@ Then open <http://localhost:8082>. The Deployment's name begins with the name of
 | filling up, almost full | a storage or a disk of Ceph has 85%, or 95%, in use |
 | failed, offline | the cluster doesn't reach the node, or Proxmox HA gave up on the VM |
 | stopped | it is off |
+| healthy, worn, failing | what a disk tells about itself |
 | up, down, out | Ceph reaches the disk, doesn't reach it, or reaches it but keeps no data on it |
 | unknown, not available | Proxmox doesn't know, or the token may not read it; select the item to see why |
 

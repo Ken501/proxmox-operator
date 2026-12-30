@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,6 +31,12 @@ type fakePVE struct {
 	cephCalls       int
 	cephNode        string // that OSDs and pools were asked from
 
+	disks         []proxmox.Disk
+	interfaces    []proxmox.Interface
+	diskErr       error
+	hardwareMu    sync.Mutex
+	hardwareNodes []string // whose disks were asked for
+
 	samples  []proxmox.Sample
 	usageErr error
 	asked    []string // what NodeUsage and GuestUsage were asked for
@@ -47,6 +54,17 @@ func (f *fakePVE) CephOSDs(_ context.Context, node string) ([]proxmox.CephOSD, e
 
 func (f *fakePVE) CephPools(context.Context, string) ([]proxmox.CephPool, error) {
 	return f.pools, nil
+}
+
+func (f *fakePVE) Disks(_ context.Context, node string) ([]proxmox.Disk, error) {
+	f.hardwareMu.Lock()
+	defer f.hardwareMu.Unlock()
+	f.hardwareNodes = append(f.hardwareNodes, node)
+	return f.disks, f.diskErr
+}
+
+func (f *fakePVE) Interfaces(context.Context, string) ([]proxmox.Interface, error) {
+	return f.interfaces, nil
 }
 
 func (f *fakePVE) NodeUsage(_ context.Context, node, timeframe string) ([]proxmox.Sample, error) {

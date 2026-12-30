@@ -97,6 +97,8 @@ type Reader interface {
 	CephStatus(ctx context.Context) (proxmox.CephStatus, error)
 	CephOSDs(ctx context.Context, node string) ([]proxmox.CephOSD, error)
 	CephPools(ctx context.Context, node string) ([]proxmox.CephPool, error)
+	Disks(ctx context.Context, node string) ([]proxmox.Disk, error)
+	Interfaces(ctx context.Context, node string) ([]proxmox.Interface, error)
 	NodeUsage(ctx context.Context, node, timeframe string) ([]proxmox.Sample, error)
 	GuestUsage(ctx context.Context, node, typ string, vmid int64, timeframe string) ([]proxmox.Sample, error)
 }

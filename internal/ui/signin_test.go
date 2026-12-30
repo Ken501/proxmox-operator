@@ -136,7 +136,7 @@ func TestSignIn(t *testing.T) {
 	if w := b.do(http.MethodGet, "/", nil); w.Code != 200 || !strings.Contains(w.Body.String(), "auth/login") || strings.Contains(w.Body.String(), "app.js") {
 		t.Errorf("the page without a session = %d, want the sign-in page:\n%s", w.Code, w.Body)
 	}
-	for _, path := range []string{"/api/map", "/api/usage?item=node/pve1&time=hour", "/app.js", "/index.html", "/nothing"} {
+	for _, path := range []string{"/api/map", "/api/usage?item=node/pve1&time=hour", "/api/ceph", "/api/hardware", "/app.js", "/index.html", "/nothing"} {
 		if w := b.do(http.MethodGet, path, nil); w.Code != http.StatusUnauthorized {
 			t.Errorf("%s without a session = %d", path, w.Code)
 		}
