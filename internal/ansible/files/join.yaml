@@ -47,49 +47,8 @@
             regexp: '^([^#\n]\S*\s+\S+\s+swap\s.*)$'
             replace: '# \1'
 
-        - name: Load the kernel modules at boot
-          ansible.builtin.copy:
-            dest: /etc/modules-load.d/pvekit-kubernetes.conf
-            content: "overlay\nbr_netfilter\n"
-            mode: "0644"
-
-        # Since version 10, the Red Hat family has br_netfilter in a package of its own
-        - name: Look for the kernel modules
-          when: pvekit_manager == 'dnf'
-          ansible.builtin.command: modprobe -n -a overlay br_netfilter
-          changed_when: false
-          failed_when: false
-          register: pvekit_modules
-
-        - name: Install the kernel modules
-          when: pvekit_manager == 'dnf' and pvekit_modules.rc != 0
-          environment: "{{ pvekit_proxy_environment }}"
-          block:
-            - name: Look for the modules of the running kernel
-              ansible.builtin.command: dnf -q -y repoquery kernel-modules-extra-{{ ansible_facts['kernel'] }}
-              changed_when: false
-              register: pvekit_modules_package
-
-            - name: Install the modules of the running kernel
-              when: pvekit_modules_package.stdout | length > 0
-              ansible.builtin.dnf:
-                name: kernel-modules-extra-{{ ansible_facts['kernel'] }}
-
-            # The package sources only keep the modules of some kernels
-            - name: Install the newest kernel with its modules
-              when: pvekit_modules_package.stdout | length == 0
-              ansible.builtin.dnf:
-                name: [kernel, kernel-modules-extra]
-                state: latest
-
-            - name: Restart the host with the newest kernel
-              when: pvekit_modules_package.stdout | length == 0
-              ansible.builtin.reboot:
-                reboot_timeout: 900
-
-        - name: Load the kernel modules now
-          ansible.builtin.command: modprobe -a overlay br_netfilter
-          changed_when: false
+        - name: Load the kernel modules
+          ansible.builtin.import_tasks: modules.yaml
 
         - name: Set the network sysctls
           ansible.builtin.copy:

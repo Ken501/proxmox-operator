@@ -18,7 +18,7 @@ already run:
 **Kubernetes**
 
 - A running cluster with a [version the operator is tested with](#kubernetes-versions). To join VMs as nodes, it
-  must be made with **kubeadm**, the only bootstrap method supported so far.
+  must be made with **kubeadm**, **k3s** or **RKE2**, the only ones supported so far.
 - **At least one control plane node, better two or more.** You create and manage these; the operator only manages
   workers. With two, one replica of the operator runs on each.
 - **etcd**, which is yours too. Running it outside the control plane nodes is recommended, but up to you. If the

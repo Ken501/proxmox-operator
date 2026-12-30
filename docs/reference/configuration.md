@@ -21,7 +21,7 @@ would change it. To see those of a published version:
 | `hostConfigs.imagePullPolicy` | `IfNotPresent` | when nodes download that image: `IfNotPresent`, `Always` or `Never` |
 | `hostConfigs.imagePullSecrets` | `[]` | Secrets in the operator's namespace with the login of a private registry, for that image |
 | `hostConfigs.resources` | `{}` | CPU and memory of those Jobs. See [How many VMs](../operations.md#how-many-vms) for what they need |
-| `hostConfigs.kubeadmJoin` | `true` | allow `kubeadmJoin`: grants creating and deleting Secrets in `kube-system` and reading `kube-public/cluster-info` |
+| `hostConfigs.kubeadmJoin` | `true` | allow `kubeadmJoin`, `k3sJoin` and `rke2Join`: grants creating and deleting Secrets in `kube-system` and reading `kube-public/cluster-info` |
 | `hostConfigs.kubernetesPackages.url` | `""` | apt repository that joining hosts get Kubernetes from, instead of `pkgs.k8s.io`; see [`kubernetesPackages`](../concepts/hostconfig.md#kubernetespackages) |
 | `hostConfigs.kubernetesPackages.key` | `""` | the public key it is signed with; when empty, hosts get it from the repository |
 | `hostConfigs.images.pause` | `""` | image of the container that keeps a pod's network on joining hosts; empty is containerd's own |
@@ -38,7 +38,7 @@ would change it. To see those of a published version:
 | `scaleForPendingPods` | `false` | allow VMNodePools with [`scaling.pendingPods`](../concepts/vmnodepool.md#scaling) to add VMs for pods that can't be scheduled; grants reading the pods of all namespaces |
 | `checkAddresses` | `false` | power off a new VM that gets [an address the cluster already uses](../concepts/vmnodepool.md#addresses-that-are-taken); grants listing the Services of all namespaces |
 | `buildTemplates` | `false` | allow [VMTemplates](../concepts/vmtemplate.md) to build VM templates from cloud images; the Proxmox token needs more rights for it |
-| `drainNodes` | `true` | drain a VM's Kubernetes node before the VM is deleted, and delete the Node afterwards; `false` also removes the permissions for it, and then [empty nodes](../concepts/vmnodepool.md#empty-nodes) stay |
+| `drainNodes` | `true` | drain a VM's Kubernetes node before the VM is deleted, and delete the Node afterwards; `false` also removes the permissions for it, and then [empty nodes](../concepts/vmnodepool.md#empty-nodes) stay, and HostConfigs can't [drain](../concepts/hostconfig.md#moving-the-pods-away-first) |
 | `drainTimeout` | `10m` | how long the pods may take to leave; then the VM is deleted anyway |
 | `logLevel` | `info` | `error`, `info`, `debug` or `trace`; see [Logs](../operations.md#logs) |
 | `logFormat` | `json` | `json`, or `console` for people reading it directly |
@@ -105,6 +105,8 @@ nodeSelector:
   node-role.kubernetes.io/control-plane: ""
 ```
 
+On k3s and RKE2 this label's value is `"true"`, not empty.
+
 ## Flags
 
 | Flag | Default | Meaning |
@@ -170,7 +172,7 @@ The chart's ClusterRole lets the operator:
 | `persistentvolumeclaims`, `persistentvolumes` | get | with `scaleForPendingPods`: whether a waiting pod's volumes are tied to a node |
 | `storageclasses` | get | with `scaleForPendingPods`: whether a volume is only created once its pod has a node, and for which nodes |
 | `services` | list | with `checkAddresses`: the addresses that are taken |
-| `pods/eviction` | create | with `drainNodes`: evict them |
+| `pods/eviction` | create | with `drainNodes`: evict them, also before a HostConfig with `rollout.drain` changes a host |
 | `cloudinitconfigs/status`, `vmnodepools/status`, `hostconfigs/status`, `vmtemplates/status` | get, patch, update | report status |
 | `events` (core and `events.k8s.io`) | create, patch | the node pool's events |
 | the `kube-system` namespace only | get | its UID identifies the cluster in VM descriptions |

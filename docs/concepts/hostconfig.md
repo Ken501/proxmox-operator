@@ -1,7 +1,7 @@
 # HostConfig
 
 A HostConfig configures machines over SSH with [Ansible](https://docs.ansible.com/) and
-can join them to your cluster with kubeadm. The machines are the VMs of a
+can join them to your cluster with kubeadm, k3s or RKE2. The machines are the VMs of a
 [VMNodePool](vmnodepool.md), or any hosts you list: VMs made by hand, or physical servers.
 
 - **Scope:** cluster
@@ -157,7 +157,7 @@ use a secret, or Ansible may print it in the Job's log.
 
 ### `kubeadmJoin`
 
-Only clusters made with **kubeadm** are supported. k3s and RKE2 are [planned](../../ROADMAP.md#later).
+For clusters made with **kubeadm**. For others, there are [`k3sJoin`](#k3sjoin) and [`rke2Join`](#rke2join).
 
 When set (`{}` is enough), each host joins the cluster the operator runs in as a worker,
 after the playbooks. See [Joining the cluster](#joining-the-cluster).
@@ -370,6 +370,84 @@ HostConfig's own `proxy` replaces it as a whole. Only hosts that join afterwards
 also when the login changes.
 
 The operator itself doesn't use this proxy.
+### `k3sJoin`
+
+For clusters made with [k3s](https://k3s.io). Each host joins the cluster the operator runs in as an agent, after the
+playbooks.
+
+```yaml
+spec:
+  k3sJoin:
+    serverURL: https://k3s.example.com:6443
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `serverURL` | required | the address of a k3s server, or of what stands in front of several |
+| `version` | the API server's | the version of k3s, such as `1.36.8+k3s1`, or `Cluster` |
+| `downloadURL` | the releases of k3s on GitHub | where hosts download k3s from |
+| `images` | the registries | [mirrors](#images) for the images, and the `pause` image |
+| `proxy` | none | [HTTP proxy](#proxy) for the download and the images |
+| `labels` | none | labels of the nodes |
+
+**For each run, the operator** creates a bootstrap token that expires and is deleted when the run ends, as with
+kubeadm. It gives the hosts the token together with the hash of the cluster's CA, so they join no other cluster. Nobody
+has to copy the server's own token, which never expires. A host that has
+`/var/lib/rancher/k3s/agent/client-kubelet.crt` already joined and is left alone. Nodes that joined don't need the token
+again, also not after a restart.
+
+**On the host**, it downloads the one file `k3s`, checks it with the SHA-256 sums of the same release, and writes
+`/etc/rancher/k3s/config.yaml` and the service `k3s-agent`, like k3s' own installer. k3s has containerd and the network
+plugin built in. Swap stays as it is.
+
+- **`version`:** the minor version must be the cluster's. With `version` set, nodes with another one are outdated, and a
+  VMNodePool can [replace them](vmnodepool.md#outdated-vms). `Cluster` follows the cluster: update the servers, and the
+  nodes follow.
+- **`downloadURL`:** a server of your own needs `v1.36.8+k3s1/k3s` and `v1.36.8+k3s1/sha256sum-amd64.txt` below that URL; for arm64
+  `k3s-arm64` and `sha256sum-arm64.txt`. Without one, put `k3s` into the VM template as `/usr/local/bin/k3s`: a host that has the
+  right version downloads nothing.
+- **Mirrors:** if a mirror doesn't have an image or doesn't answer, k3s asks the registry itself.
+- **Distributions:** tested with Ubuntu 24.04, Debian 13, Rocky Linux 9 and 10, Fedora 45 and openSUSE Leap 16.1.
+- **SELinux stays as it is.** Hosts that use it also get the package `k3s-selinux`, which tells SELinux what k3s may do, and
+  `container-selinux` from the distribution. The first one comes from `rpm.rancher.io`, k3s' own package source, and hosts check its signature. A host that
+  has the policy already asks nobody: if your hosts can't reach that server, install both packages in the VM template. By default, k3s
+  doesn't separate containers with SELinux.
+- **Version 10 of Rocky Linux and AlmaLinux** needs a [newer CPU type](#distributions) here too, and may restart once before it joins.
+
+These connections must be open:
+
+| From | To | Port |
+|---|---|---|
+| the hosts | the k3s servers | TCP 6443 |
+| all nodes | all nodes | UDP 8472, for the network plugin that k3s brings (VXLAN) |
+| all nodes | all nodes | TCP 10250, for logs, `kubectl exec` and metrics |
+
+The rest of [Joining the cluster](#joining-the-cluster) about labels, taints and waiting for the nodes holds for k3s too.
+
+### `rke2Join`
+
+For clusters made with [RKE2](https://docs.rke2.io). It has the same fields as [`k3sJoin`](#k3sjoin) and works the same way,
+because RKE2 contains k3s:
+
+```yaml
+spec:
+  rke2Join:
+    serverURL: https://rke2.example.com:9345
+```
+
+What differs:
+
+- **`serverURL` has port 9345,** where nodes register, not the API server's 6443. The hosts need both ports.
+- **`version`** looks like `1.36.8+rke2r1`.
+- **`downloadURL`:** hosts get `rke2.linux-amd64.tar.gz` and its SHA-256 sums from the releases of RKE2 on GitHub, or from below
+  that URL. They unpack it in `/usr/local`, as RKE2's own installer does.
+- **Images:** RKE2 pulls more and larger ones than k3s when a node joins, by default from Docker Hub. Without a
+  [mirror](#images), many new nodes can reach its rate limit.
+- **Files on the host** are in `/etc/rancher/rke2` and `/var/lib/rancher/rke2`, and the service is `rke2-agent`.
+- **SELinux:** the package is `rke2-selinux`.
+- **Ports between nodes** depend on your network plugin; see [RKE2's list](https://docs.rke2.io/install/requirements).
+- **Tested** with the same distributions as k3s, and with RKE2's default network plugin only.
+
 ### `job`
 
 `job.image` is the Ansible image for this HostConfig, instead of the Helm value
@@ -398,6 +476,7 @@ to a few hosts at a time:
 spec:
   rollout:
     maxUnavailable: "1"   # or a percentage of the hosts, such as "25%"
+    drain: true           # move the pods away first; the default is false
 ```
 
 `maxUnavailable` is a number, or a percentage that is rounded up. The default is `1`.
@@ -411,8 +490,7 @@ spec:
   host is tried again. After you change the HostConfig once more, the failed hosts get that first, and the others follow when
   it worked. If you take the change back, the hosts it never reached need no run.
 - **New hosts don't wait.** They join with the next run, also while a rollout is stopped.
-- **Nodes aren't drained.** Pods stay on a node while Ansible works on it. To move them away first, replace the VMs
-  [one at a time](vmnodepool.md#replacing-them) instead of configuring them again.
+- **Pods stay on a node** while Ansible works on it, unless you set [`drain`](#moving-the-pods-away-first).
 
 To see how far it is:
 
@@ -421,6 +499,29 @@ kubectl get hostconfig workers -o jsonpath='{range .status.hosts[*]}{.name}{"\t"
 ```
 
 Changing `rollout` doesn't configure hosts again.
+
+#### Moving the pods away first
+
+With `drain: true`, the operator empties a node before a changed configuration goes to its host. Use it when your
+playbooks restart containerd, the network or the machine. It needs `kubeadmJoin`, `k3sJoin` or `rke2Join`.
+
+1. It cordons the node and evicts its pods. PodDisruptionBudgets are respected. Pods of DaemonSets stay, and so does the
+   operator's own pod.
+2. The run starts when the pods of all hosts of this step are gone. After the Helm value `drainTimeout`, 10
+   minutes by default, it starts with those that are left.
+3. When the node has been Ready for a minute after the run, pods can go to it again, and the next host follows.
+
+- **Make sure that the other nodes have room.** The operator doesn't check it. With
+  [`scaling.pendingPods`](vmnodepool.md#scaling-for-pending-pods), evicted pods that find no place can make the pool add a VM.
+- **A node whose run failed stays cordoned** until a run succeeds, so that nothing starts on a node that is half configured.
+- **A node that was cordoned before stays cordoned** afterwards.
+- **Hosts are left out** while their node, or a pod on it, has the annotation `pvekit.dev/do-not-disrupt: "true"`. They keep
+  their earlier configuration until it's gone.
+- **If you change your mind:** when you take the change back, turn `drain` off or delete the HostConfig, the node takes pods
+  again. With the annotation `pvekit.dev/paused`, everything stays as it is.
+- **New hosts aren't drained,** and neither are nodes that aren't Ready.
+
+The node has the annotation `pvekit.dev/drained-for` meanwhile. The Helm value `drainNodes` must be `true`, as it is by default.
 
 ### `timeout`
 
@@ -555,7 +656,7 @@ The API server rejects a HostConfig when:
 
 - its name isn't a DNS label of at most 40 characters;
 - it sets both or neither of `hosts` and `vmNodePoolRef`;
-- it sets none of `files`, `playbooks` and `kubeadmJoin`;
+- it sets none of `files`, `playbooks`, `kubeadmJoin`, `k3sJoin` and `rke2Join`, or more than one of the last three;
 - a file's path isn't absolute, or it sets both or neither of `secretRef` and `configMapRef`;
 - a playbook sets both or neither of `inline` and `configMapRef`;
 - a host's name isn't a DNS label, or its address isn't an IP address or DNS name;

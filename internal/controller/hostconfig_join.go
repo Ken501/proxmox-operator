@@ -40,6 +40,9 @@ const tokenMargin = 5 * time.Minute
 
 // join creates the run's bootstrap token and returns how its hosts join the cluster.
 func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig, in *inputs, timeout time.Duration) (*ansible.Join, error) {
+	if a := agentOf(hc); a != nil {
+		return r.joinAgent(ctx, hc, a, in, timeout)
+	}
 	spec := hc.Spec.KubeadmJoin
 	endpoint, hashes, err := r.clusterInfo(ctx)
 	if err != nil {
@@ -62,17 +65,50 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 		return nil, problemf(v1alpha1.ReasonJoinNotPossible, "%v", err)
 	}
 
+	labels, taints, err := registration(hc, in)
+	if err != nil {
+		return nil, err
+	}
+	token, err := r.bootstrapToken(ctx, hc, timeout, "system:bootstrappers:kubeadm:default-node-token")
+	if err != nil {
+		return nil, err
+	}
+
+	j := &ansible.Join{
+		APIServerEndpoint:     endpoint,
+		Token:                 token,
+		CACertHashes:          hashes,
+		KubernetesVersion:     kubernetes,
+		ContainerdVersion:     containerd,
+		InstallPackages:       spec.InstallPackages == nil || *spec.InstallPackages,
+		IgnorePreflightErrors: spec.IgnorePreflightErrors,
+	}
+	j.PackagesURL, j.PackagesKey = packages(spec.KubernetesPackages, r.KubernetesPackages, v)
+	r.sources(j, hc, in, spec.Images, endpoint)
+	if len(taints) > 0 {
+		j.Taints = taints
+	}
+	j.Labels = formatLabels(labels)
+	return j, nil
+}
+
+// registration are the labels and taints that nodes register with, those of the VMs themselves aside.
+func registration(hc *v1alpha1.HostConfig, in *inputs) (map[string]string, []corev1.Taint, error) {
 	labels := map[string]string{}
 	var taints []corev1.Taint
 	if in.pool != nil && in.pool.Spec.Kubernetes != nil {
 		maps.Copy(labels, in.pool.Spec.Kubernetes.Labels)
 		taints = in.pool.Spec.Kubernetes.Taints
 	}
-	maps.Copy(labels, spec.Labels)
+	maps.Copy(labels, joinLabels(hc))
 	if err := checkRegistration(labels, taints); err != nil {
-		return nil, problemf(v1alpha1.ReasonJoinNotPossible, "%v", err)
+		return nil, nil, problemf(v1alpha1.ReasonJoinNotPossible, "%v", err)
 	}
+	return labels, taints, nil
+}
 
+// bootstrapToken creates the run's token, for nodes in the given group.
+func (r *HostConfigReconciler) bootstrapToken(ctx context.Context, hc *v1alpha1.HostConfig, timeout time.Duration, group string) (string, error) {
 	id, secret := hc.Status.CurrentRun.BootstrapTokenID, randomString(16)
 	token := &corev1.Secret{
 		ObjectMeta: r.runMeta(hc, metav1.NamespaceSystem, tokenSecretName(id)),
@@ -84,24 +120,17 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 			"expiration":                     r.now().Add(timeout + tokenMargin).UTC().Format(time.RFC3339),
 			"usage-bootstrap-authentication": "true",
 			"usage-bootstrap-signing":        "true",
-			"auth-extra-groups":              "system:bootstrappers:kubeadm:default-node-token",
+			"auth-extra-groups":              group,
 		},
 	}
 	if err := r.replace(ctx, token); err != nil {
-		return nil, err
+		return "", err
 	}
+	return id + "." + secret, nil
+}
 
-	j := &ansible.Join{
-		APIServerEndpoint:     endpoint,
-		Token:                 id + "." + secret,
-		CACertHashes:          hashes,
-		KubernetesVersion:     kubernetes,
-		ContainerdVersion:     containerd,
-		InstallPackages:       spec.InstallPackages == nil || *spec.InstallPackages,
-		IgnorePreflightErrors: spec.IgnorePreflightErrors,
-	}
-	j.PackagesURL, j.PackagesKey = packages(spec.KubernetesPackages, r.KubernetesPackages, v)
-	images := spec.Images
+// sources sets where hosts get images from, and through which proxy.
+func (r *HostConfigReconciler) sources(j *ansible.Join, hc *v1alpha1.HostConfig, in *inputs, images *v1alpha1.ImageSources, endpoint string) {
 	if images == nil {
 		images = r.Images
 	}
@@ -114,17 +143,18 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 	if in.proxy != "" {
 		j.ProxyURL, j.NoProxy = in.proxy, noProxy(r.proxyOf(hc), endpoint)
 	}
-	if len(taints) > 0 {
-		j.Taints = taints
-	}
-	j.Labels = formatLabels(labels)
-	return j, nil
 }
 
 // proxyOf is the proxy that hc's hosts install packages through, or nil. The HostConfig's own replaces
 // the operator's as a whole, so that a login is never sent to another proxy.
 func (r *HostConfigReconciler) proxyOf(hc *v1alpha1.HostConfig) *v1alpha1.Proxy {
 	j := hc.Spec.KubeadmJoin
+	if a := agentOf(hc); a != nil {
+		if a.proxy != nil {
+			return a.proxy
+		}
+		return r.Proxy
+	}
 	switch {
 	case j == nil, j.InstallPackages != nil && !*j.InstallPackages:
 		return nil

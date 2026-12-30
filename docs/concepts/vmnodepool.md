@@ -31,7 +31,7 @@ spec:
 ```
 
 A pool of Kubernetes workers that keeps one node and grows for pending pods up to five
-(a [HostConfig](hostconfig.md) with `kubeadmJoin` joins its VMs to the cluster):
+(a [HostConfig](hostconfig.md) with `kubeadmJoin`, `k3sJoin` or `rke2Join` joins its VMs to the cluster):
 
 ```yaml
 apiVersion: pvekit.dev/v1alpha1
@@ -355,7 +355,7 @@ workers   ubuntu   3          3     3       2          12d
 |---|---|
 | `Configuration` | `vm` or the sizes of the VMNodePool; or the template's name or VMID, the storage, network, user, SSH keys, `userData` or `installGuestAgent` of the CloudInitConfig |
 | `Template` | the template it was cloned from is gone, has another name now, or was built again by a [VMTemplate](vmtemplate.md) |
-| `Versions` | its Kubernetes node has another version of Kubernetes or containerd than [`kubeadmJoin.versions`](hostconfig.md#versions) of the HostConfig sets |
+| `Versions` | its Kubernetes node has another version of Kubernetes or containerd than [`kubeadmJoin.versions`](hostconfig.md#versions) or the [`version`](hostconfig.md#k3sjoin) of `k3sJoin` or `rke2Join` in the HostConfig sets |
 | `Requested` | nothing: the annotation [`pvekit.dev/replace`](#replacing-one-vm) names the VM. It isn't counted in `OUTDATED` |
 | `Maintenance` | nothing: its Proxmox node [is to be emptied](#emptying-a-proxmox-node). It isn't counted in `OUTDATED` |
 

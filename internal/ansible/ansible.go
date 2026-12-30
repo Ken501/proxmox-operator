@@ -85,6 +85,26 @@ type Join struct {
 	Labels                string // the kubelet's --node-labels
 	Taints                any    // nil keeps kubeadm's default for workers: none
 	IgnorePreflightErrors []string
+	Agent                 *AgentJoin // joins a cluster of k3s or RKE2 instead; then the fields for packages and kubeadm are unused
+}
+
+// Agent is what runs on nodes instead of the packages of Kubernetes.
+type Agent string
+
+// The value is also the name of its files, and part of its versions.
+const (
+	K3s  Agent = "k3s"
+	RKE2 Agent = "rke2"
+)
+
+// AgentJoin is how hosts join a cluster of k3s or RKE2.
+type AgentJoin struct {
+	Agent       Agent
+	ServerURL   string
+	Token       string // with the hash of the CA
+	Version     string // for example 1.36.8+k3s1
+	DownloadURL string
+	Taints      []string // key=value:effect
 }
 
 // validAddress matches what the API accepts as a host's address.
@@ -159,11 +179,17 @@ func Files(r Run) (map[string][]byte, error) {
 		site = append(site, name)
 	}
 	if r.Join != nil {
-		if err := addEmbedded(out, "join.yaml"); err != nil {
-			return nil, err
+		playbook, variables := "join.yaml", joinVariables
+		if r.Join.Agent != nil {
+			playbook, variables = "agent.yaml", agentVariables
 		}
-		site = append(site, "join.yaml")
-		docs["join.json"] = joinVariables(*r.Join)
+		for _, name := range []string{playbook, "modules.yaml"} {
+			if err := addEmbedded(out, name); err != nil {
+				return nil, err
+			}
+		}
+		site = append(site, playbook)
+		docs["join.json"] = variables(*r.Join)
 		b, err := json.Marshal(docs["join.json"])
 		if err != nil {
 			return nil, fmt.Errorf("join.json: %w", err)

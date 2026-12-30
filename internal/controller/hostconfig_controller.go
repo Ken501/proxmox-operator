@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -98,6 +99,11 @@ type HostConfigReconciler struct {
 	// OwnSecrets are Secrets that the operator itself runs with, such as the Proxmox
 	// token. No HostConfig may copy them to a host.
 	OwnSecrets []string
+	// DrainTimeout is how long the pods of a node may take to leave before the node's host is
+	// configured with those that are left; 0 when the operator may not drain nodes.
+	DrainTimeout time.Duration
+	// PodName is the operator's own pod, which it never evicts.
+	PodName string
 	// ResyncPeriod is how often a HostConfig is checked again when nothing changed.
 	ResyncPeriod time.Duration
 	// Now returns the current time; tests replace it.
@@ -195,8 +201,10 @@ func (in *inputs) current(hash string) bool { return hash == in.hash || hash == 
 // Reconcile starts, follows and records the runs of one HostConfig.
 func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var hc v1alpha1.HostConfig
-	if err := r.Get(ctx, req.NamespacedName, &hc); err != nil {
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+	if err := r.Get(ctx, req.NamespacedName, &hc); apierrors.IsNotFound(err) {
+		return ctrl.Result{}, r.reopenOrphans(ctx)
+	} else if err != nil {
+		return ctrl.Result{}, err
 	}
 	if !hc.DeletionTimestamp.IsZero() {
 		r.otherMinor.Delete(hc.UID)
@@ -248,6 +256,12 @@ func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostConfig) (time.Duration, metav1.Condition, error) {
 	var none metav1.Condition
+	if hc.Status.ObservedGeneration == 0 {
+		// One of the same name may have been deleted a moment ago.
+		if err := r.reopenOrphans(ctx); err != nil {
+			return 0, none, err
+		}
+	}
 	r.followLatest(ctx, hc)
 	exists := false
 	if hc.Status.CurrentRun != nil {
@@ -271,7 +285,15 @@ func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostC
 			return 0, none, err
 		}
 	}
+	if err := r.reopenGone(ctx, hc, in); err != nil {
+		return 0, none, err
+	}
 	r.syncHosts(hc, in)
+	if !isPaused(hc) {
+		if err := r.reopenDone(ctx, hc); err != nil {
+			return 0, none, err
+		}
+	}
 	if hc.Status.CurrentRun == nil && !isPaused(hc) {
 		if err := r.takeTurns(ctx, hc, in); err != nil {
 			return 0, none, err
@@ -280,7 +302,11 @@ func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostC
 			return 0, none, err
 		}
 	}
-	return r.summarize(ctx, hc)
+	after, cond, err := r.summarize(ctx, hc)
+	if slices.ContainsFunc(hc.Status.Hosts, func(h v1alpha1.HostStatus) bool { return h.DrainStartedAt != nil && h.State != v1alpha1.HostFailed }) {
+		after = min(after, nodeRequeue)
+	}
+	return after, cond, err
 }
 
 // poolHosts adds the VMs of the node pool that hc refers to.
@@ -324,6 +350,9 @@ func (r *HostConfigReconciler) poolHosts(ctx context.Context, hc *v1alpha1.HostC
 
 // resolve reads what hc refers to: its hosts, playbooks and Secrets.
 func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostConfig) (*inputs, error) {
+	if drainsHosts(hc) && r.DrainTimeout <= 0 {
+		return nil, problemf(v1alpha1.ReasonInvalidSpec, "rollout.drain: the operator may not drain nodes; set the Helm value drainNodes to true, and drainTimeout to more than 0")
+	}
 	if image := r.imageOf(hc); image != r.Image && !r.JobPod.allows(image) {
 		return nil, problemf(v1alpha1.ReasonImageNotAllowed, "the image %s isn't allowed: add it to the Helm value hostConfigs.allowedImages, or remove job.image", image)
 	}
@@ -378,6 +407,12 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 	}
 	// What makes a host's configuration out of date: not the login or the timeout.
 	_ = enc.Encode([]any{in.playbooks, hc.Spec.Variables, hc.Spec.KubeadmJoin, hc.Annotations[v1alpha1.RerunAnnotation]})
+	if hc.Spec.K3sJoin != nil { // apart, so that the others keep their hash
+		_ = enc.Encode(hc.Spec.K3sJoin)
+	}
+	if hc.Spec.RKE2Join != nil {
+		_ = enc.Encode(hc.Spec.RKE2Join)
+	}
 	key, err := hashKey(ctx, r.Reader, r.Client, r.Namespace)
 	if err != nil {
 		return nil, err
@@ -471,6 +506,7 @@ func (r *HostConfigReconciler) syncHosts(hc *v1alpha1.HostConfig, in *inputs) {
 		i := slices.IndexFunc(hc.Status.Hosts, func(s v1alpha1.HostStatus) bool { return s.Name == h.Name })
 		if i >= 0 {
 			old := hc.Status.Hosts[i]
+			st.DrainStartedAt = old.DrainStartedAt
 			running := hc.Status.CurrentRun != nil && slices.Contains(hc.Status.CurrentRun.Hosts, h.Name)
 			sameAddress := old.Address == h.Address
 			// A pool's VM keeps its name for life, so a new DHCP lease changes nothing on
@@ -538,7 +574,7 @@ func (r *HostConfigReconciler) takeTurns(ctx context.Context, hc *v1alpha1.HostC
 			failed = append(failed, h.Name)
 		}
 		available := !in.down[h.Name]
-		if available && hc.Spec.KubeadmJoin != nil {
+		if available && joinsCluster(hc) {
 			ready, err := r.nodeReady(ctx, h.Name)
 			if err != nil {
 				return err
@@ -551,22 +587,46 @@ func (r *HostConfigReconciler) takeTurns(ctx context.Context, hc *v1alpha1.HostC
 	}
 	var wait string
 	var chosen []*v1alpha1.HostStatus
+	stays := map[string]string{} // why hosts keep their pods, and with them their configuration
 	if len(failed) > 0 {
 		wait = ": the last run failed on " + list(failed, ", ")
 	} else {
 		most := budgetNodes(cmp.Or(hc.Spec.Rollout.MaxUnavailable, defaultMaxUnavailable), len(hc.Status.Hosts))
-		// A host that isn't available already comes first: it takes nothing more away.
-		var others []*v1alpha1.HostStatus
-		for _, h := range changed {
-			if slices.Contains(unavailable, h) {
-				chosen = append(chosen, h)
-			} else {
-				others = append(others, h)
+		// A host that isn't available already comes first: it takes nothing more away. Then
+		// those that are being drained.
+		order := func(h *v1alpha1.HostStatus) int {
+			switch {
+			case slices.Contains(unavailable, h):
+				return 0
+			case h.DrainStartedAt != nil:
+				return 1
 			}
+			return 2
 		}
-		chosen = chosen[:min(len(chosen), most)]
-		chosen = append(chosen, others[:min(len(others), max(0, most-len(unavailable)))]...)
-		if len(chosen) == 0 {
+		slices.SortStableFunc(changed, func(a, b *v1alpha1.HostStatus) int { return order(a) - order(b) })
+		down, others := most, max(0, most-len(unavailable))
+		for _, h := range changed {
+			room := &others
+			if order(h) == 0 {
+				room = &down
+			}
+			if *room == 0 {
+				continue
+			}
+			if drainsHosts(hc) {
+				why, err := r.keepsPods(ctx, h.Name)
+				if err != nil {
+					return err
+				}
+				if why != "" {
+					stays[h.Name] = why
+					continue
+				}
+			}
+			*room--
+			chosen = append(chosen, h)
+		}
+		if len(chosen) == 0 && len(unavailable) > 0 {
 			var names []string
 			for _, h := range unavailable {
 				names = append(names, h.Name)
@@ -574,10 +634,36 @@ func (r *HostConfigReconciler) takeTurns(ctx context.Context, hc *v1alpha1.HostC
 			wait = ": not available, or configured a moment ago: " + list(names, ", ")
 		}
 	}
+	names := make([]string, 0, len(chosen))
+	for _, h := range chosen {
+		names = append(names, h.Name)
+	}
 	for _, h := range changed {
 		h.Message = ""
-		if !slices.Contains(chosen, h) {
-			h.Message = waitingForTurn + wait
+		if slices.Contains(names, h.Name) {
+			continue
+		}
+		h.Message = waitingForTurn + wait
+		if why := stays[h.Name]; why != "" {
+			h.Message = waitingForTurn + ": " + why
+		}
+		if h.DrainStartedAt != nil {
+			if err := r.reopen(ctx, hc, h); err != nil {
+				return err
+			}
+		}
+	}
+	if !drainsHosts(hc) || len(names) == 0 {
+		return nil
+	}
+	left, err := r.drainHosts(ctx, hc, names)
+	if err != nil || left == "" {
+		return err
+	}
+	for i := range hc.Status.Hosts {
+		// They get one run together, so they wait for each other.
+		if h := &hc.Status.Hosts[i]; slices.Contains(names, h.Name) || h.Message == waitingForTurn {
+			h.Message = waitingForTurn + ": " + left
 		}
 	}
 	return nil
@@ -597,7 +683,7 @@ func (r *HostConfigReconciler) startRun(ctx context.Context, hc *v1alpha1.HostCo
 	if len(run.Hosts) == 0 {
 		return nil
 	}
-	if hc.Spec.KubeadmJoin != nil {
+	if joinsCluster(hc) {
 		run.BootstrapTokenID = randomString(6)
 	}
 	hc.Status.Runs++
@@ -630,7 +716,7 @@ func (r *HostConfigReconciler) createRun(ctx context.Context, hc *v1alpha1.HostC
 	if hc.Spec.Timeout != nil {
 		timeout = hc.Spec.Timeout.Duration
 	}
-	if hc.Spec.KubeadmJoin != nil {
+	if joinsCluster(hc) {
 		join, err := r.join(ctx, hc, in, timeout)
 		if err != nil {
 			return err
@@ -903,12 +989,12 @@ func (r *HostConfigReconciler) results(ctx context.Context, job *batchv1.Job) (m
 
 // summarize returns the Ready condition and when to look again.
 func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostConfig) (time.Duration, metav1.Condition, error) {
-	var failed, nodes, pending, keyless []string
+	var failed, nodes, closed, pending, keyless []string
 	waits, wait := 0, ""
 	for i := range hc.Status.Hosts {
 		h := &hc.Status.Hosts[i]
 		h.NodeReady = nil
-		if hc.Spec.KubeadmJoin != nil && h.State == v1alpha1.HostConfigured {
+		if joinsCluster(hc) && h.State == v1alpha1.HostConfigured {
 			ready, err := r.nodeReady(ctx, h.Name)
 			if err != nil {
 				return 0, metav1.Condition{}, err
@@ -919,6 +1005,10 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 			}
 		}
 		switch h.State {
+		case v1alpha1.HostConfigured:
+			if h.DrainStartedAt != nil {
+				closed = append(closed, h.Name)
+			}
 		case v1alpha1.HostFailed:
 			failed = append(failed, h.Name+": "+h.Message)
 		case v1alpha1.HostPending:
@@ -961,6 +1051,8 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "waiting for these VMs to be Ready: %s", list(pending, ", ")), nil
 	case len(nodes) > 0:
 		return nodeRequeue, notReady(v1alpha1.ReasonNodesNotReady, "joined, but these nodes aren't Ready: %s", list(nodes, ", ")), nil
+	case len(closed) > 0:
+		return nodeRequeue, notReady(v1alpha1.ReasonRollingOut, "configured; pods can go to these nodes again when they have been back for a minute: %s", list(closed, ", ")), nil
 	}
 	return r.ResyncPeriod, metav1.Condition{
 		Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonReady,
@@ -1038,6 +1130,15 @@ func (r *HostConfigReconciler) forNodePool(ctx context.Context, obj client.Objec
 
 // SetupWithManager registers the reconciler.
 func (r *HostConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	// HostConfigs may have been deleted while no operator ran.
+	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		if err := r.reopenOrphans(ctx); err != nil && ctx.Err() == nil {
+			ctrl.LoggerFrom(ctx).Info("couldn't look for nodes that are still cordoned for a deleted HostConfig", "error", err.Error())
+		}
+		return nil
+	})); err != nil {
+		return err
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		// The annotations ask for another run, or for none.
 		For(&v1alpha1.HostConfig{}, builder.WithPredicates(predicate.Or[client.Object](

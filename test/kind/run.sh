@@ -185,12 +185,15 @@ step "Start a pod on the host"
 # With the pod network, which the operator's own pods don't show: they don't run there
 k run e2e-pod --image="$ANSIBLE_IMAGE" --image-pull-policy=IfNotPresent --overrides='{"spec":{"nodeName":"'$HOST'"}}' --command -- sleep 600
 k wait pod/e2e-pod --for=condition=Ready --timeout=180s
-k delete pod e2e-pod --now --wait=false
 
-step "Run it again: a joined host must be left alone"
+step "Run it again: the pod must leave first, and a joined host must be left alone"
+k patch hostconfig e2e --type=merge -p '{"spec":{"rollout":{"drain":true}}}'
 k annotate hostconfig e2e pvekit.dev/rerun=again
-k wait hostconfig/e2e --for=jsonpath='{.status.runs}'=2 --timeout=60s
+k wait hostconfig/e2e --for=jsonpath='{.status.runs}'=2 --timeout=120s
+[ -z "$(k get pod e2e-pod --ignore-not-found -o name)" ]
+[ "$(k get node $HOST -o jsonpath='{.spec.unschedulable}')" = true ]
 k wait hostconfig/e2e --for=condition=Ready --timeout=300s
+[ -z "$(k get node $HOST -o jsonpath='{.spec.unschedulable}')" ]
 # The Job must not run on the node it configures
 [ "$(k -n $NS get pods -l batch.kubernetes.io/job-name=hostconfig-e2e-2 -o jsonpath='{.items[0].spec.nodeName}')" = $CP ]
 
