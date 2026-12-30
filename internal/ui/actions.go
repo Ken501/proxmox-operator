@@ -161,13 +161,11 @@ func (s *Server) changePower(ctx context.Context, a action) error {
 				continue
 			}
 			want := powerActions[a.Action]
-			switch {
-			case g.State == Healthy || g.State == Stopped:
-				if g.State != want.needs {
-					return refusal{http.StatusConflict, want.otherwise + " any more"}
-				}
-			default:
+			if g.State != Healthy && g.State != Stopped {
 				return refusal{http.StatusConflict, "its state doesn't allow it: " + g.Reason}
+			}
+			if g.State != want.needs {
+				return refusal{http.StatusConflict, want.otherwise + " any more"}
 			}
 			task, err := s.power.Power(ctx, n.Name, int(g.ID), g.Kind == "container", proxmox.PowerAction(a.Action))
 			if proxmox.IsStatus(err, http.StatusForbidden) {
