@@ -176,18 +176,21 @@ after the playbooks. See [Joining the cluster](#joining-the-cluster).
 
 #### Distributions
 
-`installPackages` supports Debian, Ubuntu, and Rocky Linux and AlmaLinux 9 and 10. Others of the Red Hat family, such as
-Red Hat Enterprise Linux and CentOS Stream, use the same tasks but aren't tested. Fedora isn't supported yet. For everything else, see
+`installPackages` supports Debian, Ubuntu, Rocky Linux and AlmaLinux 9 and 10, and Fedora 44 and 45. Others of the Red Hat
+family, such as Red Hat Enterprise Linux and CentOS Stream, use the same tasks but aren't tested. For everything else, see
 [Other distributions](../guides/join-hosts.md#other-distributions).
 
-On the Red Hat family:
+Fedora supports a release for about 13 months, much shorter than the others here. Plan to replace such nodes with a newer
+release every year, by changing the image of their VM template.
+
+On the Red Hat family, which includes Fedora:
 
 - **containerd** comes from the host's own package sources if they have a package `containerd` or `containerd.io`. Otherwise the
   operator adds Docker's repository, `download.docker.com`, for this one package. To get it from a server of your own, add that
   as a package source to the VM template.
-- **Version 10 needs a newer CPU type** than many VMs have: `x86-64-v3` or `host`. Set it with
+- **Version 10 of Rocky Linux and AlmaLinux needs a newer CPU type** than many VMs have: `x86-64-v3` or `host`. Set it with
   [`vm.cpuType`](vmnodepool.md#cpu-type). AlmaLinux also has images for `x86-64-v2`.
-- **Version 10 may restart once before it joins.** A kernel module that Kubernetes needs is in the package
+- **Version 10 of Rocky Linux and AlmaLinux may restart once before it joins.** A kernel module that Kubernetes needs is in the package
   `kernel-modules-extra`. When the package sources no longer have it for the running kernel, the operator installs the newest
   kernel and restarts the host.
 - **SELinux stays as it is.** containerd doesn't separate containers with it by default.

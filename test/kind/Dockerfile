@@ -18,6 +18,8 @@ RUN if command -v apt-get; then \
       printf '[old]\nname=old\nbaseurl=http://127.0.0.1:9/\n' > /etc/yum.repos.d/kubernetes.repo; \
     fi && \
     echo 'ubuntu ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ubuntu
+# It doesn't ask a DNS server for names without a dot, such as those of docker's containers
+RUN systemctl mask systemd-resolved
 # Swap belongs to the machine that runs the test, not to this container
 RUN ln -sf /bin/true /usr/sbin/swapoff
 STOPSIGNAL SIGRTMIN+3

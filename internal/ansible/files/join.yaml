@@ -339,9 +339,11 @@
                 repo_gpgcheck: true
                 exclude: kubeadm kubelet kubectl cri-tools kubernetes-cni
 
+            # kubelet needs the network plugins, but Fedora has a package that passes for this one and
+            # puts them where neither containerd nor the network add-ons look
             - name: Install kubeadm and kubelet
               ansible.builtin.dnf:
-                name: ["kubeadm{{ pvekit_kubernetes_pin }}", "kubelet{{ pvekit_kubernetes_pin }}"]
+                name: ["kubeadm{{ pvekit_kubernetes_pin }}", "kubelet{{ pvekit_kubernetes_pin }}", kubernetes-cni]
                 disable_excludes: kubernetes
                 allow_downgrade: true
 
