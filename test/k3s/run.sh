@@ -27,8 +27,14 @@ else
   PORT=6443 JOIN=k3sJoin
   k() { docker exec -i "$SERVER" kubectl "$@"; }
 fi
-# Cloud images have them
-certificates() { docker exec "$1" sh -c 'command -v apt-get >/dev/null || exit 0; apt-get -qq update && apt-get -qq install -y ca-certificates >/dev/null'; }
+# Cloud images have them. Downloading them fails now and then
+certificates() {
+  for wait in 5 15 0; do
+    docker exec "$1" sh -c 'command -v apt-get >/dev/null || exit 0; apt-get -qq update && apt-get -qq install -y ca-certificates >/dev/null' && return
+    sleep $wait
+  done
+  return 1
+}
 step() { printf '\n==> %s\n' "$*"; }
 
 cleanup() {

@@ -148,6 +148,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
+      # The registry fails now and then, for example with "blob unknown" for what was just pushed.
+      # Pushing the same again is safe. This is like the one in publish.yml, for a plain sh
+      - name: Install the retry command
+        run: |
+          cat > "$RUNNER_TEMP/retry" <<'EOF'
+          #!/bin/sh
+          for wait in 10 30; do
+            if "$@"; then exit 0; fi
+            echo "::warning::$1 $2 failed; trying again in $wait seconds"
+            sleep "$wait"
+          done
+          exec "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/retry"
+
       # Pull requests push pr-<number> and pr-<number>-<commit>; publish.yml pushes main
       # and the releases
       - name: Build for amd64 and arm64
@@ -159,7 +174,7 @@ jobs:
             set -- "$@" --build-arg "VERSION=pr-$PR-$sha" -t "$image:pr-$PR" -t "$image:pr-$PR-$sha" --push
             echo "Pushing \`$image:pr-$PR-$sha\` and \`$image:pr-$PR\`" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-          docker buildx build "$@" .
+          "$RUNNER_TEMP/retry" docker buildx build "$@" .
 
       # With the image of the same commit, to try changes to the chart on a real cluster.
       # Helm never picks a version like this one unless it is named
@@ -173,7 +188,7 @@ jobs:
           tag="pr-$PR-$(echo "$HEAD_SHA" | cut -c1-7)"
           echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           helm package charts/proxmox-operator --version "0.0.0-$tag" --app-version "$tag" --destination "$RUNNER_TEMP/chart"
-          helm push "$RUNNER_TEMP/chart/proxmox-operator-0.0.0-$tag.tgz" "$charts"
+          "$RUNNER_TEMP/retry" helm push "$RUNNER_TEMP/chart/proxmox-operator-0.0.0-$tag.tgz" "$charts"
           echo "Pushed \`$charts/proxmox-operator\`, version \`0.0.0-$tag\`" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # A self-hosted runner keeps its Docker state between jobs
@@ -182,4 +197,4 @@ jobs:
         run: |
           docker buildx rm "ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true
           docker logout ghcr.io || true
-          rm -rf "$RUNNER_TEMP/chart"
+          rm -rf "$RUNNER_TEMP/chart" "$RUNNER_TEMP/retry"
