@@ -221,6 +221,24 @@ another VLAN than the VMs, grant the role on that VLAN too, or on the whole brid
 `--privsep 0` gives the token the rights of its user, which has no password and can't log in. The token can't see
 or touch VMs outside the pool, except to clone the templates.
 
+## The web page
+
+The [web page](guides/web-page.md) is off by default. Without sign-in it only listens on `127.0.0.1` in its pod: only
+someone who may use `port-forward` in the operator's namespace can open it. It refuses requests under any name but
+`localhost`.
+
+With sign-in it is reached over the network, and shows nothing about the cluster without a session. Sessions come
+from an OpenID Connect provider, with PKCE, for members of the groups you list; an empty list is refused. They last
+8 hours and are kept in the pod's memory. The chart's optional Dex runs with the same limits as the operator's pod, gets no
+rights in Kubernetes, and is only reached through the page, which limits how fast passwords can be guessed. The
+chart creates no Ingress without sign-in. The connection between the
+ingress controller and the pod isn't encrypted by the page.
+
+Its pod gets a Proxmox token of its own; the chart refuses the operator's Secret. In Kubernetes it may only list
+VMNodePools, HostConfigs, nodes, and the events in the namespace `default`; with `ui.operatorResources: false` it gets
+no Kubernetes token at all. It passes on names, states, addresses, conditions and events, but no `spec`. Its code only reads from Proxmox, but what the token may do is up to you: give it a role that
+only reads. The page loads nothing from other servers.
+
 ## Cloud-init data
 
 `userData` is stored in the CloudInitConfig and in each VM's ISO on Proxmox, both

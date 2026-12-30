@@ -42,6 +42,8 @@ VMs when pods can't be scheduled, and removes them when they are no longer neede
 
 - [Join machines to the cluster](guides/join-hosts.md) with a HostConfig, step by step.
 - [Let nodes follow the load](guides/scale-with-the-load.md): VMs come when pods need them, and go again.
+- [See the cluster on a web page](guides/web-page.md): a map of the nodes, VMs and storages.
+- [Let people sign in to it](guides/sign-in.md): with accounts of your own, GitHub, LDAP and others.
 
 **Reference**
 

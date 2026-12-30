@@ -1,0 +1,99 @@
+# See the cluster on a web page
+
+The operator comes with a web page that shows your Proxmox cluster as a map: its nodes, the VMs, containers and
+templates on them, and the storages, each with its state and what is wrong. The VMs in the operator's pool are
+marked.
+
+Above the map is what the operator does: each VMNodePool with its VMs, and each HostConfig with its hosts. Select a
+VMNodePool or HostConfig to see its conditions and recent events. Select a VM to see its phase, its Kubernetes node,
+the last run of each HostConfig on it, and the reason when something is wrong.
+
+The page only shows things: it can't start, stop or change anything. It is off by default, and runs in a pod of its
+own, so a problem with it can't affect the operator or your VMs.
+
+There are two ways to open it:
+
+- **With `kubectl port-forward`,** as set up below. The page then only listens inside its pod, and whoever may use
+  port-forward in the operator's namespace can see it.
+- **At an address of its own,** where people [sign in](sign-in.md): with GitHub, Google, LDAP or others, or with
+  accounts that you create. Only members of the groups you choose get in.
+
+## 1. Create a token that may only read
+
+Don't use the operator's token: it may change VMs. How much the page shows depends on what you give the new token.
+Run one of these as `root` on a Proxmox node.
+
+**The whole cluster**, with Proxmox's own role for reading:
+
+```bash
+pveum user add proxmox-ui@pve
+pveum acl modify / --users proxmox-ui@pve --roles PVEAuditor
+pveum user token add proxmox-ui@pve page --privsep 0
+```
+
+**Only the operator's VMs**, here in the pool `proxmox-operator`:
+
+```bash
+pveum role add ProxmoxOperatorUI --privs "VM.Audit Pool.Audit"
+pveum user add proxmox-ui@pve
+pveum acl modify /pool/proxmox-operator --users proxmox-ui@pve --roles ProxmoxOperatorUI
+pveum user token add proxmox-ui@pve page --privsep 0
+```
+
+The page then shows the nodes these VMs run on as "unknown", because the token may not read them. It says which
+permission is missing.
+
+The last command prints the token's secret **once**. Put it in a Secret:
+
+```bash
+kubectl -n proxmox-operator create secret generic proxmox-ui \
+  --from-literal=tokenID='proxmox-ui@pve!page' \
+  --from-literal=tokenSecret='<the token secret>'
+```
+
+## 2. Turn the page on
+
+In your Helm values:
+
+```yaml
+ui:
+  enabled: true
+  existingSecret: proxmox-ui
+```
+
+The address of Proxmox, and whether its certificate is checked, are the operator's `proxmox.*` values.
+
+The page's pod gets a ServiceAccount of its own, which may list VMNodePools, HostConfigs, nodes, and the events in the
+namespace `default`, where Kubernetes keeps those of the operator's resources. It can't change anything, nor read
+Secrets or pods. To do without it, and without the operator's part of the page, set `ui.operatorResources: false`.
+
+## 3. Open it
+
+```bash
+kubectl -n proxmox-operator port-forward deploy/proxmox-operator-ui 8082
+```
+
+Then open <http://localhost:8082>. The Deployment's name begins with the name of your Helm release when that isn't
+`proxmox-operator`. The local port may be another one, such as `9000:8082`, but the address has to be
+`localhost`: the page refuses other names, so that no website can read it through your browser.
+
+## What the states mean
+
+| State | Means |
+|---|---|
+| running, online, available | all is well |
+| in progress, creating, joining… | Proxmox or the operator works on it |
+| warning | it runs, but needs a look: for example its Kubernetes node isn't Ready, five minutes or more after it joined, or a HostConfig failed on it |
+| ready, configured | the VM, VMNodePool or HostConfig is as it should be |
+| filling up, almost full | a storage has 85%, or 95%, in use |
+| failed, offline | the cluster doesn't reach the node, or Proxmox HA gave up on the VM |
+| stopped | it is off |
+| unknown, not available | Proxmox doesn't know, or the token may not read it; select the item to see why |
+
+The page asks for news every 5 seconds while its tab is visible. Proxmox gets at most one round of questions in that
+time, however many people look.
+
+The same goes for Kubernetes. When one of them can't be reached, the page says so and still shows the other.
+
+It never shows descriptions, cloud-init data or passwords, nor what is in the `spec` of a VMNodePool or HostConfig. For
+the output of an Ansible run, see [HostConfig fails](../troubleshooting.md#hostconfig-fails).

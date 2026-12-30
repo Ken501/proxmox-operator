@@ -14,3 +14,10 @@ keywords:
   - operator
   - autoscaling
   - cloud-init
+dependencies:
+  # Signs people in to the web page, when dex.enabled is on. Its archive is in charts/, so
+  # that building and installing need no other server. To update: make chart-dependencies.
+  - name: dex
+    version: 0.26.0
+    repository: https://charts.dexidp.io
+    condition: dex.enabled

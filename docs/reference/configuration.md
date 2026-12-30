@@ -78,6 +78,28 @@ would change it. To see those of a published version:
 | `networkPolicy.hostCIDRs` | `[]` | networks of the hosts that HostConfigs configure; when empty, the Jobs reach none |
 | `networkPolicy.hostPorts` | `[22]` | their SSH ports |
 | `networkPolicy.extraEgress`, `networkPolicy.extraJobEgress` | `[]` | more egress rules for the operator, and for the Jobs |
+| `ui.enabled` | `false` | run the [web page](../guides/web-page.md) with a map of the Proxmox cluster |
+| `ui.operatorResources` | `true` | show VMNodePools and HostConfigs too; the page's pod may then list them, nodes and events |
+| `ui.existingSecret` | *required with `ui.enabled`* | Secret with `tokenID` and `tokenSecret` of a token that may only read; not the operator's |
+| `ui.url` | *required with `ui.signIn.enabled`* | address of the page, such as `https://proxmox.example.com` |
+| `ui.signIn.enabled` | `false` | let people [sign in](../guides/sign-in.md), and reach the page over the network |
+| `ui.signIn.issuer` | *required without `dex.enabled`* | URL of your OpenID Connect provider |
+| `ui.signIn.clientID` | *required without `dex.enabled`* | client ID of the page at your provider |
+| `ui.signIn.existingSecret` | with `dex.enabled`: `proxmox-operator-dex-secrets` | Secret with the key `clientSecret` |
+| `ui.signIn.allowedGroups` | *required* | groups that may see the page |
+| `ui.signIn.scopes` | `[profile, groups]` | scopes to ask for besides `openid` |
+| `ui.signIn.groupsClaim` | `groups` | claim that has the groups |
+| `ui.signIn.caConfigMap` | `""` | ConfigMap with `ca.crt`, when a CA of your own signed the provider's certificate |
+| `ui.ingress.enabled` | `false` | create an Ingress for the host in `ui.url`; needs `ui.signIn` |
+| `ui.ingress.className` | `""` | IngressClass; empty takes the cluster's default |
+| `ui.ingress.annotations` | `{}` | annotations of the Ingress |
+| `ui.ingress.tlsSecret` | `""` | Secret with the certificate; empty leaves it to the ingress controller |
+| `ui.resources` | see `values.yaml` | CPU and memory of the page's pod |
+| `dex.enabled` | `false` | deploy [Dex](../guides/sign-in.md) to sign people in to the web page; needs `ui.signIn.enabled` |
+| `dex.config.connectors` | `[]` | services that people sign in with |
+| `dex.config.enablePasswordDB`, `dex.config.staticPasswords` | `false`, `[]` | accounts with a password |
+| `dex.*` | see `values.yaml` | every other value of [Dex's chart](https://github.com/dexidp/helm-charts/tree/master/charts/dex) |
+| `networkPolicy.extraUIEgress`, `networkPolicy.extraDexEgress` | `[]` | more egress rules for the web page, and for Dex |
 | `metrics.enabled` | `true` | serve Prometheus metrics and create a Service |
 | `metrics.port` | `8080` | port the metrics are served on |
 | `metrics.serviceMonitor.enabled` | `false` | create a ServiceMonitor (Prometheus Operator) |

@@ -27,6 +27,8 @@ nav = [
   { "Guides" = [
     { "Let nodes follow the load" = "guides/scale-with-the-load.md" },
     { "Join machines to the cluster" = "guides/join-hosts.md" },
+    { "See the cluster on a web page" = "guides/web-page.md" },
+    { "Let people sign in to the web page" = "guides/sign-in.md" },
   ] },
   { "Reference" = [
     { "API" = "reference/api.md" },
