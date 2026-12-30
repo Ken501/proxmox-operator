@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +22,20 @@ type fakePVE struct {
 	err       error // of AllResources
 	statusErr error
 	calls     int
+
+	samples  []proxmox.Sample
+	usageErr error
+	asked    []string // what NodeUsage and GuestUsage were asked for
+}
+
+func (f *fakePVE) NodeUsage(_ context.Context, node, timeframe string) ([]proxmox.Sample, error) {
+	f.asked = append(f.asked, node+" "+timeframe)
+	return f.samples, f.usageErr
+}
+
+func (f *fakePVE) GuestUsage(_ context.Context, node, typ string, vmid int64, timeframe string) ([]proxmox.Sample, error) {
+	f.asked = append(f.asked, fmt.Sprintf("%s/%s/%d %s", node, typ, vmid, timeframe))
+	return f.samples, f.usageErr
 }
 
 func (f *fakePVE) AllResources(context.Context) ([]proxmox.Resource, error) {

@@ -90,10 +90,12 @@ type Storage struct {
 	Usage  Usage  `json:"usage"`
 }
 
-// Reader is the part of the Proxmox client that the map needs.
+// Reader is the part of the Proxmox client that the page needs.
 type Reader interface {
 	AllResources(ctx context.Context) ([]proxmox.Resource, error)
 	ClusterStatus(ctx context.Context) ([]proxmox.ClusterStatus, error)
+	NodeUsage(ctx context.Context, node, timeframe string) ([]proxmox.Sample, error)
+	GuestUsage(ctx context.Context, node, typ string, vmid int64, timeframe string) ([]proxmox.Sample, error)
 }
 
 // readMap asks Proxmox for the map. pool is the operator's resource pool.

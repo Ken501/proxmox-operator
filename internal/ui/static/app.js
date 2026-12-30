@@ -92,7 +92,7 @@ function nodeCard(n) {
   if (storages.length) parts.push(el("h3", null, "Its own storages"), el("div", { class: "tiles" }, ...storages.map((s) => storageTile(n.name, s))));
   if (!parts.length) parts.push(el("p", { class: "empty" }, filtering() ? "Nothing here matches." : "Nothing that this token may see."));
   return el("article", { class: "node" },
-    el("div", { class: "head" }, el("h2", null, n.name), state(n, ONLINE)),
+    el("div", { class: "head" }, el("h2", null, el("button", { type: "button", "data-key": `node/${n.name}`, onclick: () => show(`node/${n.name}`) }, n.name)), state(n, ONLINE)),
     n.reason ? el("p", { class: "reason" }, n.reason) : null,
     n.state === "failed" ? null : el("div", { class: "meters" }, meter("CPU", n.cpu, cores), meter("Memory", n.memory, space)),
     ...parts);
@@ -233,6 +233,12 @@ function find(key) {
 function fill() {
   const ours = findOperator(open);
   if (ours && !ours.vm) { put(operatorDetails(ours)); return; }
+  const n = map.nodes.find((x) => `node/${x.name}` === open);
+  if (n) {
+    put({ title: n.name, more: [], usageOf: open, rows: [["Kind", "Proxmox node"], ["State", state(n, ONLINE)], ["Why", n.reason],
+      ["CPU", n.cpu.total ? cores(n.cpu) : ""], ["Memory", n.memory.total ? space(n.memory) : ""], ["Running for", n.uptime ? duration(n.uptime) : ""]] });
+    return;
+  }
   const { node, guest: g, storage: s } = find(ours && ours.vm.id ? `guest/${ours.vm.id}` : open) || {};
   if (!g && !s && !ours) { $("details").close(); return; }
   // Proxmox may not show the VM yet, or not to this token.
@@ -245,10 +251,12 @@ function fill() {
     ["Used", s.usage.total ? space(s.usage) : ""],
   ];
   if (ours) rows.push(...vmRows(ours.vm, ours.of));
-  put({ title: (g || s || ours.vm).name || open, rows, more: [] });
+  put({ title: (g || s || ours.vm).name || open, rows, more: [], usageOf: g && g.kind !== "template" ? `guest/${g.id}` : null });
 }
 
-function put({ title, rows, more }) {
+function put({ title, rows, more, usageOf }) {
+  $("usage").hidden = !usageOf;
+  if (usageOf) readUsage(usageOf);
   $("details-title").textContent = title;
   $("more").replaceChildren(...more);
   $("details").querySelector("dl").replaceChildren(...rows.filter(([, v]) => v).flatMap(([k, v]) => [el("dt", null, k), el("dd", null, v)]));
@@ -256,9 +264,119 @@ function put({ title, rows, more }) {
 
 function show(key) {
   open = key;
+  usage = { item: null };
   fill();
   $("details").showModal();
 }
+
+// The usage over time of what is in the dialog.
+let usage = { item: null }; // item and timeframe it is about, when it was read, and the answer
+const speed = (n) => `${bytes(n)}/s`;
+const CHARTS = [
+  { title: "CPU", lines: [["used", "cpu"]], text: (n) => `${n.toFixed(n < 1 ? 2 : 1)} cores`, top: (h, most) => Math.min(h.cpuTotal || Infinity, round(Math.max(most, h.cpuTotal / 10), 10)) },
+  { title: "Memory", lines: [["used", "memory"]], text: bytes, top: (h, most) => h.memoryTotal || round(most, 1024) },
+  { title: "Network", lines: [["in", "netIn"], ["out", "netOut"]], text: speed, top: (h, most) => round(Math.max(most, 1024), 1024) },
+  { title: "Disk", lines: [["read", "diskRead"], ["written", "diskWrite"]], text: speed, top: (h, most) => round(Math.max(most, 1024), 1024) },
+];
+
+// round returns the next number that is easy to read: 1, 2, 5, 10, 20, 50... of a unit.
+function round(n, unit) {
+  let size = 1;
+  while (n >= size * unit) size *= unit;
+  while (n < size) size /= unit;
+  const f = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1024].find((x) => x * size >= n);
+  return f * size;
+}
+
+async function readUsage(item) {
+  const timeframe = $("timeframe").value;
+  if (usage.item === item && usage.timeframe === timeframe && Date.now() - usage.at < 60000) return;
+  if (usage.item !== item || usage.timeframe !== timeframe) {
+    $("charts").replaceChildren();
+    $("at").hidden = true;
+    notice("usage-notice", "Reading…");
+  }
+  const mine = usage = { item, timeframe, at: Date.now(), history: usage.item === item && usage.timeframe === timeframe ? usage.history : null };
+  let problem = "";
+  try {
+    const res = await fetch(`api/usage?${new URLSearchParams({ item, time: timeframe })}`, { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    if (res.status === 401) { location.reload(); return; }
+    if (res.ok) mine.history = await res.json();
+    else problem = res.status === 403 ? "The token may not read this: it needs VM.Audit, or Sys.Audit for a node." : "The usage can't be read at the moment.";
+  } catch {
+    problem = "The web page's server doesn't answer.";
+  }
+  if (usage !== mine) return; // something else was selected in the meantime
+  notice("usage-notice", problem);
+  if (!problem) drawUsage();
+}
+
+function drawUsage() {
+  const h = usage.history;
+  const has = (key) => h.points.some((p) => p[key] !== null);
+  const charts = CHARTS.filter((c) => c.lines.some(([, key]) => has(key)));
+  notice("usage-notice", charts.length ? "" : "Proxmox measured nothing in this time.");
+  $("charts").replaceChildren(...charts.map((c) => chart(c, h)));
+  $("at").hidden = !charts.length;
+  const slider = $("at").querySelector("input");
+  const last = h.points.findLastIndex((p) => charts.some((c) => c.lines.some(([, key]) => p[key] !== null)));
+  const atEnd = !Number(slider.max) || slider.value === slider.max || slider.dataset.of !== `${usage.item} ${usage.timeframe}`;
+  slider.dataset.of = `${usage.item} ${usage.timeframe}`;
+  slider.max = Math.max(last, 0);
+  if (atEnd) slider.value = slider.max;
+  mark(Number(slider.value));
+}
+
+function svg(tag, attrs, ...children) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  e.append(...children);
+  return e;
+}
+
+function chart(c, h) {
+  const values = h.points.flatMap((p) => c.lines.map(([, key]) => p[key])).filter((v) => v !== null);
+  const top = c.top(h, Math.max(...values));
+  const x = (i) => (h.points.length > 1 ? (i / (h.points.length - 1)) * 100 : 50);
+  // A line ends where nothing was measured.
+  const path = (key) => h.points.map((p, i) => (p[key] === null ? "" :
+    `${i && h.points[i - 1][key] !== null ? "L" : "M"}${x(i).toFixed(2)} ${(100 - Math.min(p[key] / top, 1) * 100).toFixed(2)}`)).join("") || "M0 0";
+  return el("figure", null,
+    el("figcaption", null, el("b", null, c.title), ...c.lines.map(([name, key], n) => el("span", { "data-key": key },
+      c.lines.length > 1 ? el("i", { class: `line${n + 1}`, "aria-hidden": "true" }) : null, `${name} `, el("output", null)))),
+    el("small", null, c.text(top)),
+    svg("svg", { viewBox: "0 0 100 100", preserveAspectRatio: "none", role: "img", "aria-label": `${c.title}, at most ${c.text(Math.max(...values))}` },
+      svg("path", { class: "grid", d: "M0 0H100M0 50H100M0 100H100" }),
+      ...c.lines.map(([, key], n) => svg("path", { class: `line${n + 1}`, d: path(key) })),
+      svg("path", { class: "mark", d: "M0 0" })));
+}
+
+const clock = (t) => new Date(t * 1000).toLocaleString([], usage.timeframe === "hour" ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" });
+
+// mark shows the values of one moment, in all charts at once.
+function mark(i) {
+  const h = usage.history;
+  const p = h && h.points[i];
+  if (!p) return;
+  $("at").querySelector("output").textContent = clock(p.time);
+  for (const line of $("charts").querySelectorAll("[data-key]")) {
+    const c = CHARTS.find((x) => x.lines.some(([, key]) => key === line.dataset.key));
+    const v = p[line.dataset.key];
+    line.querySelector("output").textContent = v === null ? "not measured" : c.text(v);
+  }
+  const x = h.points.length > 1 ? (i / (h.points.length - 1)) * 100 : 50;
+  for (const m of $("charts").querySelectorAll(".mark")) m.setAttribute("d", `M${x} 0V100`);
+}
+
+$("timeframe").addEventListener("input", () => { if (usage.item) readUsage(usage.item); });
+$("at").querySelector("input").addEventListener("input", (e) => mark(Number(e.target.value)));
+$("charts").addEventListener("pointermove", (e) => {
+  const plot = e.target.closest("figure")?.querySelector("svg").getBoundingClientRect();
+  if (!plot || !usage.history) return;
+  const last = usage.history.points.length - 1;
+  mark(Math.max(0, Math.min(last, Math.round(((e.clientX - plot.left) / plot.width) * last))));
+});
+$("charts").addEventListener("pointerleave", () => mark(Number($("at").querySelector("input").value)));
 
 function notice(id, text) {
   if ($(id).textContent !== text) $(id).textContent = text;
