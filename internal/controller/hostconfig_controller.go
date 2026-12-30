@@ -378,6 +378,9 @@ func (r *HostConfigReconciler) resolve(ctx context.Context, hc *v1alpha1.HostCon
 	}
 	// What makes a host's configuration out of date: not the login or the timeout.
 	_ = enc.Encode([]any{in.playbooks, hc.Spec.Variables, hc.Spec.KubeadmJoin, hc.Annotations[v1alpha1.RerunAnnotation]})
+	if hc.Spec.K3sJoin != nil { // apart, so that the others keep their hash
+		_ = enc.Encode(hc.Spec.K3sJoin)
+	}
 	key, err := hashKey(ctx, r.Reader, r.Client, r.Namespace)
 	if err != nil {
 		return nil, err
@@ -538,7 +541,7 @@ func (r *HostConfigReconciler) takeTurns(ctx context.Context, hc *v1alpha1.HostC
 			failed = append(failed, h.Name)
 		}
 		available := !in.down[h.Name]
-		if available && hc.Spec.KubeadmJoin != nil {
+		if available && joinsCluster(hc) {
 			ready, err := r.nodeReady(ctx, h.Name)
 			if err != nil {
 				return err
@@ -597,7 +600,7 @@ func (r *HostConfigReconciler) startRun(ctx context.Context, hc *v1alpha1.HostCo
 	if len(run.Hosts) == 0 {
 		return nil
 	}
-	if hc.Spec.KubeadmJoin != nil {
+	if joinsCluster(hc) {
 		run.BootstrapTokenID = randomString(6)
 	}
 	hc.Status.Runs++
@@ -630,7 +633,7 @@ func (r *HostConfigReconciler) createRun(ctx context.Context, hc *v1alpha1.HostC
 	if hc.Spec.Timeout != nil {
 		timeout = hc.Spec.Timeout.Duration
 	}
-	if hc.Spec.KubeadmJoin != nil {
+	if joinsCluster(hc) {
 		join, err := r.join(ctx, hc, in, timeout)
 		if err != nil {
 			return err
@@ -908,7 +911,7 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 	for i := range hc.Status.Hosts {
 		h := &hc.Status.Hosts[i]
 		h.NodeReady = nil
-		if hc.Spec.KubeadmJoin != nil && h.State == v1alpha1.HostConfigured {
+		if joinsCluster(hc) && h.State == v1alpha1.HostConfigured {
 			ready, err := r.nodeReady(ctx, h.Name)
 			if err != nil {
 				return 0, metav1.Condition{}, err

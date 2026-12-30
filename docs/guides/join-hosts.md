@@ -3,6 +3,9 @@
 This guide turns machines into Kubernetes worker nodes with a
 [HostConfig](../concepts/hostconfig.md). It takes about ten minutes, most of it waiting.
 
+It is written for clusters made with kubeadm. With k3s, use [`k3sJoin`](../concepts/hostconfig.md#k3sjoin) in
+place of `kubeadmJoin`; the rest is the same.
+
 ## Before you start
 
 You need:

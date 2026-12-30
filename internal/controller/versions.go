@@ -32,7 +32,7 @@ func (p *pass) otherVersions(ctx context.Context) map[string]bool {
 		return nil
 	}
 	hc := joinOf(p.nodePool, configs.Items)
-	if hc == nil || hc.Spec.KubeadmJoin.Versions == nil {
+	if hc == nil || versionsOf(hc) == nil {
 		st.NodeVersions = nil
 		for _, e := range st.VMs {
 			other[e.Name] = false
@@ -49,7 +49,7 @@ func (p *pass) otherVersions(ctx context.Context) map[string]bool {
 	}
 	since := st.NodeVersions.Since.Time
 	settled := true
-	if k := hc.Spec.KubeadmJoin.Versions.Kubernetes; k == v1alpha1.SameAsCluster || k == v1alpha1.LatestPatch {
+	if k := versionsOf(hc).Kubernetes; k == v1alpha1.SameAsCluster || k == v1alpha1.LatestPatch {
 		if left := versionSettle - p.now().Sub(since); left > 0 {
 			settled = false
 			p.recheckIn(left)
@@ -70,7 +70,11 @@ func (p *pass) otherVersions(ctx context.Context) map[string]bool {
 		if !ok || info.KubeletVersion == "" {
 			continue
 		}
-		differs := kubernetes != "" && plainVersion(info.KubeletVersion) != kubernetes ||
+		kubelet := plainVersion(info.KubeletVersion)
+		if hc.Spec.K3sJoin != nil {
+			kubelet = strings.TrimPrefix(info.KubeletVersion, "v") // +k3s2 is another release
+		}
+		differs := kubernetes != "" && kubelet != kubernetes ||
 			containerd != "" && plainVersion(info.ContainerRuntimeVersion) != containerd
 		// A newer VM that has other versions all the same would get them again: replacing it
 		// would never end.
@@ -90,11 +94,26 @@ func (p *pass) wantedVersions(hc *v1alpha1.HostConfig) (kubernetes, containerd s
 	if err != nil {
 		return "", "", err
 	}
+	if hc.Spec.K3sJoin != nil {
+		kubernetes, err = k3sVersion(hc.Spec.K3sJoin, server)
+		return kubernetes, "", err
+	}
 	v, err := version.ParseGeneric(server)
 	if err != nil {
 		return "", "", err
 	}
 	return nodeVersions(hc, v)
+}
+
+// versionsOf are the versions that a HostConfig sets, or nil. k3s has containerd built in.
+func versionsOf(hc *v1alpha1.HostConfig) *v1alpha1.NodeVersions {
+	switch {
+	case hc.Spec.KubeadmJoin != nil:
+		return hc.Spec.KubeadmJoin.Versions
+	case hc.Spec.K3sJoin != nil && hc.Spec.K3sJoin.Version != "":
+		return &v1alpha1.NodeVersions{Kubernetes: hc.Spec.K3sJoin.Version}
+	}
+	return nil
 }
 
 // plainVersion returns 1.36.4 for v1.36.4 and 2.2.1 for containerd://2.2.1-0ubuntu1.

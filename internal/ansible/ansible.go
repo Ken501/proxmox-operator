@@ -85,6 +85,16 @@ type Join struct {
 	Labels                string // the kubelet's --node-labels
 	Taints                any    // nil keeps kubeadm's default for workers: none
 	IgnorePreflightErrors []string
+	K3s                   *K3s // joins a k3s cluster instead; then the fields for packages and kubeadm are unused
+}
+
+// K3s is how hosts join a k3s cluster.
+type K3s struct {
+	ServerURL   string
+	Token       string // with the hash of the CA
+	Version     string // for example 1.36.8+k3s1
+	DownloadURL string
+	Taints      []string // key=value:effect
 }
 
 // validAddress matches what the API accepts as a host's address.
@@ -159,11 +169,15 @@ func Files(r Run) (map[string][]byte, error) {
 		site = append(site, name)
 	}
 	if r.Join != nil {
-		if err := addEmbedded(out, "join.yaml"); err != nil {
+		playbook, variables := "join.yaml", joinVariables
+		if r.Join.K3s != nil {
+			playbook, variables = "k3s.yaml", k3sVariables
+		}
+		if err := addEmbedded(out, playbook); err != nil {
 			return nil, err
 		}
-		site = append(site, "join.yaml")
-		docs["join.json"] = joinVariables(*r.Join)
+		site = append(site, playbook)
+		docs["join.json"] = variables(*r.Join)
 		b, err := json.Marshal(docs["join.json"])
 		if err != nil {
 			return nil, fmt.Errorf("join.json: %w", err)

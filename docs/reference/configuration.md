@@ -21,7 +21,7 @@ would change it. To see those of a published version:
 | `hostConfigs.imagePullPolicy` | `IfNotPresent` | when nodes download that image: `IfNotPresent`, `Always` or `Never` |
 | `hostConfigs.imagePullSecrets` | `[]` | Secrets in the operator's namespace with the login of a private registry, for that image |
 | `hostConfigs.resources` | `{}` | CPU and memory of those Jobs. See [How many VMs](../operations.md#how-many-vms) for what they need |
-| `hostConfigs.kubeadmJoin` | `true` | allow `kubeadmJoin`: grants creating and deleting Secrets in `kube-system` and reading `kube-public/cluster-info` |
+| `hostConfigs.kubeadmJoin` | `true` | allow `kubeadmJoin` and `k3sJoin`: grants creating and deleting Secrets in `kube-system` and reading `kube-public/cluster-info` |
 | `hostConfigs.kubernetesPackages.url` | `""` | apt repository that joining hosts get Kubernetes from, instead of `pkgs.k8s.io`; see [`kubernetesPackages`](../concepts/hostconfig.md#kubernetespackages) |
 | `hostConfigs.kubernetesPackages.key` | `""` | the public key it is signed with; when empty, hosts get it from the repository |
 | `hostConfigs.images.pause` | `""` | image of the container that keeps a pod's network on joining hosts; empty is containerd's own |
@@ -103,6 +103,8 @@ which is best when you will replace your other workers:
 nodeSelector:
   node-role.kubernetes.io/control-plane: ""
 ```
+
+On k3s this label's value is `"true"`, not empty.
 
 ## Flags
 

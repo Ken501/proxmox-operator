@@ -312,6 +312,7 @@ _Appears in:_
 | `variables` _object (keys:string, values:string)_ | Variables are passed to the playbooks as extra variables. They are stored in<br />plain text: use VariablesSecretRef for secrets. |  | Optional: \{\} <br /> |
 | `variablesSecretRef` _[KeyReference](#keyreference)_ | VariablesSecretRef selects a Secret key that holds a YAML or JSON document of<br />extra variables. They take precedence over Variables. |  | Optional: \{\} <br /> |
 | `kubeadmJoin` _[KubeadmJoin](#kubeadmjoin)_ | KubeadmJoin, when set, joins every host to the cluster the operator runs in with<br />`kubeadm join`, after the playbooks. Each host becomes a worker node named after<br />the host. |  | Optional: \{\} <br /> |
+| `k3sJoin` _[K3sJoin](#k3sjoin)_ | K3sJoin, when set, joins every host to the k3s cluster the operator runs in, as an agent,<br />after the playbooks. Each host becomes a node named after the host. |  | Optional: \{\} <br /> |
 | `rollout` _[Rollout](#rollout)_ | Rollout, when set, brings a change to a few hosts at a time instead of to all at once. |  | Optional: \{\} <br /> |
 | `job` _[JobSpec](#jobspec)_ | Job has settings of the Jobs that configure the hosts. |  | Optional: \{\} <br /> |
 | `timeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#duration-v1-meta)_ | Timeout bounds one run, including its retries. | 30m | Optional: \{\} <br /> |
@@ -411,6 +412,7 @@ ImageSources are where containerd gets images from.
 
 
 _Appears in:_
+- [K3sJoin](#k3sjoin)
 - [KubeadmJoin](#kubeadmjoin)
 
 | Field | Description | Default | Validation |
@@ -433,6 +435,27 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `image` _string_ | Image replaces the Ansible image of the operator's Helm values (`hostConfigs.image`),<br />for example for more collections. The Helm value `hostConfigs.allowedImages` must allow<br />it. Another image doesn't configure hosts again. |  | MaxLength: 512 <br />Pattern: `^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$` <br />Optional: \{\} <br /> |
+
+
+#### K3sJoin
+
+
+
+K3sJoin configures how hosts join the k3s cluster the operator runs in.
+
+
+
+_Appears in:_
+- [HostConfigSpec](#hostconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `serverURL` _string_ | ServerURL is the address of a k3s server, or of what stands in front of several, for example<br />`https://k3s.example.com:6443`. The hosts must reach it. |  | MaxLength: 300 <br />Pattern: `^https://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?$` <br /> |
+| `version` _string_ | Version of k3s, for example `1.36.8+k3s1`. Its minor version must be the cluster's.<br />`Cluster` is the API server's own version. When unset, hosts get that too, but nodes that<br />joined already aren't outdated when the cluster gets another one. |  | Pattern: `^(Cluster\|[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}\+k3s[0-9]\{1,3\})$` <br />Optional: \{\} <br /> |
+| `downloadURL` _string_ | DownloadURL is where hosts get k3s from: the file `v<version>/k3s` below it, and the checksums<br />`v<version>/sha256sum-amd64.txt`. The default is the project's releases on GitHub. A host that has the<br />version in /usr/local/bin/k3s already downloads nothing. |  | MaxLength: 500 <br />Pattern: `^https://[a-zA-Z0-9.-]+(:[0-9]\{1,5\})?(/[a-zA-Z0-9._~-]+)*/?$` <br />Optional: \{\} <br /> |
+| `proxy` _[Proxy](#proxy)_ | Proxy is the HTTP proxy for that download and for the images. The default is the operator's.<br />Hosts always reach the server directly. |  | Optional: \{\} <br /> |
+| `images` _[ImageSources](#imagesources)_ | Images is where k3s gets images from. The default is the operator's. |  | Optional: \{\} <br /> |
+| `labels` _object (keys:string, values:string)_ | Labels are added to the nodes. With VMNodePoolRef, the pool's labels are added too. |  | Optional: \{\} <br /> |
 
 
 #### KeyReference
@@ -794,6 +817,7 @@ Proxy is an HTTP proxy.
 
 
 _Appears in:_
+- [K3sJoin](#k3sjoin)
 - [KubeadmJoin](#kubeadmjoin)
 
 | Field | Description | Default | Validation |

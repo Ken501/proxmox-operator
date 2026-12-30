@@ -726,7 +726,7 @@ func TestHostConfigValidation(t *testing.T) {
 	}{
 		{"valid", func(*v1alpha1.HostConfigSpec) {}, ""},
 		{"hosts and pool", func(s *v1alpha1.HostConfigSpec) { s.VMNodePoolRef = &v1alpha1.VMNodePoolReference{Name: "x"} }, "exactly one of hosts or vmNodePoolRef"},
-		{"nothing to do", func(s *v1alpha1.HostConfigSpec) { s.Playbooks = nil }, "set at least one of files, playbooks and kubeadmJoin"},
+		{"nothing to do", func(s *v1alpha1.HostConfigSpec) { s.Playbooks = nil }, "set at least one of files, playbooks, kubeadmJoin and k3sJoin"},
 		{"relative file", func(s *v1alpha1.HostConfigSpec) {
 			s.Files = []v1alpha1.HostFile{{Path: "etc/a", SecretRef: &v1alpha1.KeyReference{Name: "a", Key: "a"}}}
 		}, "path"},

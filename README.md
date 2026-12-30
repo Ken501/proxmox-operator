@@ -132,9 +132,10 @@ work there, even if it installs. Newer versions are added here once they are tes
 and [scaling with the load](docs/guides/scale-with-the-load.md) doesn't work on arm64 yet. If you have
 such servers, your [report](https://github.com/Ken501/proxmox-operator/issues/246) helps.
 
-**Joining machines to a cluster currently works only with clusters made with
-[kubeadm](https://kubernetes.io/docs/reference/setup-tools/kubeadm/).** Creating VMs and
-configuring machines with Ansible works with any cluster. k3s and RKE2 are planned; see the
+**Joining machines to a cluster works with clusters made with
+[kubeadm](https://kubernetes.io/docs/reference/setup-tools/kubeadm/) or
+[k3s](docs/concepts/hostconfig.md#k3sjoin).** Creating VMs and
+configuring machines with Ansible works with any cluster. RKE2 is planned; see the
 [roadmap](ROADMAP.md).
 
 ## Getting started

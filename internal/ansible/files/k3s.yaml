@@ -1,0 +1,165 @@
+- name: Join the k3s cluster
+  hosts: all
+  gather_facts: true
+  vars:
+    pvekit_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] | default('') }}"
+    pvekit_proxy_environment: "{{ {'http_proxy': pvekit_proxy, 'https_proxy': pvekit_proxy, 'no_proxy': pvekit_no_proxy} if pvekit_proxy else {} }}"
+  tasks:
+    # k3s gets this certificate with the token, so hosts that have it joined already
+    - name: Check whether the host already joined
+      ansible.builtin.stat:
+        path: /var/lib/rancher/k3s/agent/client-kubelet.crt
+      register: pvekit_joined
+
+    - name: Join
+      when: not pvekit_joined.stat.exists
+      block:
+        - name: Check the processor
+          ansible.builtin.assert:
+            that: pvekit_arch | length > 0
+            fail_msg: k3sJoin supports x86-64 and arm64
+
+        # k3s needs a policy package of its own there, and security features stay on
+        - name: Check that SELinux lets k3s run (it needs the package k3s-selinux)
+          ansible.builtin.command: sh -c '[ "$(cat /sys/fs/selinux/enforce 2>/dev/null)" != 1 ] || [ -d /usr/share/selinux/packages/k3s ] || [ -e /usr/share/selinux/packages/k3s.pp ]'
+          changed_when: false
+
+        - name: Load the kernel modules
+          ansible.builtin.command: modprobe -a overlay br_netfilter
+          changed_when: false
+
+        - name: Look for k3s
+          ansible.builtin.command: /usr/local/bin/k3s --version
+          changed_when: false
+          failed_when: false
+          register: pvekit_k3s
+
+        # The other file of the release has its checksum
+        - name: Download k3s
+          when: "'v' ~ pvekit_k3s_version not in pvekit_k3s.stdout | default('') | split"
+          ansible.builtin.get_url:
+            url: "{{ pvekit_k3s_url }}/k3s{{ '' if pvekit_arch == 'amd64' else '-' ~ pvekit_arch }}"
+            checksum: sha256:{{ pvekit_k3s_url }}/sha256sum-{{ pvekit_arch }}.txt
+            dest: /usr/local/bin/k3s
+            mode: "0755"
+            timeout: 60
+          environment: "{{ pvekit_proxy_environment }}"
+          register: pvekit_download
+          until: pvekit_download is success
+          retries: 3
+          delay: 10
+
+        - name: Create the configuration directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            mode: "0755"
+          loop: [/etc/rancher, /etc/rancher/k3s, /etc/rancher/k3s/mirrors]
+
+        - name: Copy the certificates of the mirrors
+          ansible.builtin.copy:
+            dest: "{{ item.path }}"
+            content: "{{ item.ca }}"
+            mode: "0644"
+          loop: "{{ pvekit_k3s_certificates }}"
+          loop_control:
+            label: "{{ item.path }}"
+
+        - name: Set the mirrors
+          when: pvekit_k3s_registries.mirrors | length > 0
+          ansible.builtin.copy:
+            dest: /etc/rancher/k3s/registries.yaml
+            content: "{{ pvekit_k3s_registries | to_json }}"
+            mode: "0600"
+
+        # The token stays in it, because k3s doesn't start without one. It has expired by then, and a node
+        # that joined doesn't use it again
+        - name: Write the configuration
+          ansible.builtin.copy:
+            dest: /etc/rancher/k3s/config.yaml
+            content: "{{ pvekit_k3s_config | combine({'node-name': inventory_hostname, 'node-label': [pvekit_node_labels, pvekit_host_labels] | select | join(',') | split(',') | select | list}) | to_json }}"
+            mode: "0600"
+          no_log: true
+
+        # What an earlier run left
+        - name: Remove settings that are gone
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: absent
+          when: item.gone
+          loop:
+            - {path: /etc/systemd/system/k3s-agent.service.env, gone: "{{ pvekit_proxy | length == 0 }}"}
+            - {path: /etc/rancher/k3s/registries.yaml, gone: "{{ pvekit_k3s_registries.mirrors | length == 0 }}"}
+
+        # For containerd alone: k3s and the kubelet talk to the cluster
+        - name: Set the proxy of containerd
+          when: pvekit_proxy | length > 0
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/k3s-agent.service.env
+            content: |
+              CONTAINERD_HTTP_PROXY={{ pvekit_proxy }}
+              CONTAINERD_HTTPS_PROXY={{ pvekit_proxy }}
+              CONTAINERD_NO_PROXY={{ pvekit_no_proxy }}
+            mode: "0600"
+          no_log: true
+
+        # As k3s' own installer writes it
+        - name: Create the service
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/k3s-agent.service
+            content: |
+              [Unit]
+              Description=Lightweight Kubernetes
+              Documentation=https://k3s.io
+              Wants=network-online.target
+              After=network-online.target
+
+              [Install]
+              WantedBy=multi-user.target
+
+              [Service]
+              Type=exec
+              EnvironmentFile=-/etc/systemd/system/k3s-agent.service.env
+              KillMode=process
+              Delegate=yes
+              LimitNOFILE=1048576
+              LimitNPROC=infinity
+              LimitCORE=infinity
+              TasksMax=infinity
+              TimeoutStartSec=0
+              Restart=always
+              RestartSec=5s
+              ExecStartPre=-/sbin/modprobe br_netfilter
+              ExecStartPre=-/sbin/modprobe overlay
+              ExecStart=/usr/local/bin/k3s agent
+            mode: "0644"
+
+        - name: Start k3s
+          ansible.builtin.systemd_service:
+            name: k3s-agent
+            state: restarted
+            enabled: true
+            daemon_reload: true
+
+        - name: Wait until the server let it join
+          ansible.builtin.wait_for:
+            path: /var/lib/rancher/k3s/agent/client-kubelet.crt
+            timeout: 120
+      rescue:
+        # Otherwise it would go on trying with a token that is deleted soon
+        - name: Stop k3s
+          ansible.builtin.systemd_service:
+            name: k3s-agent
+            state: stopped
+          failed_when: false
+
+        - name: Read why it didn't join
+          ansible.builtin.command: journalctl -u k3s-agent -n 20 --no-pager -o cat
+          changed_when: false
+          failed_when: false
+          register: pvekit_k3s_log
+
+        # The operator names the task that failed last
+        - name: "{{ ansible_failed_task.name }}"
+          ansible.builtin.fail:
+            msg: "{{ ansible_failed_result.msg | default('failed') }}\n{{ pvekit_k3s_log.stdout | default('') }}"

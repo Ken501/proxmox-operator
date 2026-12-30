@@ -62,7 +62,7 @@ The operator adds three custom resources:
 
 ## What it doesn't do
 
-- It joins machines only to clusters made with **kubeadm**. k3s and RKE2 are
+- It joins machines only to clusters made with **kubeadm** or **k3s**. RKE2 is
   [planned](../ROADMAP.md#later).
 - It doesn't install Proxmox VE or create a Kubernetes cluster. It needs both.
 - It doesn't create or manage etcd and control plane nodes, only workers. You keep managing
