@@ -410,8 +410,11 @@ With `kubeadmJoin`, for each run the operator:
    and installs containerd and the cluster's minor version of kubeadm and kubelet from
    `pkgs.k8s.io` or [your mirror](#kubernetespackages);
 4. runs `kubeadm join`, pinning the cluster's CA. A host that has
-   `/etc/kubernetes/kubelet.conf` already joined and is left alone;
-5. waits for the Kubernetes node with the host's name to be Ready.
+   `/etc/kubernetes/kubelet.conf` already joined and doesn't join again;
+5. lets the kubelet use `/etc/resolv.conf` if the DNS file that the cluster's kubelet configuration
+   names doesn't exist on the host. This is so when the control plane runs `systemd-resolved` and the
+   host doesn't;
+6. waits for the Kubernetes node with the host's name to be Ready.
 
 The nodes get `labels`. With `vmNodePoolRef` they also get the pool's
 `kubernetes.labels` and `kubernetes.taints`, and the
