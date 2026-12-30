@@ -407,8 +407,12 @@ plugin built in. Swap stays as it is.
   `k3s-arm64` and `sha256sum-arm64.txt`. Without one, put `k3s` into the VM template as `/usr/local/bin/k3s`: a host that has the
   right version downloads nothing.
 - **Mirrors:** if a mirror doesn't have an image or doesn't answer, k3s asks the registry itself.
-- **Distributions:** tested with Ubuntu 24.04 only. With SELinux enforcing, k3s needs the package `k3s-selinux`, which the
-  operator doesn't install yet: the run fails and says so.
+- **Distributions:** tested with Ubuntu 24.04, Debian 13, Rocky Linux 9 and 10, Fedora 45 and openSUSE Leap 16.1.
+- **SELinux stays as it is.** Hosts that use it also get the package `k3s-selinux`, which tells SELinux what k3s may do, and
+  `container-selinux` from the distribution. The first one comes from `rpm.rancher.io`, k3s' own package source, and hosts check its signature. A host that
+  has the policy already asks nobody: if your hosts can't reach that server, install both packages in the VM template. By default, k3s
+  doesn't separate containers with SELinux.
+- **Version 10 of Rocky Linux and AlmaLinux** needs a [newer CPU type](#distributions) here too, and may restart once before it joins.
 
 These connections must be open:
 
@@ -440,9 +444,9 @@ What differs:
 - **Images:** RKE2 pulls more and larger ones than k3s when a node joins, by default from Docker Hub. Without a
   [mirror](#images), many new nodes can reach its rate limit.
 - **Files on the host** are in `/etc/rancher/rke2` and `/var/lib/rancher/rke2`, and the service is `rke2-agent`.
-- **SELinux:** the package that is needed is `rke2-selinux`.
+- **SELinux:** the package is `rke2-selinux`.
 - **Ports between nodes** depend on your network plugin; see [RKE2's list](https://docs.rke2.io/install/requirements).
-- **Tested** with Ubuntu 24.04 and RKE2's default network plugin only.
+- **Tested** with the same distributions as k3s, and with RKE2's default network plugin only.
 
 ### `job`
 

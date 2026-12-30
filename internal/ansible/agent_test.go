@@ -28,7 +28,7 @@ func TestAgentFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files["agent.yaml"] == nil || files["join.yaml"] != nil || !strings.Contains(string(files["join.json"]), `"node-taint":[]`) {
+	if files["agent.yaml"] == nil || files["modules.yaml"] == nil || files["join.yaml"] != nil || !strings.Contains(string(files["join.json"]), `"node-taint":[]`) {
 		t.Errorf("join.json = %s", files["join.json"])
 	}
 	// Someone who may only write VMNodePools must not run templates in the Job

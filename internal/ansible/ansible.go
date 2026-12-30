@@ -183,8 +183,10 @@ func Files(r Run) (map[string][]byte, error) {
 		if r.Join.Agent != nil {
 			playbook, variables = "agent.yaml", agentVariables
 		}
-		if err := addEmbedded(out, playbook); err != nil {
-			return nil, err
+		for _, name := range []string{playbook, "modules.yaml"} {
+			if err := addEmbedded(out, name); err != nil {
+				return nil, err
+			}
 		}
 		site = append(site, playbook)
 		docs["join.json"] = variables(*r.Join)
