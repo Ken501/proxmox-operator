@@ -868,10 +868,6 @@ spec:
                     node:
                       description: Node is the Proxmox node the VM runs on.
                       type: string
-                    nodeName:
-                      description: NodeName is the name of the Kubernetes node the
-                        VM registered as.
-                      type: string
                     outdated:
                       description: |-
                         Outdated is what has changed since the VM was built. A new VM would be another one: its
