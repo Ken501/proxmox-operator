@@ -345,7 +345,7 @@ networkPolicy:
 
 ui:
   # -- Run the web page with a map of the Proxmox cluster, in a pod of its own. It only shows
-  # things. Without signIn, it is only reached with kubectl port-forward.
+  # things, unless actions.groups is set. Without signIn, it is only reached with kubectl port-forward.
   enabled: false
   # -- Secret with the keys tokenID and tokenSecret of a Proxmox API token for the page. Give
   # it a token that may only read, not the operator's. The page shows what this token may see.
@@ -379,6 +379,10 @@ ui:
     groupsClaim: groups
     # -- ConfigMap with the key ca.crt, when a CA of your own signed the provider's certificate.
     caConfigMap: ""
+  actions:
+    # -- Groups that may also replace VMs of VMNodePools and run HostConfigs again. They may see
+    # the page too. Empty lets nobody change anything. It needs signIn and operatorResources.
+    groups: []
   ingress:
     # -- Create an Ingress for the host in ui.url. It needs signIn.
     enabled: false

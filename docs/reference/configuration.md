@@ -90,6 +90,7 @@ would change it. To see those of a published version:
 | `ui.signIn.scopes` | `[profile, groups]` | scopes to ask for besides `openid` |
 | `ui.signIn.groupsClaim` | `groups` | claim that has the groups |
 | `ui.signIn.caConfigMap` | `""` | ConfigMap with `ca.crt`, when a CA of your own signed the provider's certificate |
+| `ui.actions.groups` | `[]` | groups that may also [replace VMs and run HostConfigs again](../guides/web-page.md#let-people-take-actions); needs `ui.signIn` |
 | `ui.ingress.enabled` | `false` | create an Ingress for the host in `ui.url`; needs `ui.signIn` |
 | `ui.ingress.className` | `""` | IngressClass; empty takes the cluster's default |
 | `ui.ingress.annotations` | `{}` | annotations of the Ingress |

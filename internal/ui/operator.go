@@ -44,17 +44,19 @@ type Pool struct {
 
 // VM is a VM of a pool, with its Kubernetes node and what HostConfigs did on it.
 type VM struct {
-	Name        string      `json:"name"`
-	ID          int32       `json:"id"`
-	ProxmoxNode string      `json:"proxmoxNode"`
-	Phase       string      `json:"phase"`
-	State       State       `json:"state"`
-	Reason      string      `json:"reason,omitempty"`
-	Addresses   []string    `json:"addresses,omitempty"`
-	Created     *time.Time  `json:"created,omitempty"`
-	Outdated    []string    `json:"outdated,omitempty"`
-	Node        *KubeNode   `json:"node,omitempty"`
-	Hosts       []HostState `json:"hosts"`
+	Name        string     `json:"name"`
+	ID          int32      `json:"id"`
+	ProxmoxNode string     `json:"proxmoxNode"`
+	Phase       string     `json:"phase"`
+	State       State      `json:"state"`
+	Reason      string     `json:"reason,omitempty"`
+	Addresses   []string   `json:"addresses,omitempty"`
+	Created     *time.Time `json:"created,omitempty"`
+	Outdated    []string   `json:"outdated,omitempty"`
+	// Named is whether someone asked for it to be replaced, which can be taken back.
+	Named bool        `json:"named,omitempty"`
+	Node  *KubeNode   `json:"node,omitempty"`
+	Hosts []HostState `json:"hosts"`
 }
 
 // KubeNode is a VM's node in Kubernetes.
@@ -169,7 +171,9 @@ func buildOperator(pools []v1alpha1.VMNodePool, configs []v1alpha1.HostConfig, n
 			p.State, p.Reason = Warning, c.Message
 		}
 		for _, v := range np.Status.VMs {
-			p.VMs = append(p.VMs, vm(v, byName[v.Name], hosts[v.Name], now))
+			m := vm(v, byName[v.Name], hosts[v.Name], now)
+			m.Named = toBeReplaced(&np, &v)
+			p.VMs = append(p.VMs, m)
 		}
 		o.Pools = append(o.Pools, p)
 	}

@@ -31,9 +31,14 @@ func (f *fakeKube) List(_ context.Context, list client.ObjectList, opts ...clien
 	f.calls++
 	switch l := list.(type) {
 	case *v1alpha1.VMNodePoolList:
-		l.Items = f.pools
+		// The API server gives everyone a copy.
+		for i := range f.pools {
+			l.Items = append(l.Items, *f.pools[i].DeepCopy())
+		}
 	case *v1alpha1.HostConfigList:
-		l.Items = f.configs
+		for i := range f.configs {
+			l.Items = append(l.Items, *f.configs[i].DeepCopy())
+		}
 	case *corev1.NodeList:
 		l.Items = f.nodes
 	case *corev1.EventList:

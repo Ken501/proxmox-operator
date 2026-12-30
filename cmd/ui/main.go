@@ -34,7 +34,7 @@ var version = "dev"
 func main() {
 	var port int
 	var operator bool
-	var probeAddr, pool, scopes, groups string
+	var probeAddr, pool, scopes, groups, actionGroups string
 	var signIn ui.SignInConfig
 	flag.IntVar(&port, "port", 8082, "Port of the page. Without --oidc-issuer or --dex-address it listens on 127.0.0.1 only, for kubectl port-forward.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8083", "Address the health probe binds to.")
@@ -48,6 +48,7 @@ func main() {
 	flag.StringVar(&signIn.GroupsClaim, "oidc-groups-claim", "groups", "Claim of the ID token that has the groups.")
 	flag.StringVar(&scopes, "oidc-scopes", "profile,groups", "Scopes to ask for besides openid, separated by commas.")
 	flag.StringVar(&groups, "allowed-groups", "[]", "Groups that may see the page: a JSON list. Needed for signing in.")
+	flag.StringVar(&actionGroups, "action-groups", "[]", "Groups that may also replace VMs and run HostConfigs again: a JSON list. Empty lets nobody. It needs signing in and --operator-resources.")
 	// The errors name what failed; a stack trace adds nothing.
 	opts := zap.Options{StacktraceLevel: zapcore.PanicLevel}
 	opts.BindFlags(flag.CommandLine)
@@ -66,7 +67,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	var kube ui.Lister
+	var kube client.Client
 	if operator {
 		if kube, err = newKube(); err != nil {
 			log.Error(err, "can't use Kubernetes")
@@ -84,6 +85,10 @@ func main() {
 			log.Error(err, "invalid --allowed-groups")
 			os.Exit(1)
 		}
+		if err := json.Unmarshal([]byte(actionGroups), &signIn.ActionGroups); err != nil {
+			log.Error(err, "invalid --action-groups")
+			os.Exit(1)
+		}
 		if gate, err = ui.NewSignIn(signIn, log); err != nil {
 			log.Error(err, "invalid sign-in configuration")
 			os.Exit(1)
@@ -91,12 +96,26 @@ func main() {
 		bind = ""
 	}
 
+	// A nil client in the interface would look like one that is there.
+	var lister ui.Lister
+	if kube != nil {
+		lister = kube
+	}
+	page := ui.NewServer(pve, pool, lister, gate, log)
+	if len(signIn.ActionGroups) > 0 {
+		if gate == nil || kube == nil {
+			log.Error(errors.New("they need signing in and --operator-resources"), "actions can't be allowed")
+			os.Exit(1)
+		}
+		page.AllowActions(kube)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	probes := http.NewServeMux()
 	probes.HandleFunc("GET /healthz", func(http.ResponseWriter, *http.Request) {})
 	servers := []*http.Server{
-		newServer(net.JoinHostPort(bind, strconv.Itoa(port)), ui.NewServer(pve, pool, kube, gate, log).Handler()),
+		newServer(net.JoinHostPort(bind, strconv.Itoa(port)), page.Handler()),
 		newServer(probeAddr, probes),
 	}
 	failed := make(chan error, len(servers))

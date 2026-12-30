@@ -47,8 +47,8 @@ At the bottom are the latest tasks of the cluster: what runs now, and how the pa
 log. A past task that failed doesn't count in the number of problems, but "Only problems" shows it. This needs
 `Sys.Audit` on `/`; without it, Proxmox lists no tasks.
 
-The page only shows things: it can't start, stop or change anything. It is off by default, and runs in a pod of its
-own, so a problem with it can't affect the operator or your VMs.
+The page only shows things, unless you let chosen groups [take actions](#let-people-take-actions). It is off by
+default, and runs in a pod of its own, so a problem with it can't affect the operator or your VMs.
 
 There are two ways to open it:
 
@@ -103,8 +103,8 @@ ui:
 The address of Proxmox, and whether its certificate is checked, are the operator's `proxmox.*` values.
 
 The page's pod gets a ServiceAccount of its own, which may list VMNodePools, HostConfigs, nodes, and the events in the
-namespace `default`, where Kubernetes keeps those of the operator's resources. It can't change anything, nor read
-Secrets or pods. To do without it, and without the operator's part of the page, set `ui.operatorResources: false`.
+namespace `default`, where Kubernetes keeps those of the operator's resources. It can't read Secrets or pods, and
+without [actions](#let-people-take-actions) it can't change anything either. To do without it, and without the operator's part of the page, set `ui.operatorResources: false`.
 
 ## 3. Open it
 
@@ -115,6 +115,35 @@ kubectl -n proxmox-operator port-forward deploy/proxmox-operator-ui 8082
 Then open <http://localhost:8082>. The Deployment's name begins with the name of your Helm release when that isn't
 `proxmox-operator`. The local port may be another one, such as `9000:8082`, but the address has to be
 `localhost`: the page refuses other names, so that no website can read it through your browser.
+
+## Let people take actions
+
+People in groups that you choose can do two things from the page. Select a VM of a VMNodePool, or a HostConfig:
+
+| Action | What it does |
+|---|---|
+| **Replace** a VM | the operator creates a new VM, moves the pods off the old one and deletes it, as described in [replacing one VM](../concepts/vmnodepool.md#replacing-one-vm). Until the VM is being deleted, **Don't replace it** takes that back |
+| **Run again** a HostConfig | its playbooks run again on all its hosts, a few at a time as `rollout` says |
+
+It needs the page at [an address of its own](sign-in.md), since the page has to know who asks:
+
+```yaml
+ui:
+  signIn:
+    allowedGroups:
+      - my-org:everyone    # may look
+  actions:
+    groups:
+      - my-org:operators   # may look and take these actions
+```
+
+- **The page asks before it does anything.** What protects nodes and pods applies as usual, such as
+  PodDisruptionBudgets and `pvekit.dev/do-not-disrupt`.
+- **Who did what is recorded** in the log of the page's pod, and for an hour as an event of the resource, which the
+  page and `kubectl describe` show. Everyone who may see the page sees these names.
+- **Someone who leaves the group** can go on until their session ends, after 8 hours at most.
+- **The page only sets the annotations** `pvekit.dev/replace` and `pvekit.dev/rerun`. The chart creates a
+  ValidatingAdmissionPolicy that lets its pod change nothing else.
 
 ## What the states mean
 

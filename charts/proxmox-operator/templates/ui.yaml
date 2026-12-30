@@ -28,6 +28,11 @@
 {{- if not $signIn.allowedGroups }}
 {{- fail "ui.signIn.allowedGroups is required: the groups that may see the page" }}
 {{- end }}
+{{- if and .Values.ui.actions.groups (not .Values.ui.operatorResources) }}
+{{- fail "ui.actions.groups needs ui.operatorResources: the actions are for the operator's resources" }}
+{{- end }}
+{{- else if .Values.ui.actions.groups }}
+{{- fail "ui.actions.groups needs ui.signIn: without it, nobody knows who asks for an action" }}
 {{- else if .Values.ui.ingress.enabled }}
 {{- fail "ui.ingress needs ui.signIn: without it, anyone who reaches the Ingress could see your cluster" }}
 {{- end }}
@@ -85,6 +90,9 @@ spec:
             - --oidc-scopes={{ join "," $signIn.scopes }}
             - --oidc-groups-claim={{ $signIn.groupsClaim }}
             - {{ printf "--allowed-groups=%s" (toJson $signIn.allowedGroups) | quote }}
+            {{- with .Values.ui.actions.groups }}
+            - {{ printf "--action-groups=%s" (toJson .) | quote }}
+            {{- end }}
             {{- if $signIn.caConfigMap }}
             - --oidc-ca-file=/etc/proxmox-operator/oidc-ca/ca.crt
             {{- end }}
@@ -195,7 +203,8 @@ metadata:
     {{- include "proxmox-operator.uiLabels" . | nindent 4 }}
 automountServiceAccountToken: false
 ---
-# What the page may read of Kubernetes. It can't change anything, nor read Secrets or pods.
+# What the page may do in Kubernetes. It can't read Secrets or pods. Without ui.actions.groups, it
+# can't change anything either.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -205,7 +214,7 @@ metadata:
 rules:
   - apiGroups: ["pvekit.dev"]
     resources: ["vmnodepools", "hostconfigs"]
-    verbs: ["list"]
+    verbs: ["list"{{ if .Values.ui.actions.groups }}, "patch"{{ end }}]
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["list"]
@@ -236,7 +245,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["events"]
-    verbs: ["list"]
+    verbs: ["list"{{ if .Values.ui.actions.groups }}, "create"{{ end }}]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -253,6 +262,61 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "proxmox-operator.uiName" . }}
     namespace: {{ .Release.Namespace }}
+{{- if .Values.ui.actions.groups }}
+---
+# RBAC can only allow changing all of a resource, and whoever may change a HostConfig is root on
+# its hosts. This limits the page to the two annotations that its actions set.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "proxmox-operator.uiName" . }}
+  labels:
+    {{- include "proxmox-operator.uiLabels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["pvekit.dev"]
+        apiVersions: ["*"]
+        resources: ["*"]
+        operations: ["*"]
+  matchConditions:
+    - name: the-web-page
+      expression: request.userInfo.username == "system:serviceaccount:{{ .Release.Namespace }}:{{ include "proxmox-operator.uiName" . }}"
+  variables:
+    - name: annotation
+      expression: >-
+        request.resource.resource == "vmnodepools" ? "pvekit.dev/replace" : "pvekit.dev/rerun"
+    - name: before
+      expression: >-
+        oldObject != null && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}
+    - name: after
+      expression: >-
+        object != null && has(object.metadata.annotations) ? object.metadata.annotations : {}
+  validations:
+    - expression: request.operation == "UPDATE" && request.resource.resource in ["vmnodepools", "hostconfigs"]
+      message: the web page may only change VMNodePools and HostConfigs
+    - expression: object.spec == oldObject.spec
+      message: the web page may not change the spec
+    - expression: >-
+        variables.after.all(k, k == variables.annotation || k in variables.before && variables.before[k] == variables.after[k])
+        && variables.before.all(k, k == variables.annotation || k in variables.after)
+      messageExpression: '"the web page may only change the annotation " + variables.annotation'
+    - expression: >-
+        ["labels", "finalizers", "ownerReferences"].all(f, (f in object.metadata) == (f in oldObject.metadata)
+        && (!(f in object.metadata) || object.metadata[f] == oldObject.metadata[f]))
+      message: the web page may not change labels, finalizers or owners
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "proxmox-operator.uiName" . }}
+  labels:
+    {{- include "proxmox-operator.uiLabels" . | nindent 4 }}
+spec:
+  policyName: {{ include "proxmox-operator.uiName" . }}
+  validationActions: [Deny]
+{{- end }}
 {{- end }}
 {{- if and $signIn.enabled .Values.dex.enabled }}
 ---

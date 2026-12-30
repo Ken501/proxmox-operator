@@ -53,6 +53,8 @@ type SignInConfig struct {
 	GroupsClaim string
 	// Groups lists who may see the page. Being in one is enough.
 	Groups []string
+	// ActionGroups lists who may also take actions. They may see the page too.
+	ActionGroups []string
 	// CAFile is a PEM file of CAs to trust for the provider, besides the system ones.
 	CAFile string
 }
@@ -70,8 +72,29 @@ type SignIn struct {
 
 	mu       sync.Mutex
 	provider *oidc.Provider
-	// sessions has when each session ends, by the hash of its secret.
-	sessions map[[sha256.Size]byte]time.Time
+	// sessions has who is signed in, by the hash of the session's secret.
+	sessions map[[sha256.Size]byte]session
+}
+
+type session struct {
+	visitor
+	ends time.Time
+}
+
+// visitor is someone who is signed in. The zero value is someone who may only look.
+type visitor struct {
+	name string
+	// subject is the provider's ID of them, which unlike the name they can't choose.
+	subject string
+	mayAct  bool
+}
+
+type visitorKey struct{}
+
+// visitorOf returns who made a request that protect let through.
+func visitorOf(r *http.Request) visitor {
+	v, _ := r.Context().Value(visitorKey{}).(visitor)
+	return v
 }
 
 // NewSignIn checks cfg. It doesn't need the provider yet, so the page starts without it.
@@ -96,7 +119,9 @@ func NewSignIn(cfg SignInConfig, log logr.Logger) (*SignIn, error) {
 	if cfg.ClientID == "" || cfg.ClientSecret == "" || cfg.GroupsClaim == "" {
 		return nil, errors.New("signing in needs a client ID, a client secret and the name of the groups claim")
 	}
-	cfg.Groups = slices.DeleteFunc(slices.Clone(cfg.Groups), func(g string) bool { return strings.TrimSpace(g) == "" })
+	blank := func(g string) bool { return strings.TrimSpace(g) == "" }
+	cfg.Groups = slices.DeleteFunc(slices.Clone(cfg.Groups), blank)
+	cfg.ActionGroups = slices.DeleteFunc(slices.Clone(cfg.ActionGroups), blank)
 	if len(cfg.Groups) == 0 {
 		return nil, errors.New("signing in needs at least one group that may see the page")
 	}
@@ -117,7 +142,7 @@ func NewSignIn(cfg SignInConfig, log logr.Logger) (*SignIn, error) {
 		transport.TLSClientConfig.RootCAs = pool
 	}
 	s := &SignIn{
-		cfg: cfg, host: u.Host, log: log, now: time.Now, sessions: map[[sha256.Size]byte]time.Time{},
+		cfg: cfg, host: u.Host, log: log, now: time.Now, sessions: map[[sha256.Size]byte]session{},
 		http: &http.Client{Transport: transport, Timeout: 10 * time.Second}, dex: dex,
 	}
 	if dex != nil {
@@ -140,18 +165,19 @@ func (s *SignIn) protect(next http.Handler, signInPage http.HandlerFunc) http.Ha
 	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if !s.signedIn(r) {
+		if _, ok := s.signedIn(r); !ok {
 			signInPage(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if !s.signedIn(r) {
+		who, ok := s.signedIn(r)
+		if !ok {
 			http.Error(w, "sign in first", http.StatusUnauthorized)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), visitorKey{}, who)))
 	})
 	page := secure(http.NewCrossOriginProtection().Handler(mux))
 	if s.dex == nil {
@@ -174,14 +200,18 @@ func (s *SignIn) onlyOwnHost(next http.Handler) http.Handler {
 	})
 }
 
-func (s *SignIn) signedIn(r *http.Request) bool {
+func (s *SignIn) signedIn(r *http.Request) (visitor, bool) {
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
-		return false
+		return visitor{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.now().Before(s.sessions[sha256.Sum256([]byte(c.Value))])
+	found, ok := s.sessions[sha256.Sum256([]byte(c.Value))]
+	if !ok || !s.now().Before(found.ends) {
+		return visitor{}, false
+	}
+	return found.visitor, true
 }
 
 func (s *SignIn) login(w http.ResponseWriter, r *http.Request) {
@@ -219,17 +249,21 @@ func (s *SignIn) callback(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, http.StatusBadGateway, "The sign-in failed. The log of the web page's pod says why.")
 		return
 	}
-	if !slices.ContainsFunc(groups, func(g string) bool { return slices.Contains(s.cfg.Groups, g) }) {
-		s.log.Info("refused someone who isn't in an allowed group", "user", who, "groups", len(groups))
+	in := func(allowed []string) bool {
+		return slices.ContainsFunc(groups, func(g string) bool { return slices.Contains(allowed, g) })
+	}
+	who.mayAct = in(s.cfg.ActionGroups)
+	if !who.mayAct && !in(s.cfg.Groups) {
+		s.log.Info("refused someone who isn't in an allowed group", "user", who.name, "groups", len(groups))
 		s.refuse(w, http.StatusForbidden, "You signed in, but aren't in a group that may see this page.")
 		return
 	}
 	secret := rand.Text() + rand.Text()
-	if !s.remember(secret) {
+	if !s.remember(secret, who) {
 		s.refuse(w, http.StatusServiceUnavailable, "Too many people are signed in at the moment.")
 		return
 	}
-	s.log.Info("signed in", "user", who)
+	s.log.Info("signed in", "user", who.name, "subject", who.subject, "mayAct", who.mayAct)
 	setCookie(w, sessionCookie, secret, SessionLifetime)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -246,30 +280,30 @@ func (s *SignIn) logout(w http.ResponseWriter, r *http.Request) {
 
 // identify exchanges the provider's code for an ID token, checks it, and returns who it is
 // about and their groups.
-func (s *SignIn) identify(ctx context.Context, code, nonce, verifier string) (string, []string, error) {
+func (s *SignIn) identify(ctx context.Context, code, nonce, verifier string) (visitor, []string, error) {
 	conf, provider, err := s.oauth(ctx)
 	if err != nil {
-		return "", nil, err
+		return visitor{}, nil, err
 	}
 	ctx = oidc.ClientContext(ctx, s.http)
 	token, err := conf.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
-		return "", nil, fmt.Errorf("exchange the code: %w", err)
+		return visitor{}, nil, fmt.Errorf("exchange the code: %w", err)
 	}
 	raw, ok := token.Extra("id_token").(string)
 	if !ok {
-		return "", nil, errors.New("the provider sent no ID token")
+		return visitor{}, nil, errors.New("the provider sent no ID token")
 	}
 	id, err := provider.Verifier(&oidc.Config{ClientID: s.cfg.ClientID, Now: s.now}).Verify(ctx, raw)
 	if err != nil {
-		return "", nil, err
+		return visitor{}, nil, err
 	}
 	if !same(id.Nonce, nonce) {
-		return "", nil, errors.New("the ID token belongs to another sign-in")
+		return visitor{}, nil, errors.New("the ID token belongs to another sign-in")
 	}
 	claims := map[string]any{}
 	if err := id.Claims(&claims); err != nil {
-		return "", nil, err
+		return visitor{}, nil, err
 	}
 	who := id.Subject
 	for _, c := range []string{"preferred_username", "name"} {
@@ -278,7 +312,7 @@ func (s *SignIn) identify(ctx context.Context, code, nonce, verifier string) (st
 			break
 		}
 	}
-	return short(who), claimList(claims[s.cfg.GroupsClaim]), nil
+	return visitor{name: short(who), subject: short(id.Subject)}, claimList(claims[s.cfg.GroupsClaim]), nil
 }
 
 // oauth returns the client's settings, and looks the provider up when that hasn't worked yet.
@@ -303,19 +337,19 @@ func (s *SignIn) oauth(ctx context.Context) (*oauth2.Config, *oidc.Provider, err
 	}, provider, nil
 }
 
-func (s *SignIn) remember(secret string) bool {
+func (s *SignIn) remember(secret string, who visitor) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	for k, ends := range s.sessions {
-		if !now.Before(ends) {
+	for k, v := range s.sessions {
+		if !now.Before(v.ends) {
 			delete(s.sessions, k)
 		}
 	}
 	if len(s.sessions) >= maxSessions {
 		return false
 	}
-	s.sessions[sha256.Sum256([]byte(secret))] = now.Add(SessionLifetime)
+	s.sessions[sha256.Sum256([]byte(secret))] = session{who, now.Add(SessionLifetime)}
 	return true
 }
 

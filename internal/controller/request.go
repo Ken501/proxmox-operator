@@ -18,19 +18,7 @@ const cordonedAnnotation = "pvekit.dev/cordoned-before"
 
 // toReplace returns the names in a node pool's ReplaceAnnotation.
 func toReplace(np *v1alpha1.VMNodePool) []string {
-	return splitNames(np.Annotations[v1alpha1.ReplaceAnnotation])
-}
-
-// splitNames returns the names in the value of an annotation.
-func splitNames(value string) []string {
-	return strings.FieldsFunc(value, func(r rune) bool {
-		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
-	})
-}
-
-// named reports whether name is that of a VM, now or before it got its address.
-func named(e *v1alpha1.VMStatus, name string) bool {
-	return e.Name == name || e.InitialName != "" && e.InitialName == name
+	return v1alpha1.SplitNames(np.Annotations[v1alpha1.ReplaceAnnotation])
 }
 
 // forgetReplaced takes the names of VMs that are being deleted or don't exist off
@@ -43,7 +31,7 @@ func (r *VMNodePoolReconciler) forgetReplaced(ctx context.Context, np *v1alpha1.
 	}
 	var keep, unknown []string
 	for _, name := range names {
-		at := slices.IndexFunc(np.Status.VMs, func(e v1alpha1.VMStatus) bool { return named(&e, name) })
+		at := slices.IndexFunc(np.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Named(name) })
 		switch {
 		case at < 0:
 			unknown = append(unknown, name)
@@ -76,7 +64,7 @@ func (p *pass) markRequested() {
 		if e.Phase == v1alpha1.VMPhaseDeleting {
 			continue
 		}
-		mark(e, v1alpha1.OutdatedRequested, slices.ContainsFunc(names, func(name string) bool { return named(e, name) }))
+		mark(e, v1alpha1.OutdatedRequested, slices.ContainsFunc(names, func(name string) bool { return e.Named(name) }))
 		mark(e, v1alpha1.OutdatedMaintenance, inMaintenance(p.nodePool, e.Node))
 	}
 }

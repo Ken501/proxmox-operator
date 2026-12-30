@@ -175,7 +175,7 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("a session after signing out = %d", w.Code)
 	}
 
-	if !s.remember("x") {
+	if !s.remember("x", visitor{}) {
 		t.Fatal("no session")
 	}
 	b.cookies = map[string]string{sessionCookie: "x"}
@@ -188,7 +188,7 @@ func TestSignIn(t *testing.T) {
 	if w := b.do(http.MethodGet, "/api/map", nil); w.Code != http.StatusUnauthorized {
 		t.Errorf("after the session's end = %d", w.Code)
 	}
-	if s.remember("y"); len(s.sessions) != 1 {
+	if s.remember("y", visitor{}); len(s.sessions) != 1 {
 		t.Errorf("%d sessions kept, want the old ones gone", len(s.sessions))
 	}
 }
@@ -263,7 +263,7 @@ func TestSignInProtection(t *testing.T) {
 	s.http = client
 	b.begin(t, p)
 	for range maxSessions + 1 {
-		s.remember(oneMore())
+		s.remember(oneMore(), visitor{})
 	}
 	if len(s.sessions) != maxSessions {
 		t.Errorf("%d sessions, want at most %d", len(s.sessions), maxSessions)

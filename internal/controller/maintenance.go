@@ -18,7 +18,7 @@ import (
 
 // toEmpty returns the Proxmox nodes in a node pool's MaintenanceAnnotation.
 func toEmpty(np *v1alpha1.VMNodePool) []string {
-	return splitNames(np.Annotations[v1alpha1.MaintenanceAnnotation])
+	return v1alpha1.SplitNames(np.Annotations[v1alpha1.MaintenanceAnnotation])
 }
 
 func inMaintenance(np *v1alpha1.VMNodePool, node string) bool {
