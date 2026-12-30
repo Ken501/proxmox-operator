@@ -664,6 +664,11 @@ spec:
                 description: Rollout, when set, brings a change to a few hosts at
                   a time instead of to all at once.
                 properties:
+                  drain:
+                    description: |-
+                      Drain moves the pods off a host's node before a changed configuration goes to it, and lets
+                      pods on the node again when it is Ready after the run. Needs kubeadmJoin, k3sJoin or rke2Join.
+                    type: boolean
                   maxUnavailable:
                     default: "1"
                     description: |-
@@ -762,6 +767,9 @@ spec:
             - message: set only one of kubeadmJoin, k3sJoin and rke2Join
               rule: '[has(self.kubeadmJoin), has(self.k3sJoin), has(self.rke2Join)].filter(x,
                 x).size() <= 1'
+            - message: rollout.drain needs kubeadmJoin, k3sJoin or rke2Join
+              rule: '!has(self.rollout) || !has(self.rollout.drain) || !self.rollout.drain
+                || has(self.kubeadmJoin) || has(self.k3sJoin) || has(self.rke2Join)'
           status:
             description: HostConfigStatus is the observed state of a HostConfig.
             properties:
@@ -863,6 +871,12 @@ spec:
                       description: |-
                         ConfigHash identifies the configuration the last run applied. A Pending host has it only
                         when that run succeeded.
+                      type: string
+                    drainStartedAt:
+                      description: |-
+                        DrainStartedAt is since when the host's node is kept free of pods for a changed
+                        configuration, with `rollout.drain`. It's unset when pods can go to the node again.
+                      format: date-time
                       type: string
                     lastRunTime:
                       description: LastRunTime is when the last run on the host finished.

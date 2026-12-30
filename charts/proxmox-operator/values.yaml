@@ -151,10 +151,12 @@ maxNewVMs: 3
 # -- Move the pods off a VM's Kubernetes node before the VM is deleted, and delete the node
 # afterwards. PodDisruptionBudgets are respected. For that the operator may evict pods, and
 # change and delete nodes. With false, VMs are deleted with their pods still running, and you
-# remove the nodes yourself; VMs whose nodes are empty then stay as well.
+# remove the nodes yourself; VMs whose nodes are empty then stay as well. HostConfigs with
+# rollout.drain need it too.
 drainNodes: true
 # -- How long the pods may take to leave. After that the VM is deleted anyway, even when a
-# PodDisruptionBudget still holds a pod. Raise it for applications that take long to stop.
+# PodDisruptionBudget still holds a pod. Raise it for applications that take long to stop. The
+# same goes for a host that a HostConfig with rollout.drain is about to configure.
 drainTimeout: 10m
 
 # -- Keep the operator's labels on the VMs' Kubernetes nodes up to date, such as the Proxmox

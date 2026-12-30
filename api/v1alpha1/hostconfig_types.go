@@ -9,6 +9,7 @@ import (
 // +kubebuilder:validation:XValidation:rule="has(self.hosts) != has(self.vmNodePoolRef)",message="set exactly one of hosts or vmNodePoolRef"
 // +kubebuilder:validation:XValidation:rule="has(self.files) || has(self.playbooks) || has(self.kubeadmJoin) || has(self.k3sJoin) || has(self.rke2Join)",message="set at least one of files, playbooks, kubeadmJoin, k3sJoin and rke2Join"
 // +kubebuilder:validation:XValidation:rule="[has(self.kubeadmJoin), has(self.k3sJoin), has(self.rke2Join)].filter(x, x).size() <= 1",message="set only one of kubeadmJoin, k3sJoin and rke2Join"
+// +kubebuilder:validation:XValidation:rule="!has(self.rollout) || !has(self.rollout.drain) || !self.rollout.drain || has(self.kubeadmJoin) || has(self.k3sJoin) || has(self.rke2Join)",message="rollout.drain needs kubeadmJoin, k3sJoin or rke2Join"
 type HostConfigSpec struct {
 	// Hosts are the machines to configure. They can be any machines the cluster
 	// reaches over SSH, not only VMs the operator created.
@@ -90,6 +91,11 @@ type Rollout struct {
 	// +kubebuilder:validation:Pattern=`^([1-9][0-9]{0,4}|[1-9][0-9]?%|100%)$`
 	// +optional
 	MaxUnavailable string `json:"maxUnavailable,omitempty"`
+
+	// Drain moves the pods off a host's node before a changed configuration goes to it, and lets
+	// pods on the node again when it is Ready after the run. Needs kubeadmJoin, k3sJoin or rke2Join.
+	// +optional
+	Drain bool `json:"drain,omitempty"`
 }
 
 // JobSpec are settings of a HostConfig's Jobs.
@@ -511,6 +517,11 @@ type HostStatus struct {
 	// KubeadmJoin.
 	// +optional
 	NodeReady *bool `json:"nodeReady,omitempty"`
+
+	// DrainStartedAt is since when the host's node is kept free of pods for a changed
+	// configuration, with `rollout.drain`. It's unset when pods can go to the node again.
+	// +optional
+	DrainStartedAt *metav1.Time `json:"drainStartedAt,omitempty"`
 
 	// Message explains the state.
 	// +optional

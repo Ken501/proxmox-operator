@@ -472,6 +472,7 @@ to a few hosts at a time:
 spec:
   rollout:
     maxUnavailable: "1"   # or a percentage of the hosts, such as "25%"
+    drain: true           # move the pods away first; the default is false
 ```
 
 `maxUnavailable` is a number, or a percentage that is rounded up. The default is `1`.
@@ -485,8 +486,7 @@ spec:
   host is tried again. After you change the HostConfig once more, the failed hosts get that first, and the others follow when
   it worked. If you take the change back, the hosts it never reached need no run.
 - **New hosts don't wait.** They join with the next run, also while a rollout is stopped.
-- **Nodes aren't drained.** Pods stay on a node while Ansible works on it. To move them away first, replace the VMs
-  [one at a time](vmnodepool.md#replacing-them) instead of configuring them again.
+- **Pods stay on a node** while Ansible works on it, unless you set [`drain`](#moving-the-pods-away-first).
 
 To see how far it is:
 
@@ -495,6 +495,29 @@ kubectl get hostconfig workers -o jsonpath='{range .status.hosts[*]}{.name}{"\t"
 ```
 
 Changing `rollout` doesn't configure hosts again.
+
+#### Moving the pods away first
+
+With `drain: true`, the operator empties a node before a changed configuration goes to its host. Use it when your
+playbooks restart containerd, the network or the machine. It needs `kubeadmJoin`, `k3sJoin` or `rke2Join`.
+
+1. It cordons the node and evicts its pods. PodDisruptionBudgets are respected. Pods of DaemonSets stay, and so does the
+   operator's own pod.
+2. The run starts when the pods of all hosts of this step are gone. After the Helm value `drainTimeout`, 10
+   minutes by default, it starts with those that are left.
+3. When the node has been Ready for a minute after the run, pods can go to it again, and the next host follows.
+
+- **Make sure that the other nodes have room.** The operator doesn't check it. With
+  [`scaling.pendingPods`](vmnodepool.md#scaling-for-pending-pods), evicted pods that find no place can make the pool add a VM.
+- **A node whose run failed stays cordoned** until a run succeeds, so that nothing starts on a node that is half configured.
+- **A node that was cordoned before stays cordoned** afterwards.
+- **Hosts are left out** while their node, or a pod on it, has the annotation `pvekit.dev/do-not-disrupt: "true"`. They keep
+  their earlier configuration until it's gone.
+- **If you change your mind:** when you take the change back, turn `drain` off or delete the HostConfig, the node takes pods
+  again. With the annotation `pvekit.dev/paused`, everything stays as it is.
+- **New hosts aren't drained,** and neither are nodes that aren't Ready.
+
+The node has the annotation `pvekit.dev/drained-for` meanwhile. The Helm value `drainNodes` must be `true`, as it is by default.
 
 ### `timeout`
 

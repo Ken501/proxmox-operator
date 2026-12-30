@@ -306,6 +306,8 @@ func main() {
 		Proxy:              proxy,
 		Images:             images,
 		CheckInterval:      checkVersions,
+		DrainTimeout:       drainTimeout,
+		PodName:            os.Getenv("POD_NAME"),
 		ResyncPeriod:       resyncPeriod,
 	}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "unable to set up the controller", "controller", "HostConfig")

@@ -192,7 +192,7 @@ func (p *pass) mustStay(pods []*corev1.Pod, targets []fit.Target, volumes fit.Vo
 func (p *pass) mayEvict(ctx context.Context, pods []*corev1.Pod) error {
 	dryRun := &client.SubResourceCreateOptions{CreateOptions: client.CreateOptions{DryRun: []string{metav1.DryRunAll}}}
 	for _, pod := range pods {
-		held, err := p.evict(ctx, pod.DeepCopy(), dryRun)
+		held, err := evict(ctx, p.Client, pod.DeepCopy(), dryRun)
 		switch {
 		case held:
 			return fmt.Errorf("a PodDisruptionBudget holds pod %s/%s", pod.Namespace, pod.Name)

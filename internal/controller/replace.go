@@ -447,10 +447,12 @@ func (p *pass) cordonToReplace(ctx context.Context, node *corev1.Node) error {
 	if node.Annotations == nil {
 		node.Annotations = map[string]string{}
 	}
-	if _, ours := node.Annotations[removingAnnotation]; base.Spec.Unschedulable && !ours {
+	ours := node.Annotations[removingAnnotation] != "" || node.Annotations[drainedForAnnotation] != ""
+	if base.Spec.Unschedulable && !ours {
 		node.Annotations[cordonedAnnotation] = "true"
 	}
 	delete(node.Annotations, removingAnnotation)
+	delete(node.Annotations, drainedForAnnotation)
 	node.Annotations[replacingAnnotation] = p.now().UTC().Format(time.RFC3339)
 	return p.Patch(ctx, node, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 }

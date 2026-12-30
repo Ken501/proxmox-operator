@@ -401,6 +401,7 @@ _Appears in:_
 | `configHash` _string_ | ConfigHash identifies the configuration the last run applied. A Pending host has it only<br />when that run succeeded. |  | Optional: \{\} <br /> |
 | `lastRunTime` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | LastRunTime is when the last run on the host finished. |  | Optional: \{\} <br /> |
 | `nodeReady` _boolean_ | NodeReady is whether the host's Kubernetes node is Ready. It is only set with<br />KubeadmJoin. |  | Optional: \{\} <br /> |
+| `drainStartedAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | DrainStartedAt is since when the host's node is kept free of pods for a changed<br />configuration, with `rollout.drain`. It's unset when pods can go to the node again. |  | Optional: \{\} <br /> |
 | `message` _string_ | Message explains the state. |  | Optional: \{\} <br /> |
 
 
@@ -916,6 +917,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `maxUnavailable` _string_ | MaxUnavailable is how many hosts may be configured or not available at the same time: a<br />number, or a percentage of the HostConfig's hosts, rounded up. A host isn't available<br />while its VM isn't Ready and, with KubeadmJoin, while its node isn't Ready. | 1 | Pattern: `^([1-9][0-9]\{0,4\}\|[1-9][0-9]?%\|100%)$` <br />Optional: \{\} <br /> |
+| `drain` _boolean_ | Drain moves the pods off a host's node before a changed configuration goes to it, and lets<br />pods on the node again when it is Ready after the run. Needs kubeadmJoin, k3sJoin or rke2Join. |  | Optional: \{\} <br /> |
 
 
 #### SSHKeyReference
