@@ -11,6 +11,11 @@ RUN if command -v apt-get; then \
       rm -rf /var/lib/apt/lists/* && \
       systemctl enable ssh && \
       echo 'deb http://127.0.0.1:9/ /' > /etc/apt/sources.list.d/kubernetes.list; \
+    elif command -v zypper; then \
+      zypper -n install dbus-1 iproute2 kmod openssh-server procps python3 sudo systemd udev && \
+      zypper clean -a && \
+      systemctl enable sshd && \
+      printf '[old]\nname=old\nbaseurl=http://127.0.0.1:9/\n' > /etc/zypp/repos.d/kubernetes.repo; \
     else \
       dnf install -y dbus-daemon iproute kmod openssh-server procps-ng python3 sudo systemd systemd-udev && \
       dnf clean all && \
