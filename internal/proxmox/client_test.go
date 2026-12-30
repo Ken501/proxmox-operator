@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -196,5 +197,24 @@ func TestRequestLog(t *testing.T) {
 				t.Errorf("the log has %q:\n%s", secret, got)
 			}
 		}
+	}
+}
+
+func TestUsage(t *testing.T) {
+	var asked []string
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.String())
+		_, _ = w.Write([]byte(`{"data":[{"time":60},{"time":120,"cpu":0.5,"maxcpu":4,"mem":"7","netin":null}]}`))
+	})
+	ss, err := c.NodeUsage(context.Background(), "pve1", "hour")
+	if err != nil || len(ss) != 2 || ss[0].CPU != nil || ss[1].Time != 120 || *ss[1].CPU != 0.5 || *ss[1].Mem != 7 || ss[1].NetIn != nil {
+		t.Errorf("samples = %+v, %v", ss, err)
+	}
+	if _, err := c.GuestUsage(context.Background(), "pve1", "lxc", 101, "week"); err != nil {
+		t.Error(err)
+	}
+	want := []string{"GET /api2/json/nodes/pve1/rrddata?cf=AVERAGE&timeframe=hour", "GET /api2/json/nodes/pve1/lxc/101/rrddata?cf=AVERAGE&timeframe=week"}
+	if !slices.Equal(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
 	}
 }

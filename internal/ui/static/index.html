@@ -29,6 +29,13 @@
 <dialog id="details" aria-labelledby="details-title">
   <h2 id="details-title"></h2>
   <dl></dl>
+  <section id="usage" aria-labelledby="usage-title" hidden>
+    <div class="head"><h3 id="usage-title">Usage over time</h3>
+      <label>Last <select id="timeframe"><option value="hour">hour</option><option value="day">day</option><option value="week">week</option><option value="month">month</option></select></label></div>
+    <p id="usage-notice" class="empty" role="status" hidden></p>
+    <div id="charts"></div>
+    <label id="at">Values at <output></output> <input type="range" min="0"></label>
+  </section>
   <div id="more"></div>
   <form method="dialog"><button>Close</button></form>
 </dialog>

@@ -8,6 +8,11 @@ Above the map is what the operator does: each VMNodePool with its VMs, and each 
 VMNodePool or HostConfig to see its conditions and recent events. Select a VM to see its phase, its Kubernetes node,
 the last run of each HostConfig on it, and the reason when something is wrong.
 
+Select a Proxmox node, a VM or a container to see its CPU, memory, network and disk use over the last hour, day, week
+or month. These are the averages that Proxmox keeps itself. Move over a chart, or use the slider below, to read the
+values of one moment. A gap is a time in which Proxmox measured nothing, for example because the VM was off. For
+Proxmox nodes there is no disk use.
+
 The page only shows things: it can't start, stop or change anything. It is off by default, and runs in a pod of its
 own, so a problem with it can't affect the operator or your VMs.
 
