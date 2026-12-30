@@ -35,12 +35,14 @@ type Server struct {
 	last   answer
 	lastAt time.Time
 
-	usage    kept[*History]
-	contents kept[*Contents]
-	tasks    kept[[]Task]
-	taskLogs kept[*TaskLog]
-	ceph     cephCache
-	hardware hardwareCache
+	usage      kept[*History]
+	contents   kept[*Contents]
+	tasks      kept[[]Task]
+	taskLogs   kept[*TaskLog]
+	backups    kept[*Backups]
+	backupLogs backupLogs
+	ceph       cephCache
+	hardware   hardwareCache
 }
 
 // answer is what the page gets: the newest map there is, and what is wrong when it is old.
@@ -77,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/contents", s.serveContents)
 	mux.HandleFunc("GET /api/tasks", s.serveTasks)
 	mux.HandleFunc("GET /api/tasklog", s.serveTaskLog)
+	mux.HandleFunc("GET /api/backups", s.serveBackups)
 	if s.signIn == nil {
 		return onlyLocal(secure(mux))
 	}

@@ -43,9 +43,16 @@ type fakePVE struct {
 
 	tasks    []proxmox.Task
 	tasksErr error
-	taskLog  []string
-	logErr   error
-	logAsked []string // node and task of each question
+	// Backups.
+	jobs        []proxmox.BackupJob
+	jobsErr     error
+	notBackedUp []proxmox.GuestRef
+	backupTasks map[string][]proxmox.Task // by node
+	logs        map[string][]string       // by task; taskLog when it isn't there
+	logMu       sync.Mutex
+	taskLog     []string
+	logErr      error
+	logAsked    []string // node and task of each question
 
 	samples  []proxmox.Sample
 	usageErr error
@@ -84,7 +91,21 @@ func (f *fakePVE) StorageContent(_ context.Context, node, storage, content strin
 
 func (f *fakePVE) Tasks(context.Context) ([]proxmox.Task, error) { return f.tasks, f.tasksErr }
 
-func (f *fakePVE) TaskLog(_ context.Context, node, upid string, _ int) ([]string, error) {
+func (f *fakePVE) BackupJobs(context.Context) ([]proxmox.BackupJob, error) { return f.jobs, f.jobsErr }
+
+func (f *fakePVE) NotBackedUp(context.Context) ([]proxmox.GuestRef, error) { return f.notBackedUp, nil }
+
+func (f *fakePVE) BackupTasks(_ context.Context, node string, _ int) ([]proxmox.Task, error) {
+	return f.backupTasks[node], nil
+}
+
+func (f *fakePVE) TaskLog(_ context.Context, node, upid string, limit int) ([]string, error) {
+	f.logMu.Lock()
+	defer f.logMu.Unlock()
+	if l, ok := f.logs[upid]; ok {
+		f.logAsked = append(f.logAsked, node+" "+upid)
+		return l[:min(len(l), limit)], f.logErr
+	}
 	f.logAsked = append(f.logAsked, node+" "+upid)
 	return f.taskLog, f.logErr
 }

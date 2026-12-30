@@ -270,6 +270,7 @@ function draw() {
   const focused = document.activeElement && document.activeElement.dataset.key;
   drawOperator();
   drawCeph();
+  drawBackups();
   drawTasks();
   $("cluster").textContent = map.cluster.name ? `Proxmox cluster ${map.cluster.name}` : "Proxmox cluster";
   const guests = map.nodes.flatMap((n) => n.guests);
@@ -282,7 +283,7 @@ function draw() {
     count([...map.nodes, ...guests, ...map.nodes.flatMap((n) => [...n.storages, ...hardwareOf(n)]), ...map.shared,
       ...(operator ? [// A pool counts only when it is more than the trouble of its VMs.
         ...operator.pools.flatMap((p) => (p.vms.some(isProblem) ? p.vms : [p])), ...operator.hostConfigs] : []),
-      ...(ceph ? (ceph.osds.some(isProblem) ? ceph.osds : [ceph]) : [])].filter(isProblem), "problem", "problems"),
+      ...(ceph ? (ceph.osds.some(isProblem) ? ceph.osds : [ceph]) : []), ...(backups ? backups.jobs : [])].filter(isProblem), "problem", "problems"),
   ].join(" · ") + (quorum[map.cluster.state] || "");
   // Nodes that have nothing to show step back while someone filters.
   const nodes = map.nodes.filter((n) => !filtering() || n.guests.some(wanted) ||
@@ -340,6 +341,59 @@ function operatorDetails({ pool, config, host }) {
       ...(o.events.length ? [] : [el("p", { class: "empty" }, "No recent events. Kubernetes keeps them for an hour.")]),
     ],
   };
+}
+
+let backups = null; // null when the token may not read them
+const JOB = { healthy: "last run worked", failed: "last run failed", warning: "last run had warnings", busy: "running", stopped: "turned off", unknown: "no recent run" };
+const COUNT = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
+const jobWhat = (j) => (j.all ? `All guests${j.exclude.length ? ` but ${j.exclude.join(", ")}` : ""}` : j.pool ? `Pool ${j.pool}` : j.guests.length <= 3 ? j.guests.map(guestName).join(", ") : COUNT(j.guests.length, "guest"));
+const guestOf = (id) => map.nodes.flatMap((n) => n.guests).find((g) => g.id === id);
+const guestName = (id) => { const g = guestOf(id); return (g && g.name) || `guest ${id}`; };
+
+function drawBackups() {
+  let jobs = backups ? backups.jobs : [];
+  let without = backups ? backups.without : [];
+  if (filtering()) {
+    jobs = jobs.filter((j) => matches(["backup", j.comment, j.storage, j.pool, j.schedule, ...j.guests.flatMap((id) => [guestName(id), id])]) && (!$("problems").checked || isProblem(j)) && !$("mine").checked);
+    without = without.filter((g) => matches(["backup", g.name, g.id]) && !$("problems").checked && !$("mine").checked);
+  }
+  const none = backups && !backups.jobs.length;
+  if (none) without = [];
+  $("backups").hidden = !jobs.length && !without.length && !$("backups-notice").textContent && !(none && !filtering());
+  $("backups").querySelector(".node").replaceChildren(...[
+    none ? el("p", { class: "empty" }, "Proxmox has no backup jobs.") : null,
+    jobs.length ? el("h3", null, "Jobs") : null,
+    jobs.length ? el("div", { class: "tiles" }, ...jobs.map((j) => tile(`job/${j.id}`, jobWhat(j), `${j.schedule} to ${j.storage}`, state(j, JOB)))) : null,
+    without.length ? el("h3", null, "In no backup job") : null,
+    without.length ? el("div", { class: "tiles" }, ...without.map((g) => tile(`nobackup/${g.id}`, g.name || `guest ${g.id}`, `${KINDS[g.kind]} ${g.id}`, null))) : null,
+  ].filter(Boolean));
+}
+
+function backupDetails(key) {
+  if (!backups) return null;
+  const g = key.startsWith("nobackup/") && backups.without.find((x) => `nobackup/${x.id}` === key);
+  if (g) return { title: g.name || `guest ${g.id}`, more: [], rows: [["Kind", `${KINDS[g.kind]} ${g.id}`], ["Backup", "No backup job covers it. If that isn't on purpose, add it to one in Proxmox."]] };
+  const j = backups.jobs.find((x) => `job/${x.id}` === key);
+  if (!j) return null;
+  return { title: jobWhat(j), rows: [["Kind", "Backup job"], ["State", state(j, JOB)], ["Comment", j.comment], ["Backs up", j.guests.map((id) => `${guestName(id)}${guestOf(id) ? ` (${id})` : ""}`).join(", ") || jobWhat(j)],
+    ["To", j.storage], ["When", j.schedule], ["Runs on", j.node || "all nodes"], ["Last run", j.last && `${new Date(j.last * 1000).toLocaleString()}, ${ago(j.last * 1000)}`], ["Next run", j.next && new Date(j.next * 1000).toLocaleString()]],
+    more: [...list("What went wrong", j.reasons.map((r) => el("li", null, r))),
+      ...(j.state === "unknown" ? [el("p", { class: "empty" }, "Its last run isn't among the latest tasks that Proxmox keeps, or it never ran.")] : [])] };
+}
+
+let backupsAt = 0;
+async function refreshBackups() {
+  backupsAt = Date.now();
+  let problem = "";
+  try {
+    const res = await fetch("api/backups", { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    if (res.ok) backups = await res.json();
+    else if (backups && res.status !== 401) problem = "The backup jobs can't be read at the moment. This is what was last known.";
+  } catch {
+    if (backups) problem = "The backup jobs aren't answered at the moment. This is what was last known.";
+  }
+  notice("backups-notice", problem);
+  draw();
 }
 
 let tasks = null;
@@ -474,6 +528,8 @@ function fill() {
   }
   const ofCeph = cephDetails(open);
   if (ofCeph) { put(ofCeph); return; }
+  const ofBackups = backupDetails(open);
+  if (ofBackups) { put(ofBackups); return; }
   const ofHardware = hardwareDetails(open);
   if (ofHardware) { put(ofHardware); return; }
   const ours = findOperator(open);
@@ -658,6 +714,7 @@ async function loop() {
   if (!document.hidden && Date.now() - cephAt >= 30000) refreshCeph(); // it may take long, so nothing waits for it
   if (!document.hidden && Date.now() - hardwareAt >= 60000) refreshHardware();
   if (!document.hidden && Date.now() - tasksAt >= 9000) refreshTasks();
+  if (!document.hidden && Date.now() - backupsAt >= 60000) refreshBackups();
   if (!document.hidden) await refresh();
   setTimeout(loop, 5000);
 }
