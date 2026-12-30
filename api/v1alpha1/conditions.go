@@ -66,6 +66,7 @@ const (
 	ReasonRunning                 = "Running"
 	ReasonRunError                = "RunError"
 	ReasonHostFailed              = "HostFailed"
+	ReasonRollingOut              = "RollingOut"
 	ReasonNodesNotReady           = "NodesNotReady"
 	ReasonActive                  = "Active"
 	ReasonNotAllowed              = "NotAllowed"

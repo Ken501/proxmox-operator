@@ -388,6 +388,40 @@ job:
 - **Another image doesn't configure hosts again.** Hosts that are new, changed or failed get it
   with their next run. To use it for all, [run it again](#how-a-run-works).
 
+### `rollout`
+
+By default, a change runs on all hosts at once, up to 40 in a run. A playbook that restarts containerd or the network
+then disturbs every node at the same time, and a mistake reaches all of them. With `rollout`, a change goes
+to a few hosts at a time:
+
+```yaml
+spec:
+  rollout:
+    maxUnavailable: "1"   # or a percentage of the hosts, such as "25%"
+```
+
+`maxUnavailable` is a number, or a percentage that is rounded up. The default is `1`.
+
+- **The next hosts wait until the last ones are back.** With `kubeadmJoin`, that means until their nodes are Ready,
+  and at least a minute after the run, because Kubernetes takes most of a minute to notice a kubelet that stopped. The
+  operator doesn't know the nodes of other HostConfigs, so there it only waits for the run.
+- **Hosts that are down count too:** a host whose VM or node isn't Ready takes one of the places. If it can be
+  configured, it goes first.
+- **A failed host stops the rollout.** The others keep their earlier configuration, and only the failed
+  host is tried again. After you change the HostConfig once more, the failed hosts get that first, and the others follow when
+  it worked. If you take the change back, the hosts it never reached need no run.
+- **New hosts don't wait.** They join with the next run, also while a rollout is stopped.
+- **Nodes aren't drained.** Pods stay on a node while Ansible works on it. To move them away first, replace the VMs
+  [one at a time](vmnodepool.md#replacing-them) instead of configuring them again.
+
+To see how far it is:
+
+```bash
+kubectl get hostconfig workers -o jsonpath='{range .status.hosts[*]}{.name}{"\t"}{.state}{"\t"}{.message}{"\n"}{end}'
+```
+
+Changing `rollout` doesn't configure hosts again.
+
 ### `timeout`
 
 Default `30m`. The limit for one run, including its retries.
@@ -426,12 +460,12 @@ sequenceDiagram
    join. It's retried twice when a host fails. The Job avoids running on the nodes it
    configures when there are others. It uses the operator's
    [`nodeSelector` and `tolerations`](../reference/configuration.md#running-on-the-control-plane).
-4. The operator records each host's result. A failed host doesn't hold back the others,
-   and is tried again ten minutes later.
+4. The operator records each host's result. A failed host doesn't hold back the others, unless there is
+   a [`rollout`](#rollout), and is tried again ten minutes later.
 
 A change to the spec, or to a Secret or ConfigMap it uses for files, playbooks or variables, configures
-every host again. Changes in ConfigMaps and Secrets are noticed within the operator's
-`resyncPeriod`. Changing only `ssh`, `job` or `timeout` doesn't start a run.
+every host again, all at once or [in steps](#rollout). Changes in ConfigMaps and Secrets are noticed within the operator's
+`resyncPeriod`. Changing only `ssh`, `job`, `rollout` or `timeout` doesn't start a run.
 
 To run again without a change:
 
@@ -490,7 +524,7 @@ status:
 
 | State | Meaning |
 |---|---|
-| `Pending` | waits for a run |
+| `Pending` | waits for a run; with a [`rollout`](#rollout), the message says what for |
 | `Running` | in the current run |
 | `Configured` | the last run succeeded with the current configuration |
 | `Failed` | the last run failed; tried again after ten minutes |
@@ -503,6 +537,7 @@ status:
 | `Ready` | False | `Running` | a Job is running; the message names it, and says why its pod hasn't started if it hasn't |
 | `Ready` | False | `HostFailed` | a host failed; the message names the task it failed on and the command that shows the log |
 | `Ready` | False | `WaitingForHosts` | the VMNodePool has no Ready VM yet |
+| `Ready` | False | `RollingOut` | hosts wait to get a change, because of [`rollout`](#rollout) |
 | `Ready` | False | `NodesNotReady` | hosts joined but their nodes aren't Ready |
 | `Ready` | False | `VMNodePoolNotFound`, `SecretNotFound`, `ConfigMapNotFound` | something the HostConfig names doesn't exist |
 | `Ready` | False | `SecretNotAllowed` | it names a Secret that the operator itself runs with, such as the Proxmox token |
@@ -523,7 +558,8 @@ The API server rejects a HostConfig when:
 - it sets none of `files`, `playbooks` and `kubeadmJoin`;
 - a file's path isn't absolute, or it sets both or neither of `secretRef` and `configMapRef`;
 - a playbook sets both or neither of `inline` and `configMapRef`;
-- a host's name isn't a DNS label, or its address isn't an IP address or DNS name.
+- a host's name isn't a DNS label, or its address isn't an IP address or DNS name;
+- `rollout.maxUnavailable` isn't a number from 1, or a percentage from `1%` to `100%`.
 
 ## Deleting a HostConfig
 

@@ -46,6 +46,11 @@ const (
 	podRequeue = 15 * time.Second
 	// conflictRequeue is how soon a pass on an outdated copy of an object is repeated.
 	conflictRequeue = time.Second
+	// defaultMaxUnavailable matches the default of spec.rollout.maxUnavailable.
+	defaultMaxUnavailable = "1"
+	// rolloutSettle is how long a rollout waits after a run: Kubernetes takes up to 50 seconds
+	// to notice that a kubelet stopped, and calls its node Ready until then.
+	rolloutSettle = time.Minute
 	// defaultRunTimeout matches spec.timeout's default.
 	defaultRunTimeout = 30 * time.Minute
 )
@@ -164,6 +169,9 @@ func problemf(reason, format string, args ...any) error {
 // still asks for.
 const waitingForKeys = "waiting for the VM's SSH host keys"
 
+// waitingForTurn begins the message of a host that spec.rollout keeps out of a run.
+const waitingForTurn = "waits for its turn"
+
 // inputs is a HostConfig with everything it refers to.
 type inputs struct {
 	hosts []ansible.Host
@@ -265,6 +273,9 @@ func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostC
 	}
 	r.syncHosts(hc, in)
 	if hc.Status.CurrentRun == nil && !isPaused(hc) {
+		if err := r.takeTurns(ctx, hc, in); err != nil {
+			return 0, none, err
+		}
 		if err := r.startRun(ctx, hc, in); err != nil {
 			return 0, none, err
 		}
@@ -464,12 +475,26 @@ func (r *HostConfigReconciler) syncHosts(hc *v1alpha1.HostConfig, in *inputs) {
 			sameAddress := old.Address == h.Address
 			// A pool's VM keeps its name for life, so a new DHCP lease changes nothing on
 			// it. A listed host at another address may be another machine.
-			configured := old.State == v1alpha1.HostConfigured && (sameAddress || in.pool != nil)
+			sameHost := sameAddress || in.pool != nil
+			// A host that waits for another configuration has the one it had, and needs no run
+			// when the change is taken back.
+			configured := sameHost && (old.State == v1alpha1.HostConfigured || old.State == v1alpha1.HostPending && old.LastRunTime != nil)
 			waiting := old.State == v1alpha1.HostFailed && sameAddress && (isPaused(hc) || !r.retryDue(old))
 			if running || (in.current(old.ConfigHash) && (configured || waiting)) {
 				st = old
 				if !running {
 					st.Address, st.ConfigHash = h.Address, in.hash
+				}
+				if st.State == v1alpha1.HostPending {
+					st.State, st.Message = v1alpha1.HostConfigured, ""
+				}
+			} else if sameHost {
+				st.LastRunTime = old.LastRunTime
+				if old.State == v1alpha1.HostConfigured || old.State == v1alpha1.HostPending {
+					st.ConfigHash = old.ConfigHash
+				}
+				if hc.Spec.Rollout != nil && waitsForTurn(old) && !in.down[h.Name] {
+					st.Message = old.Message
 				}
 			}
 		}
@@ -482,13 +507,89 @@ func (r *HostConfigReconciler) retryDue(h v1alpha1.HostStatus) bool {
 	return h.LastRunTime == nil || !r.now().Before(h.LastRunTime.Add(hostRetry))
 }
 
+// waitsForTurn tells whether a host is Pending because of spec.rollout.
+func waitsForTurn(h v1alpha1.HostStatus) bool {
+	return h.State == v1alpha1.HostPending && strings.HasPrefix(h.Message, waitingForTurn)
+}
+
+// takeTurns decides which hosts spec.rollout lets into the next run, and says on the others that
+// they wait. New hosts, and those whose last run failed, always may.
+func (r *HostConfigReconciler) takeTurns(ctx context.Context, hc *v1alpha1.HostConfig, in *inputs) error {
+	if hc.Spec.Rollout == nil {
+		return nil
+	}
+	var changed, unavailable []*v1alpha1.HostStatus // changed ones worked with an earlier configuration
+	var failed []string
+	for i := range hc.Status.Hosts {
+		h := &hc.Status.Hosts[i]
+		if h.State == v1alpha1.HostPending && h.LastRunTime != nil && h.ConfigHash != "" && !in.down[h.Name] {
+			changed = append(changed, h)
+		}
+	}
+	if len(changed) == 0 {
+		return nil // don't ask for the nodes
+	}
+	for i := range hc.Status.Hosts {
+		h := &hc.Status.Hosts[i]
+		if h.LastRunTime == nil {
+			continue
+		}
+		if h.State == v1alpha1.HostFailed || h.State == v1alpha1.HostPending && h.ConfigHash == "" {
+			failed = append(failed, h.Name)
+		}
+		available := !in.down[h.Name]
+		if available && hc.Spec.KubeadmJoin != nil {
+			ready, err := r.nodeReady(ctx, h.Name)
+			if err != nil {
+				return err
+			}
+			available = ready && r.now().Sub(h.LastRunTime.Time) >= rolloutSettle
+		}
+		if !available {
+			unavailable = append(unavailable, h)
+		}
+	}
+	var wait string
+	var chosen []*v1alpha1.HostStatus
+	if len(failed) > 0 {
+		wait = ": the last run failed on " + list(failed, ", ")
+	} else {
+		most := budgetNodes(cmp.Or(hc.Spec.Rollout.MaxUnavailable, defaultMaxUnavailable), len(hc.Status.Hosts))
+		// A host that isn't available already comes first: it takes nothing more away.
+		var others []*v1alpha1.HostStatus
+		for _, h := range changed {
+			if slices.Contains(unavailable, h) {
+				chosen = append(chosen, h)
+			} else {
+				others = append(others, h)
+			}
+		}
+		chosen = chosen[:min(len(chosen), most)]
+		chosen = append(chosen, others[:min(len(others), max(0, most-len(unavailable)))]...)
+		if len(chosen) == 0 {
+			var names []string
+			for _, h := range unavailable {
+				names = append(names, h.Name)
+			}
+			wait = ": not available, or configured a moment ago: " + list(names, ", ")
+		}
+	}
+	for _, h := range changed {
+		h.Message = ""
+		if !slices.Contains(chosen, h) {
+			h.Message = waitingForTurn + wait
+		}
+	}
+	return nil
+}
+
 // startRun records a run for the pending hosts, then creates it. Recording first
 // means that a crash in between is picked up instead of forgotten.
 func (r *HostConfigReconciler) startRun(ctx context.Context, hc *v1alpha1.HostConfig, in *inputs) error {
 	run := &v1alpha1.HostConfigRun{ConfigHash: in.hash}
 	for i := range hc.Status.Hosts {
 		h := &hc.Status.Hosts[i]
-		if h.State == v1alpha1.HostPending && !in.down[h.Name] && len(run.Hosts) < maxRunHosts {
+		if h.State == v1alpha1.HostPending && !in.down[h.Name] && !waitsForTurn(*h) && len(run.Hosts) < maxRunHosts {
 			h.State = v1alpha1.HostRunning
 			run.Hosts = append(run.Hosts, h.Name)
 		}
@@ -803,6 +904,7 @@ func (r *HostConfigReconciler) results(ctx context.Context, job *batchv1.Job) (m
 // summarize returns the Ready condition and when to look again.
 func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostConfig) (time.Duration, metav1.Condition, error) {
 	var failed, nodes, pending, keyless []string
+	waits, wait := 0, ""
 	for i := range hc.Status.Hosts {
 		h := &hc.Status.Hosts[i]
 		h.NodeReady = nil
@@ -821,6 +923,9 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 			failed = append(failed, h.Name+": "+h.Message)
 		case v1alpha1.HostPending:
 			pending = append(pending, h.Name)
+			if waitsForTurn(*h) {
+				waits, wait = waits+1, strings.TrimPrefix(h.Message, waitingForTurn)
+			}
 			if h.Message == waitingForKeys {
 				keyless = append(keyless, h.Name)
 			}
@@ -839,11 +944,17 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 		// The Job is watched; this only covers a missed event.
 		return time.Minute, notReady(v1alpha1.ReasonRunning, "Job %s is configuring %s", run.JobName, list(run.Hosts, ", ")), nil
 	case len(failed) > 0:
-		return min(hostRetry, r.ResyncPeriod), notReady(v1alpha1.ReasonHostFailed, "%s", list(failed, "; ")), nil
+		message := list(failed, "; ")
+		if waits > 0 {
+			message += fmt.Sprintf("; until that works, %d host(s) keep their earlier configuration", waits)
+		}
+		return min(hostRetry, r.ResyncPeriod), notReady(v1alpha1.ReasonHostFailed, "%s", message), nil
 	case len(hc.Status.Hosts) == 0:
 		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "the VMNodePool has no Ready VMs yet"), nil
 	case len(pending) > 0 && isPaused(hc):
 		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "not configured yet: %s", list(pending, ", ")), nil
+	case waits > 0:
+		return min(nodeRequeue, r.ResyncPeriod), notReady(v1alpha1.ReasonRollingOut, "%d of %d host(s) wait to get the current configuration%s", waits, len(hc.Status.Hosts), wait), nil
 	case len(keyless) > 0:
 		return r.ResyncPeriod, notReady(v1alpha1.ReasonWaitingForHosts, "waiting for the SSH host keys of these VMs: %s", list(keyless, ", ")), nil
 	case len(pending) > 0:
