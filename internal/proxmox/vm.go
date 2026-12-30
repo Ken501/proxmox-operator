@@ -250,6 +250,22 @@ func (c *Client) GuestFile(ctx context.Context, node string, vmid int, path stri
 	return out.Content, err
 }
 
+// GuestMountPoints lists where the guest's file systems are mounted, as its QEMU guest agent
+// reports them.
+func (c *Client) GuestMountPoints(ctx context.Context, node string, vmid int) ([]string, error) {
+	var out struct {
+		Result []struct {
+			MountPoint string `json:"mountpoint"`
+		} `json:"result"`
+	}
+	err := c.do(ctx, http.MethodGet, vmPath(node, vmid, "/agent/get-fsinfo"), nil, &out)
+	var points []string
+	for _, fs := range out.Result {
+		points = append(points, fs.MountPoint)
+	}
+	return points, err
+}
+
 // GuestHostName asks the VM's QEMU guest agent for the guest's host name.
 func (c *Client) GuestHostName(ctx context.Context, node string, vmid int) (string, error) {
 	var out struct {

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"encoding/base64"
 	"net/http"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
@@ -102,8 +104,8 @@ func TestVMHostKeysUnknown(t *testing.T) {
 		want string
 	}{
 		"forbidden": {&proxmox.APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed (/vms/100, VM.GuestAgent.FileRead)"}, false, "grant VM.GuestAgent.FileRead"},
-		"disabled":  {&proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "Agent error: Command guest-file-open has been disabled"}, false, "may not read files"},
-		"denied":    {&proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "Agent error: failed to open file '/var/lib/cloud/instances/x/sem/config_ssh' (mode: 'r'): Permission denied"}, false, "may not read files"},
+		"disabled":  {&proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "Agent error: Command guest-file-open has been disabled"}, true, "may not read files"},
+		"denied":    {&proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "Agent error: failed to open file '/var/lib/cloud/instances/x/sem/config_ssh' (mode: 'r'): Permission denied"}, true, "may not read files"},
 		"no marker": {missingFile("config_ssh"), true, "cloud-init hasn't made"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -131,6 +133,16 @@ func TestVMHostKeysUnknown(t *testing.T) {
 			if e := getNodePool(t, id).Status.VMs[0]; e.Phase != v1alpha1.VMPhaseReady || !strings.Contains(e.HostKeysMessage, tc.want) {
 				t.Fatalf("VM = %s, message %q; want Ready and %q", e.Phase, e.HostKeysMessage, tc.want)
 			}
+			// A restart doesn't make HostConfigs wait again.
+			np := getNodePool(t, id)
+			np.Status.VMs[0].Phase, np.Status.VMs[0].StartedAt = v1alpha1.VMPhaseStarting, ptr(metav1.NewTime(now))
+			if err := k8sClient.Status().Update(t.Context(), &np); err != nil {
+				t.Fatal(err)
+			}
+			mustReconcile(t, r, id)
+			if e := getNodePool(t, id).Status.VMs[0]; e.Phase != v1alpha1.VMPhaseReady || !strings.Contains(e.HostKeysMessage, tc.want) {
+				t.Fatalf("after a restart: VM = %s, message %q; want Ready and %q", e.Phase, e.HostKeysMessage, tc.want)
+			}
 			// It keeps trying: the permission may be granted later.
 			pve.guestFile = nil
 			mustReconcile(t, r, id)
@@ -138,6 +150,47 @@ func TestVMHostKeysUnknown(t *testing.T) {
 				t.Errorf("keys = %q (%s), want one", e.HostKeys, e.HostKeysMessage)
 			}
 		})
+	}
+}
+
+// Where the guest agent may not read files, a VM announces its key with a mount point.
+func TestVMHostKeysAnnounced(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	id := "announced"
+	cic := readyConfig(t, pve, id, nil)
+	nodePool := validVMNodePool(id, cic.Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+	pve.guestFile = func(int, string) (string, error) {
+		return "", &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "Agent error: Command guest-file-open has been disabled"}
+	}
+	key := testHostKey(1)
+	mount := strings.ReplaceAll(strings.Fields(key)[1], "/", "_")
+	pve.mountPoints = []string{"/", "/run/pvekit/another-vm/" + mount}
+	for range 4 {
+		mustReconcile(t, r, id)
+	}
+	e := getNodePool(t, id).Status.VMs[0]
+	if e.Phase != v1alpha1.VMPhaseReady || len(e.HostKeys) != 0 || e.HostKeysMessage != "" {
+		t.Fatalf("VM = %s, keys %q (%s); want it to wait for the key", e.Phase, e.HostKeys, e.HostKeysMessage)
+	}
+	for _, wrong := range []string{"bm90IGEga2V5", "x\ny", ""} {
+		pve.mountPoints = []string{"/run/pvekit/" + e.Name + "/" + wrong}
+		mustReconcile(t, r, id)
+		if e := getNodePool(t, id).Status.VMs[0]; len(e.HostKeys) != 0 {
+			t.Fatalf("took %q as the key %q", wrong, e.HostKeys)
+		}
+	}
+	iso := pve.isos[e.Node+"/"+isoVolume(cic.Spec.ISOStorage, e.Name)]
+	if !bytes.Contains(iso, []byte("/run/pvekit/"+e.Name+"/$key")) {
+		t.Error("the VM's cloud-init data doesn't announce the key")
+	}
+	pve.mountPoints = []string{"/run/pvekit/" + e.Name + "/" + mount, "/"}
+	mustReconcile(t, r, id)
+	if e := getNodePool(t, id).Status.VMs[0]; !slices.Equal(e.HostKeys, []string{key}) || e.HostKeysMessage != "" {
+		t.Errorf("keys = %q (%s), want %q", e.HostKeys, e.HostKeysMessage, key)
 	}
 }
 

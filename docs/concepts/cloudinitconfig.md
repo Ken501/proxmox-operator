@@ -119,6 +119,7 @@ formatting and comments:
 | `packages` | `qemu-guest-agent`, appended, with `installGuestAgent` |
 | `runcmd` | `systemctl start qemu-guest-agent` **first**, with `installGuestAgent` |
 | `runcmd` | the Kubernetes join steps, appended after your own commands (planned) |
+| `write_files` | a script that tells the VM's public SSH host key where the guest agent may not read it, appended; see [HostConfig](hostconfig.md#ssh-required) |
 | `write_files` | the kubeadm join configuration, appended (planned) |
 
 Everything else is yours. Each VM also gets NoCloud `meta-data` with its name as
@@ -151,6 +152,9 @@ ssh_authorized_keys:
   - ssh-ed25519 AAAA... ops@example.com
 runcmd:
   - systemctl start qemu-guest-agent
+write_files:
+  - path: /var/lib/cloud/scripts/per-boot/pvekit-host-key
+    # ...
 ```
 
 ### `installGuestAgent`

@@ -28,6 +28,7 @@ type ProxmoxAPI interface {
 	DeleteVM(ctx context.Context, node string, vmid int) (string, error)
 	GuestNetworkInterfaces(ctx context.Context, node string, vmid int) ([]proxmox.GuestInterface, error)
 	GuestFile(ctx context.Context, node string, vmid int, path string) (string, error)
+	GuestMountPoints(ctx context.Context, node string, vmid int) ([]string, error)
 	GuestHostName(ctx context.Context, node string, vmid int) (string, error)
 
 	DownloadImage(ctx context.Context, node, storage string, d proxmox.Download) (string, error)

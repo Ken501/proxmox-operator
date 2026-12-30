@@ -183,7 +183,8 @@ networkPolicy:
   off.
 - **Guest agent.** Reading addresses needs `VM.GuestAgent.Audit` on Proxmox VE 9
   (informational commands only), and reading SSH host keys `VM.GuestAgent.FileRead` (any file in
-  the guest). On 8, both need `VM.Monitor`, which also allows the agent's `exec` and file
+  the guest). Where the guest's agent may not read files, the keys come with the informational
+  commands. On 8, both need `VM.Monitor`, which also allows the agent's `exec` and file
   commands. All are granted on the operator's pool only, whose VMs the token can already rebuild
   with any cloud-init, so none adds reach.
 - **Templates from cloud images** are off by default (`buildTemplates`). With them, whoever may
