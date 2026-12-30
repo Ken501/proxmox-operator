@@ -37,6 +37,8 @@ type Server struct {
 
 	usage    kept[*History]
 	contents kept[*Contents]
+	tasks    kept[[]Task]
+	taskLogs kept[*TaskLog]
 	ceph     cephCache
 	hardware hardwareCache
 }
@@ -73,6 +75,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/ceph", s.serveCeph)
 	mux.HandleFunc("GET /api/hardware", s.serveHardware)
 	mux.HandleFunc("GET /api/contents", s.serveContents)
+	mux.HandleFunc("GET /api/tasks", s.serveTasks)
+	mux.HandleFunc("GET /api/tasklog", s.serveTaskLog)
 	if s.signIn == nil {
 		return onlyLocal(secure(mux))
 	}

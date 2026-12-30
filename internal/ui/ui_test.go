@@ -41,6 +41,12 @@ type fakePVE struct {
 	volumesErr    error
 	contentsAsked []string // node and storage of each question
 
+	tasks    []proxmox.Task
+	tasksErr error
+	taskLog  []string
+	logErr   error
+	logAsked []string // node and task of each question
+
 	samples  []proxmox.Sample
 	usageErr error
 	asked    []string // what NodeUsage and GuestUsage were asked for
@@ -74,6 +80,13 @@ func (f *fakePVE) Interfaces(context.Context, string) ([]proxmox.Interface, erro
 func (f *fakePVE) StorageContent(_ context.Context, node, storage, content string) ([]proxmox.Volume, error) {
 	f.contentsAsked = append(f.contentsAsked, node+" "+storage+content)
 	return f.volumes, f.volumesErr
+}
+
+func (f *fakePVE) Tasks(context.Context) ([]proxmox.Task, error) { return f.tasks, f.tasksErr }
+
+func (f *fakePVE) TaskLog(_ context.Context, node, upid string, _ int) ([]string, error) {
+	f.logAsked = append(f.logAsked, node+" "+upid)
+	return f.taskLog, f.logErr
 }
 
 func (f *fakePVE) NodeUsage(_ context.Context, node, timeframe string) ([]proxmox.Sample, error) {
