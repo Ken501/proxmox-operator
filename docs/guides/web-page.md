@@ -27,6 +27,9 @@ and "failing" when its own check (SMART) says so. A worn SSD can still work for 
 the node to see its network interfaces; one that should be up but is down is shown with the node's problems. The page
 asks for these every 10 minutes at most. This needs `Sys.Audit` on the node.
 
+When Proxmox HA manages VMs or containers, or replication jobs copy their disks to another node, these are there with
+their state and what is wrong. This needs `Sys.Audit` on `/`.
+
 "Backups" shows each backup job of Proxmox with its last and next run. Select one whose last run failed to see which
 guest and why. Below are the guests that no job covers; the operator's own VMs aren't among them, because it replaces
 them instead. This needs `Sys.Audit` on `/`.

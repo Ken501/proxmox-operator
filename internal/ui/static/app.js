@@ -270,6 +270,7 @@ function draw() {
   const focused = document.activeElement && document.activeElement.dataset.key;
   drawOperator();
   drawCeph();
+  drawAvailability();
   drawBackups();
   drawTasks();
   $("cluster").textContent = map.cluster.name ? `Proxmox cluster ${map.cluster.name}` : "Proxmox cluster";
@@ -283,7 +284,8 @@ function draw() {
     count([...map.nodes, ...guests, ...map.nodes.flatMap((n) => [...n.storages, ...hardwareOf(n)]), ...map.shared,
       ...(operator ? [// A pool counts only when it is more than the trouble of its VMs.
         ...operator.pools.flatMap((p) => (p.vms.some(isProblem) ? p.vms : [p])), ...operator.hostConfigs] : []),
-      ...(ceph ? (ceph.osds.some(isProblem) ? ceph.osds : [ceph]) : []), ...(backups ? backups.jobs : [])].filter(isProblem), "problem", "problems"),
+      ...(ceph ? (ceph.osds.some(isProblem) ? ceph.osds : [ceph]) : []), ...(backups ? backups.jobs : []), ...(availability ? [...availability.nodes, ...availability.replications,
+        ...availability.guests.filter((g) => !(guestOf(g.guest) && isProblem(guestOf(g.guest))))] : [])].filter(isProblem), "problem", "problems"),
   ].join(" · ") + (quorum[map.cluster.state] || "");
   // Nodes that have nothing to show step back while someone filters.
   const nodes = map.nodes.filter((n) => !filtering() || n.guests.some(wanted) ||
@@ -341,6 +343,56 @@ function operatorDetails({ pool, config, host }) {
       ...(o.events.length ? [] : [el("p", { class: "empty" }, "No recent events. Kubernetes keeps them for an hour.")]),
     ],
   };
+}
+
+let availability = null; // null when the token may not read it
+const HA = (g) => ({ [g.state]: g.is });
+const REPLICATION = { healthy: "last run worked", failed: "last run failed", busy: "running", stopped: "turned off", unknown: "never ran" };
+
+function drawAvailability() {
+  let { guests = [], nodes = [], replications = [], missing = "" } = availability || {};
+  if (filtering()) {
+    const wantedGuest = (id, ...text) => matches([guestName(id), id, ...text]) && (!$("mine").checked || (guestOf(id) && guestOf(id).operator));
+    guests = guests.filter((g) => wantedGuest(g.guest, "high availability", g.node, g.group, g.comment) && (!$("problems").checked || isProblem(g)));
+    replications = replications.filter((r) => wantedGuest(r.guest, "replication", r.from, r.to, r.comment) && (!$("problems").checked || isProblem(r)));
+    nodes = nodes.filter((n) => matches(["high availability", n.name]) && !$("mine").checked && (!$("problems").checked || isProblem(n)));
+    missing = "";
+  }
+  $("availability").hidden = ![guests, nodes, replications].some((l) => l.length) && !missing && !$("availability-notice").textContent;
+  const tiles = (title, items) => (items.length ? [el("h3", null, title), el("div", { class: "tiles" }, ...items)] : []);
+  $("availability").querySelector(".node").replaceChildren(
+    ...tiles("Kept running by Proxmox HA", guests.map((g) => tile(`ha/${g.guest}`, guestName(g.guest), `on ${g.node || "no node"}${g.group ? ` · group ${g.group}` : ""}`, state(g, HA(g))))),
+    ...tiles("Nodes whose HA service needs attention", nodes.map((n) => tile(`hanode/${n.name}`, n.name, n.reason, state(n, { busy: "maintenance" })))),
+    ...tiles("Replication", replications.map((r) => tile(`replication/${r.id}`, guestName(r.guest), `${r.from} to ${r.to}`, state(r, REPLICATION)))),
+    ...(missing ? [el("p", { class: "empty" }, `? ${missing}`)] : []));
+}
+
+function availabilityDetails(key) {
+  if (!availability) return null;
+  const named = (id) => `${guestName(id)}${guestOf(id) ? ` (${id})` : ""}`;
+  const g = availability.guests.find((x) => `ha/${x.guest}` === key);
+  if (g) return { title: guestName(g.guest), more: [], rows: [["Kind", "Kept running by Proxmox HA"], ["Guest", named(g.guest)], ["State", state(g, HA(g))], ["Wanted", g.wanted], ["Why", g.reason], ["Node", g.node], ["Group", g.group], ["Comment", g.comment]] };
+  const n = availability.nodes.find((x) => `hanode/${x.name}` === key);
+  if (n) return { title: n.name, more: [], rows: [["Kind", "Proxmox node"], ["State", state(n, { busy: "maintenance" })], ["Why", n.reason]] };
+  const r = availability.replications.find((x) => `replication/${x.id}` === key);
+  return r ? { title: guestName(r.guest), more: [], rows: [["Kind", `Replication job ${r.id}`], ["Guest", named(r.guest)], ["State", state(r, REPLICATION)], ["Why", r.reason], ["From", r.from], ["To", r.to], ["When", r.schedule],
+    ["Last copy", r.last ? `${new Date(r.last * 1000).toLocaleString()}, ${ago(r.last * 1000)}` : "none yet"], ["Next run", r.next && new Date(r.next * 1000).toLocaleString()], ["Comment", r.comment]] } : null;
+}
+
+let availabilityAt = 0;
+async function refreshAvailability() {
+  availabilityAt = Date.now();
+  let problem = "";
+  try {
+    const res = await fetch("api/availability", { cache: "no-store", signal: AbortSignal.timeout(30000) });
+    if (res.ok) availability = await res.json();
+    else if (availability && res.status !== 401) problem = "This can't be read at the moment. It is what was last known.";
+  } catch {
+    if (availability) problem = "This isn't answered at the moment. It is what was last known.";
+  }
+  const used = availability && [availability.guests, availability.nodes, availability.replications].some((l) => l.length);
+  notice("availability-notice", used ? problem : "");
+  draw();
 }
 
 let backups = null; // null when the token may not read them
@@ -528,6 +580,8 @@ function fill() {
   }
   const ofCeph = cephDetails(open);
   if (ofCeph) { put(ofCeph); return; }
+  const ofAvailability = availabilityDetails(open);
+  if (ofAvailability) { put(ofAvailability); return; }
   const ofBackups = backupDetails(open);
   if (ofBackups) { put(ofBackups); return; }
   const ofHardware = hardwareDetails(open);
@@ -714,6 +768,7 @@ async function loop() {
   if (!document.hidden && Date.now() - cephAt >= 30000) refreshCeph(); // it may take long, so nothing waits for it
   if (!document.hidden && Date.now() - hardwareAt >= 60000) refreshHardware();
   if (!document.hidden && Date.now() - tasksAt >= 9000) refreshTasks();
+  if (!document.hidden && Date.now() - availabilityAt >= 14000) refreshAvailability();
   if (!document.hidden && Date.now() - backupsAt >= 60000) refreshBackups();
   if (!document.hidden) await refresh();
   setTimeout(loop, 5000);

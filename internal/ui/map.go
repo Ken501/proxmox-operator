@@ -107,6 +107,8 @@ type Reader interface {
 	BackupJobs(ctx context.Context) ([]proxmox.BackupJob, error)
 	NotBackedUp(ctx context.Context) ([]proxmox.GuestRef, error)
 	BackupTasks(ctx context.Context, node string, limit int) ([]proxmox.Task, error)
+	HAStatus(ctx context.Context) ([]proxmox.HAEntry, error)
+	ReplicationJobs(ctx context.Context, node string) ([]proxmox.ReplicationJob, error)
 	NodeUsage(ctx context.Context, node, timeframe string) ([]proxmox.Sample, error)
 	GuestUsage(ctx context.Context, node, typ string, vmid int64, timeframe string) ([]proxmox.Sample, error)
 }
