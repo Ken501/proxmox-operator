@@ -41,8 +41,12 @@ type fakePVE struct {
 	volumesErr    error
 	contentsAsked []string // node and storage of each question
 
-	tasks    []proxmox.Task
-	tasksErr error
+	tasks           []proxmox.Task
+	tasksErr        error
+	ha              []proxmox.HAEntry
+	haErr           error
+	replications    map[string][]proxmox.ReplicationJob // by node
+	replicationsErr error
 	// Backups.
 	jobs        []proxmox.BackupJob
 	jobsErr     error
@@ -90,6 +94,12 @@ func (f *fakePVE) StorageContent(_ context.Context, node, storage, content strin
 }
 
 func (f *fakePVE) Tasks(context.Context) ([]proxmox.Task, error) { return f.tasks, f.tasksErr }
+
+func (f *fakePVE) HAStatus(context.Context) ([]proxmox.HAEntry, error) { return f.ha, f.haErr }
+
+func (f *fakePVE) ReplicationJobs(_ context.Context, node string) ([]proxmox.ReplicationJob, error) {
+	return f.replications[node], f.replicationsErr
+}
 
 func (f *fakePVE) BackupJobs(context.Context) ([]proxmox.BackupJob, error) { return f.jobs, f.jobsErr }
 
