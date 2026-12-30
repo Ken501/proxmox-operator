@@ -23,6 +23,13 @@
             that: ansible_facts['os_family'] in ['Debian', 'RedHat']
             fail_msg: installPackages supports Debian, Ubuntu and the Red Hat family; set it to false and install containerd, kubeadm and kubelet with a playbook
 
+        # Not every swap area is in /etc/fstab: systemd also makes units for compressed memory (zram) and
+        # for partitions that it finds. It would start them again after a reboot, or even before
+        - name: Keep systemd from turning swap on
+          ansible.builtin.systemd_service:
+            name: swap.target
+            masked: true
+
         - name: Turn swap off
           ansible.builtin.command: swapoff -a
           changed_when: false

@@ -429,7 +429,7 @@ With `kubeadmJoin`, for each run the operator:
    which kubeadm creates. The hosts must reach that address;
 2. creates a bootstrap token in `kube-system`, valid for `timeout` plus five minutes, and
    deletes it when the run ends;
-3. with `installPackages`, turns swap off, loads the kernel modules, sets the sysctls,
+3. with `installPackages`, turns swap off for good (in `/etc/fstab`, and systemd's `swap.target`), loads the kernel modules, sets the sysctls,
    and installs containerd and the cluster's minor version of kubeadm and kubelet from
    `pkgs.k8s.io` or [your mirror](#kubernetespackages);
 4. runs `kubeadm join`, pinning the cluster's CA. A host that has
