@@ -62,6 +62,8 @@ type notification struct {
 // Notifier sends notifications to a webhook, in the background: a slow or broken webhook
 // never holds up the operator.
 type Notifier struct {
+	// Name tells webhooks apart in the log.
+	Name string
 	// Observe, when set, is told what became of n notifications.
 	Observe func(result string, n int)
 
@@ -152,7 +154,7 @@ func (n *Notifier) deliver(ctx context.Context, batch []notification) {
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 	}
-	log := ctrl.Log.WithName("notifications")
+	log := ctrl.Log.WithName("notifications").WithValues("webhook", n.Name)
 	wait := n.retry
 	for try := 1; ; try++ {
 		after, again, err := n.post(ctx, batch)

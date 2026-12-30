@@ -173,6 +173,35 @@ func TestPodMeetsRestrictedPodSecurity(t *testing.T) {
 			},
 		},
 		{
+			name: "several webhooks",
+			set: []string{"notifications.enabled=true", "notifications.existingSecret=first",
+				"notifications.webhooks[0].name=all", "notifications.webhooks[0].existingSecret=second", "notifications.webhooks[0].events=all",
+				"notifications.webhooks[1].name=own", "notifications.webhooks[1].existingSecret=third", "notifications.webhooks[1].type=json"},
+			check: func(t *testing.T, spec corev1.PodSpec) {
+				c := spec.Containers[0]
+				if !slices.Contains(c.Args, "--own-secrets=proxmox-credentials,first,second,third") ||
+					!slices.Contains(c.Args, `--notifications-webhooks=[{"events":"all","name":"all"},{"name":"own","type":"json"}]`) {
+					t.Errorf("args = %v", c.Args)
+				}
+				for name, secret := range map[string]string{"NOTIFICATIONS_WEBHOOK_URL": "first", "NOTIFICATIONS_WEBHOOK_URL_0": "second", "NOTIFICATIONS_WEBHOOK_URL_1": "third"} {
+					if !slices.ContainsFunc(c.Env, func(e corev1.EnvVar) bool {
+						return e.Name == name && e.ValueFrom != nil && e.ValueFrom.SecretKeyRef.Name == secret
+					}) {
+						t.Errorf("%s isn't from %s: %+v", name, secret, c.Env)
+					}
+				}
+			},
+		},
+		{
+			name: "only a list of webhooks",
+			set:  []string{"notifications.enabled=true", "notifications.webhooks[0].name=all", "notifications.webhooks[0].existingSecret=second"},
+			check: func(t *testing.T, spec corev1.PodSpec) {
+				if slices.ContainsFunc(spec.Containers[0].Env, func(e corev1.EnvVar) bool { return e.Name == "NOTIFICATIONS_WEBHOOK_URL" }) {
+					t.Errorf("env = %+v", spec.Containers[0].Env)
+				}
+			},
+		},
+		{
 			name: "looking for Kubernetes versions",
 			set:  []string{"kubernetesVersions.check=true", "kubernetesVersions.interval=12h"},
 			check: func(t *testing.T, spec corev1.PodSpec) {

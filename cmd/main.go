@@ -35,7 +35,6 @@ import (
 	pvekitv1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/controller"
 	"github.com/Ken501/proxmox-operator/internal/kubeversions"
-	"github.com/Ken501/proxmox-operator/internal/notify"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
 
@@ -67,6 +66,7 @@ func main() {
 		notifyType     string
 		notifyEvents   string
 		notifyFormat   string
+		notifyMore     string
 		ownSecrets     string
 		checkVersions  time.Duration
 	)
@@ -95,6 +95,7 @@ func main() {
 	flag.StringVar(&notifyType, "notifications-type", "discord", "Service of the webhook in $NOTIFICATIONS_WEBHOOK_URL: notifier.")
 	flag.StringVar(&notifyEvents, "notifications-events", "failures", "Which events go to the webhook: failures or all.")
 	flag.StringVar(&notifyFormat, "notifications-format", "{}", "How the notifications look: a JSON object with username, avatarURL, content, title and message.")
+	flag.StringVar(&notifyMore, "notifications-webhooks", "[]", "More webhooks: a JSON list of objects with name, type, events and format. The URL of the first is in $NOTIFICATIONS_WEBHOOK_URL_0, and so on.")
 	// The errors name what failed; a stack trace of the framework adds nothing. The flag
 	// --zap-stacktrace-level brings it back.
 	opts := zap.Options{
@@ -186,31 +187,27 @@ func main() {
 	}
 
 	var recorder events.EventRecorder = mgr.GetEventRecorder("proxmox-operator")
-	if webhook := os.Getenv("NOTIFICATIONS_WEBHOOK_URL"); webhook != "" {
-		if notifyEvents != "failures" && notifyEvents != "all" {
-			log.Error(nil, "invalid --notifications-events: use failures or all", "value", notifyEvents)
+	hooks, err := webhooks(notifyType, notifyEvents, notifyFormat, notifyMore, os.Getenv)
+	if err != nil {
+		log.Error(err, "invalid settings for notifications")
+		os.Exit(1)
+	}
+	for _, h := range hooks {
+		// Notifications are an extra: without them, the operator still does its work.
+		notifier, err := h.notifier()
+		if notifier == nil {
+			log.Error(err, "not sending notifications to a webhook", "webhook", h.Name)
+			continue
+		}
+		if err != nil {
+			log.Error(err, "invalid format for notifications; the messages keep the default look", "webhook", h.Name)
+		}
+		recorder = notifier.Recorder(recorder, scheme, h.Events == "all")
+		if err := mgr.Add(notifier); err != nil {
+			log.Error(err, "unable to set up the notifications")
 			os.Exit(1)
 		}
-		// Notifications are an extra: without them, the operator still does its work.
-		if notifier, err := notify.New(notifyType, webhook); err != nil {
-			log.Error(err, "not sending notifications")
-		} else {
-			var format notify.Format
-			err := yaml.UnmarshalStrict([]byte(notifyFormat), &format)
-			if err == nil {
-				err = notifier.SetFormat(format)
-			}
-			if err != nil {
-				log.Error(err, "invalid --notifications-format; the messages keep the default look")
-			}
-			notifier.Observe = controller.ObserveNotifications
-			recorder = notifier.Recorder(recorder, scheme, notifyEvents == "all")
-			if err := mgr.Add(notifier); err != nil {
-				log.Error(err, "unable to set up the notifications")
-				os.Exit(1)
-			}
-			log.Info("sending notifications", "type", notifyType, "events", notifyEvents)
-		}
+		log.Info("sending notifications", "webhook", h.Name, "type", h.Type, "events", h.Events)
 	}
 
 	if err := (&controller.CloudInitConfigReconciler{
