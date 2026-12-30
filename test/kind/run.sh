@@ -173,6 +173,7 @@ step "Check the results"
 [ "$(docker exec $HOST cat /etc/pvekit-e2e)" = "hello from a Secret" ]
 [ -z "$(k -n kube-system get secrets --field-selector type=bootstrap.kubernetes.io/token -l pvekit.dev/hostconfig -o name)" ]
 docker exec $HOST test ! -e /etc/kubernetes/pvekit-join.json
+[ "$(docker exec $HOST systemctl is-enabled swap.target)" = masked ]
 docker exec $HOST grep -q '^resolvConf: /run/systemd/resolve/resolv.conf$' /var/lib/kubelet/config.yaml
 docker exec $HOST test ! -e /run/systemd/resolve/resolv.conf
 [ "$(docker exec $HOST grep -o -- '--resolv-conf=[^ "]*' /var/lib/kubelet/kubeadm-flags.env)" = --resolv-conf=/etc/resolv.conf ]
