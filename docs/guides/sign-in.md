@@ -15,9 +15,10 @@ When `dex.enabled` is off, nothing of it is deployed. You can offer several ways
 
 Signing in says who someone is. Whether they may see the page depends on their **groups**: they need to be in one of
 `ui.signIn.allowedGroups`. Everyone else is refused, also with the right password. What a group is called depends on
-the service; each section below says it.
+the service; each section below says it. Members of `ui.actions.groups` may see the page too, and
+[take actions](web-page.md#let-people-take-actions) on it.
 
-Groups are read when someone signs in. A session lasts 8 hours, so a person who leaves a group can keep looking until
+Groups are read when someone signs in. A session lasts 8 hours, so a person who leaves a group keeps their access until
 then. To end all sessions at once, restart the page:
 
 ```bash

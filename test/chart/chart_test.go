@@ -19,10 +19,14 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
-var clientset *kubernetes.Clientset
+var (
+	clientset *kubernetes.Clientset
+	config    *rest.Config
+)
 
 func TestMain(m *testing.M) {
 	if os.Getenv("KUBEBUILDER_ASSETS") == "" {
@@ -33,14 +37,14 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "helm is not installed; skipping the chart tests")
 		os.Exit(0)
 	}
-	env := &envtest.Environment{}
+	env := &envtest.Environment{CRDDirectoryPaths: []string{"../../charts/proxmox-operator/crds"}, ErrorIfCRDPathMissing: true}
 	env.ControlPlane.GetAPIServer().Configure().Set("advertise-address", "127.0.0.1")
 	cfg, err := env.Start()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "starting the test API server:", err)
 		os.Exit(1)
 	}
-	clientset = kubernetes.NewForConfigOrDie(cfg)
+	clientset, config = kubernetes.NewForConfigOrDie(cfg), cfg
 	code := m.Run()
 	_ = env.Stop()
 	os.Exit(code)

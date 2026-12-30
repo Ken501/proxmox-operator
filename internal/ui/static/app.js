@@ -317,7 +317,7 @@ function vmRows(v, pool) {
   const n = v.node;
   return [
     ["VMNodePool", pool.name], ["Phase", v.phase], [v.state === "healthy" || v.state === "busy" ? "Message" : "Problem", v.reason && el("span", { class: v.state }, `${STATES[v.state][0]} ${v.reason}`)], ["Addresses", (v.addresses || []).join(", ")],
-    ["Created", v.created && ago(v.created)], ["Outdated", (v.outdated || []).join(", ")],
+    ["Created", v.created && ago(v.created)], ["Outdated", (v.outdated || []).join(", ")], ["To be replaced", v.named && "yes, someone asked for it"],
     ["Kubernetes node", n && `${n.name}, ${n.ready ? "Ready" : `not Ready: ${n.reason}`}${n.cordoned ? ", cordoned" : ""}, ${n.version}`],
     ...v.hosts.map((h) => [`HostConfig ${h.config}`, hostText(h)]),
   ];
@@ -728,7 +728,7 @@ function fill() {
   const ofHardware = hardwareDetails(open);
   if (ofHardware) { put(ofHardware); return; }
   const ours = findOperator(open);
-  if (ours && !ours.vm) { put(operatorDetails(ours)); return; }
+  if (ours && !ours.vm) { put({ ...operatorDetails(ours), actions: actionsFor(ours) }); return; }
   const n = map.nodes.find((x) => `node/${x.name}` === open);
   if (n) {
     const missing = hardware[n.name] && hardware[n.name].missing;
@@ -753,10 +753,73 @@ function fill() {
   if (ours) rows.push(...vmRows(ours.vm, ours.of));
   if (s && !g) readContents(open, node && node.name, s.name);
   if (g) readFirewall(open, { guest: g.id });
-  put({ title: (g || s || ours.vm).name || open, rows, more: s && !g ? contents.shown : g ? ofFirewall.shown : [], usageOf: g && g.kind !== "template" ? `guest/${g.id}` : null });
+  put({ title: (g || s || ours.vm).name || open, rows, more: s && !g ? contents.shown : g ? ofFirewall.shown : [], usageOf: g && g.kind !== "template" ? `guest/${g.id}` : null, actions: actionsFor(ours) });
 }
 
-function put({ title, rows, more, usageOf }) {
+// What someone who may act can do with a VM of a pool, or a HostConfig.
+function actionsFor(ours) {
+  if (!mayAct || !ours) return [];
+  const { vm: v, of: pool, config: c } = ours;
+  if (v && v.phase !== "Deleting") {
+    const about = { name: pool.name, vm: v.name };
+    return v.named ? [{
+      label: "Don't replace it", ask: `Keep ${v.name}? If its replacement has begun, the operator stops it. A new VM that is already there may stay or go, as the VMNodePool's settings say.`,
+      yes: "Keep it", done: "The operator keeps it.", body: { action: "keep", ...about },
+    }] : [{
+      label: "Replace…", ask: `Replace ${v.name}? The operator creates a new VM first. Then it moves the pods off this one and deletes it with its disks.`,
+      yes: "Replace it", done: "The operator replaces it. The conditions of the VMNodePool say how far it is.", body: { action: "replace", ...about },
+    }];
+  }
+  if (c) {
+    return [{
+      label: "Run again…", ask: `Run ${c.name} again on all its ${c.hosts.length} hosts? Its playbooks can restart services there.`,
+      yes: "Run it again", done: "The operator runs it again.", body: { action: "rerun", name: c.name },
+    }];
+  }
+  return [];
+}
+
+let mayAct = false;
+let asking = null; // the action that waits for a yes, or is being done
+let shownActions = "";
+
+function drawActions(actions) {
+  if (asking && !asking.busy && !actions.some((a) => a.label === asking.label)) asking = null; // it became pointless
+  const now = JSON.stringify([open, asking, actions]);
+  if (now === shownActions) return; // the buttons stay as they are, with the focus on them
+  shownActions = now;
+  $("act").hidden = !asking && !actions.length;
+  const choose = (a) => { asking = a; notice("done", ""); drawActions(actions); const first = $("act").querySelector("button"); if (first) first.focus(); };
+  if (!asking) {
+    $("act").replaceChildren(el("div", null, ...actions.map((a) => el("button", { type: "button", onclick: () => choose({ ...a }) }, a.label))));
+    return;
+  }
+  const off = asking.busy ? "" : null;
+  $("act").replaceChildren(el("p", null, asking.ask), el("div", null,
+    el("button", { type: "button", disabled: off, onclick: () => choose(null) }, "Cancel"),
+    el("button", { type: "button", disabled: off, onclick: act }, asking.busy ? "Asking the operator…" : asking.yes)));
+}
+
+async function act() {
+  const a = asking, key = open;
+  a.busy = true;
+  fill();
+  let text = a.done;
+  try {
+    const res = await fetch("api/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(a.body), signal: AbortSignal.timeout(30000) });
+    if (res.status === 401) { location.reload(); return; }
+    if (!res.ok) text = `▲ It wasn't done: ${(await res.text()).trim()}.`;
+  } catch {
+    text = "▲ The web page's server didn't answer, so it may or may not have been done.";
+  }
+  if (asking === a) asking = null;
+  if (open === key) notice("done", text);
+  await refresh();
+  if (open === key) fill();
+}
+
+function put({ title, rows, more, usageOf, actions = [] }) {
+  drawActions(actions);
   $("usage").hidden = !usageOf;
   if (usageOf) readUsage(usageOf);
   $("details-title").textContent = title;
@@ -768,6 +831,8 @@ function put({ title, rows, more, usageOf }) {
 
 function show(key) {
   open = key;
+  asking = null;
+  notice("done", "");
   usage = { item: null };
   fill();
   $("details").showModal();
@@ -893,6 +958,7 @@ async function refresh() {
     if (!res.ok) throw new Error(`${res.status}`);
     const a = await res.json();
     $("signout").hidden = !a.signIn;
+    mayAct = a.mayAct;
     if (a.operator) operator = a.operator;
     notice("operator-notice", a.operatorError ? `${a.operatorError}. ${operator ? "The operator's part shows the last known state." : ""}`.trim() : "");
     if (a.map) {

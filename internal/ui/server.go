@@ -26,8 +26,10 @@ type Server struct {
 	pool string
 	// kube is nil when the page doesn't show the operator's resources.
 	kube Lister
-	log  logr.Logger
-	now  func() time.Time
+	// writer is nil when nobody may change anything.
+	writer Writer
+	log    logr.Logger
+	now    func() time.Time
 	// signIn is nil when the page has no sign-in and only listens on this computer.
 	signIn *SignIn
 
@@ -58,6 +60,8 @@ type answer struct {
 	OperatorError string    `json:"operatorError,omitempty"`
 	// SignIn tells the page to offer signing out.
 	SignIn bool `json:"signIn"`
+	// MayAct tells it to offer this visitor the actions.
+	MayAct bool `json:"mayAct"`
 }
 
 // NewServer returns a server for the cluster that pve reads. pool is the operator's
@@ -86,6 +90,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/availability", s.serveAvailability)
 	mux.HandleFunc("GET /api/firewall", s.serveFirewall)
 	mux.HandleFunc("GET /api/sdn", s.serveSDN)
+	if s.writer != nil {
+		mux.HandleFunc("POST /api/actions", s.serveAction)
+	}
 	if s.signIn == nil {
 		return onlyLocal(secure(mux))
 	}
@@ -99,6 +106,7 @@ func (s *Server) serveMap(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	a := s.current(r.Context())
 	a.SignIn = s.signIn != nil
+	a.MayAct = s.writer != nil && visitorOf(r).mayAct
 	if err := json.NewEncoder(w).Encode(a); err != nil {
 		s.log.V(1).Info("the page's connection was lost", "cause", err.Error())
 	}

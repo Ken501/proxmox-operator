@@ -239,6 +239,13 @@ VMNodePools, HostConfigs, nodes, and the events in the namespace `default`; with
 no Kubernetes token at all. It passes on names, states, addresses, conditions and events, but no `spec`. Its code only reads from Proxmox, but what the token may do is up to you: give it a role that
 only reads. The page loads nothing from other servers.
 
+With `ui.actions.groups`, people in these groups can have VMs of VMNodePools replaced and HostConfigs run again. The pod
+may then patch VMNodePools and HostConfigs, and create events in the namespace `default`. Since whoever may change a
+HostConfig is root on its hosts, the chart also creates a ValidatingAdmissionPolicy: whatever happens to the pod, the
+API server only lets it set the annotations `pvekit.dev/replace` and `pvekit.dev/rerun`. Someone who takes over the
+pod can still replace your VMs one after another and run your playbooks again. Requests from other websites are refused,
+and each action is logged with the name and the provider's ID of who asked.
+
 ## Cloud-init data
 
 `userData` is stored in the CloudInitConfig and in each VM's ISO on Proxmox, both
