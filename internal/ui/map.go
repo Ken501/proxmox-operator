@@ -104,6 +104,9 @@ type Reader interface {
 	StorageContent(ctx context.Context, node, storage, content string) ([]proxmox.Volume, error)
 	Tasks(ctx context.Context) ([]proxmox.Task, error)
 	TaskLog(ctx context.Context, node, upid string, limit int) ([]string, error)
+	BackupJobs(ctx context.Context) ([]proxmox.BackupJob, error)
+	NotBackedUp(ctx context.Context) ([]proxmox.GuestRef, error)
+	BackupTasks(ctx context.Context, node string, limit int) ([]proxmox.Task, error)
 	NodeUsage(ctx context.Context, node, timeframe string) ([]proxmox.Sample, error)
 	GuestUsage(ctx context.Context, node, typ string, vmid int64, timeframe string) ([]proxmox.Sample, error)
 }

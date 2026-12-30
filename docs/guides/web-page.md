@@ -27,6 +27,10 @@ and "failing" when its own check (SMART) says so. A worn SSD can still work for 
 the node to see its network interfaces; one that should be up but is down is shown with the node's problems. The page
 asks for these every 10 minutes at most. This needs `Sys.Audit` on the node.
 
+"Backups" shows each backup job of Proxmox with its last and next run. Select one whose last run failed to see which
+guest and why. Below are the guests that no job covers; the operator's own VMs aren't among them, because it replaces
+them instead. This needs `Sys.Audit` on `/`.
+
 At the bottom are the latest tasks of the cluster: what runs now, and how the past ones ended. Select one to read its
 log. A past task that failed doesn't count in the number of problems, but "Only problems" shows it. This needs
 `Sys.Audit` on `/`; without it, Proxmox lists no tasks.
