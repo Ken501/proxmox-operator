@@ -100,7 +100,7 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | Labels, annotations and a role on the VMs' Kubernetes nodes | Done |
 | Pausing a resource with an annotation | Done |
 | Metrics, alerts and a Grafana dashboard | Done |
-| Notifications through a webhook, in Discord | Done |
+| Notifications through a webhook, in Discord, Slack or as plain JSON | Done |
 | Signed images and charts, with an SBOM and provenance for the image | Done |
 | High availability: two replicas by default, one active | Done |
 

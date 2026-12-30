@@ -129,12 +129,14 @@ counts twice. For the logs, any Alloy setup that collects pod logs works; see [L
 
 ### Notifications
 
-The operator can send its events to a chat channel through a webhook. Discord is the only
-service for now (`notifications.type`). To set it up:
+The operator can send its events to a channel in Discord or Slack, or as [plain JSON](#plain-json) to a
+program of yours, through a webhook. To set it up:
 
-1. In Discord, open the channel's settings, then **Integrations → Webhooks**, create a
-   webhook and copy its URL. Whoever has the URL can post in the channel, so treat it as a
+1. Create a webhook and copy its URL. Whoever has the URL can post in the channel, so treat it as a
    password.
+   - **Discord:** open the channel's settings, then **Integrations → Webhooks**.
+   - **Slack:** create an [app](https://api.slack.com/apps) in your workspace, turn on **Incoming Webhooks** in
+     it, and add a webhook for the channel.
 2. Put it in a Secret in the operator's namespace. This reads it from the prompt, so that it
    doesn't end up in your shell's history:
 
@@ -148,7 +150,7 @@ service for now (`notifications.type`). To set it up:
    ```yaml
    notifications:
      enabled: true
-     type: discord
+     type: discord   # or slack, or json
      existingSecret: notifications
      events: failures
    ```
@@ -159,19 +161,48 @@ service for now (`notifications.type`). To set it up:
   deleted, a node that is drained, and runs that start and succeed.
 
 The messages have the names and addresses of your VMs and Proxmox's error messages, so use a
-channel that only the right people can read. To send them to a thread, add
-`?thread_id=<ID>` to the URL.
+channel that only the right people can read. In Discord, `?thread_id=<ID>` at the end of the URL sends them to a
+thread.
 
-Up to ten events that happen together share a message. The same warning is sent at most once
+Up to ten events that happen together share a message, or up to 50 with `json`. The same warning is sent at most once
 an hour, and an object gets at most five different ones for the same reason in that time. A
 slow or failing webhook never holds up the operator: it tries a message up to four times, then
 logs an error. After a changed Secret, restart the operator:
 `kubectl -n proxmox-operator rollout restart deployment proxmox-operator`.
 
+#### Plain JSON
+
+With `type: json`, the operator posts to any URL that takes JSON, for example a workflow in n8n:
+
+```json
+{
+  "notifications": [
+    {
+      "kind": "VMNodePool",
+      "name": "workers",
+      "reason": "CreateFailed",
+      "warning": true,
+      "time": "2026-01-31T12:00:00Z",
+      "title": "VMNodePool workers: CreateFailed",
+      "message": "what happened"
+    }
+  ]
+}
+```
+
+An answer from 200 to 299 means that the message arrived. With 429 or from 500, the operator tries again. Later
+releases may add fields.
+
+- **Use `https://`.** `http://` works too, but then the network can read the messages and the URL. Only use it for a
+  service in the same cluster.
+- **For a login,** put it in the URL, as in `https://USER:PASSWORD@example.com/hook`. The operator sends it as HTTP
+  basic authentication.
+- **With the chart's NetworkPolicy,** only port 443 is open. Allow another one with `networkPolicy.extraEgress`.
+
 #### Your own format
 
 The messages need no settings: each notification has the object and the reason as its title,
-what happened below it, and is red for warnings and green for normal events. To change that,
+what happened below it, and is marked red for warnings and green for normal events. To change that,
 set any of these:
 
 ```yaml
@@ -187,13 +218,14 @@ notifications:
 ```
 
 - **`username`** and **`avatarURL`** replace the name and picture you gave the webhook in
-  Discord.
-- **`content`** is text above every message. It can mention a role (`<@&ROLE_ID>`) or a person
-  (`<@USER_ID>`), who then gets a notification. Nothing else in a message can mention anyone.
+  Discord. Slack doesn't allow that: there, set them in the app.
+- **`content`** is text above every message. It can mention people, who then get a notification: a role
+  (`<@&ROLE_ID>`) in Discord, a user group (`<!subteam^GROUP_ID>`) in Slack, or a person (`<@USER_ID>`) in both. What the
+  operator reports can't mention anyone.
 - **`title`** and **`message`** are [Go templates](https://pkg.go.dev/text/template), and
-  Discord's Markdown works in `message`. The fields are `.Kind`, `.Name`, `.Reason`,
-  `.Message`, `.Warning` and `.Time`. Titles are cut off after 150 characters and messages
-  after 400.
+  the formatting of Discord or Slack works in `message`. The fields are `.Kind`, `.Name`, `.Reason`,
+  `.Message`, `.Warning` and `.Time`. Long ones are cut off: titles after 150 characters, and
+  messages after 400 in Discord and 1000 in Slack. With `json`, it's 500 and 4000.
 
 With a mistake in a template, the operator logs an error and uses the default format.
 

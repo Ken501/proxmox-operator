@@ -180,7 +180,7 @@ func TestErrorsHideTheURL(t *testing.T) {
 	if want := "https://discord.com/api/webhooks/1/secret-token?thread_id=7&wait=true"; d.url != want {
 		t.Errorf("URL = %s, want %s", d.url, want)
 	}
-	if _, err := New("pigeon", "https://example.com/secret-token"); err == nil || !strings.Contains(err.Error(), "use one of: discord") {
+	if _, err := New("pigeon", "https://example.com/secret-token"); err == nil || !strings.Contains(err.Error(), "use one of: discord, json, slack") {
 		t.Errorf("an unknown type: %v", err)
 	}
 }

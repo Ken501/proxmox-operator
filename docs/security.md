@@ -229,7 +229,7 @@ readable by their administrators: don't put secrets in it.
 ## Notifications
 
 With `notifications.enabled`, the operator sends the names and addresses of
-VMs and Proxmox's error messages to the chat service of your webhook, over HTTPS. That is off by default. The webhook's
+VMs and Proxmox's error messages to the service of your webhook, over HTTPS. Only the type `json` also takes an `http://` address. That is off by default. The webhook's
 URL comes from a Secret and is never logged.
 
 With `kubernetesVersions.check`, the operator downloads the list of Kubernetes packages from

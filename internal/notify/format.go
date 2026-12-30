@@ -9,7 +9,7 @@ import (
 
 // Format is how messages look. Empty fields keep the default.
 type Format struct {
-	// Username and AvatarURL replace the webhook's own name and picture.
+	// Username and AvatarURL replace the webhook's own name and picture, in Discord.
 	Username  string `json:"username,omitempty"`
 	AvatarURL string `json:"avatarURL,omitempty"`
 	// Content is text above the notifications of each message. It may mention people and
@@ -78,5 +78,5 @@ func (f *format) notification(e Event, svc service, more string) (notification, 
 	if err != nil {
 		return notification{}, err
 	}
-	return notification{title: shorten(title, svc.maxTitle), text: shorten(message, svc.maxText) + more, warning: e.Warning, time: e.Time}, nil
+	return notification{title: shorten(title, svc.maxTitle), text: shorten(message, svc.maxText) + more, event: e}, nil
 }

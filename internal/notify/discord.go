@@ -57,8 +57,8 @@ func discordBody(f Format, batch []notification) any {
 		m.AllowedMentions["parse"] = []string{"roles", "users", "everyone"}
 	}
 	for _, n := range batch {
-		e := discordEmbed{Title: n.title, Description: n.text, Color: green, Timestamp: n.time.UTC().Format(time.RFC3339)}
-		if n.warning {
+		e := discordEmbed{Title: n.title, Description: n.text, Color: green, Timestamp: n.event.Time.UTC().Format(time.RFC3339)}
+		if n.event.Warning {
 			e.Color = red
 		}
 		m.Embeds = append(m.Embeds, e)
