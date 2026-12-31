@@ -564,6 +564,23 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	if vms := ours(); options && len(vms) > 0 {
 		note("%s needs maintenance", vms[0].node)
 		annotate(v1alpha1.MaintenanceAnnotation, vms[0].node)
+		next := 102 // 101 is a container
+		for pve.vms[next] != nil {
+			next++
+		}
+		take(fmt.Sprintf("10.0.%d.%d", next/256, next%256))
+		refused := func() bool {
+			return slices.ContainsFunc(getNodePool(t, name).Status.VMs, func(e v1alpha1.VMStatus) bool { return e.TakenAddress != "" })
+		}
+		for i := 0; i < 60 && !refused(); i++ {
+			pve.completeClones()
+			pve.completeTasks("OK")
+			pass()
+		}
+		if !refused() && !scaling {
+			fatal("no VM got the address of the Service")
+		}
+		take("")
 		settle(len(vms))
 	}
 	note("nothing is needed any more")
