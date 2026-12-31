@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -28,5 +29,33 @@ func TestTaskList(t *testing.T) {
 	}
 	if ls, err := c.TaskLog(context.Background(), "pve1", upid, 9); err != nil || !slices.Equal(ls, []string{"first", "TASK OK"}) {
 		t.Errorf("log = %q, %v", ls, err)
+	}
+}
+
+func TestQEMUError(t *testing.T) {
+	long := strings.Repeat("ü", maxReason+1)
+	for name, tt := range map[string]struct{ status, log, want string }{
+		"reason":      {"start failed: QEMU exited with code 1", `[{"t":"kvm: an earlier one"},{"t":"kvm: -device vfio-pci: busy"},{"t":"kvm: warning: more"},{"t":"TASK ERROR: start failed"}]`, "start failed: QEMU exited with code 1: -device vfio-pci: busy"},
+		"none":        {"start failed: QEMU exited with code 1", `[{"t":"kvm: warning: old"},{"t":"TASK ERROR: start failed"}]`, "start failed: QEMU exited with code 1"},
+		"no log":      {"start failed: QEMU exited with code 1", "", "start failed: QEMU exited with code 1"},
+		"long":        {"start failed: QEMU exited with code 1", `[{"t":"kvm: ` + long + `"}]`, "start failed: QEMU exited with code 1: " + long[:2*maxReason] + "…"},
+		"other error": {"no space left", "unasked", "no space left"},
+	} {
+		c, reqs := recordingClient(t, func(r request) (int, string) {
+			switch {
+			case strings.HasSuffix(r.path, "/status"):
+				return 200, `{"data":{"status":"stopped","exitstatus":"` + tt.status + `"}}`
+			case tt.log == "":
+				return 403, `{"data":null}`
+			}
+			return 200, `{"data":` + tt.log + `}`
+		})
+		ts, err := c.TaskStatus(context.Background(), "UPID:pve1:1:1:1:a:1:u:")
+		if got := ts.Err(); err != nil || got == nil || got.Error() != "proxmox task failed: "+tt.want {
+			t.Errorf("%s: %v, %v, want %s", name, got, err, tt.want)
+		}
+		if tt.log == "unasked" && len(*reqs) != 1 {
+			t.Errorf("%s: asked for %+v", name, *reqs)
+		}
 	}
 }
