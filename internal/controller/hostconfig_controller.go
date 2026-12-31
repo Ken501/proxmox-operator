@@ -518,7 +518,7 @@ func (r *HostConfigReconciler) syncHosts(hc *v1alpha1.HostConfig, in *inputs) {
 		if i >= 0 {
 			old := hc.Status.Hosts[i]
 			st.DrainStartedAt = old.DrainStartedAt
-			running := slices.ContainsFunc(runsOf(hc), func(run v1alpha1.HostConfigRun) bool { return slices.Contains(run.Hosts, h.Name) })
+			running := old.State == v1alpha1.HostRunning && inRun(hc, h.Name)
 			sameAddress := old.Address == h.Address
 			// A pool's VM keeps its name for life, so a new DHCP lease changes nothing on
 			// it. A listed host at another address may be another machine.
@@ -545,9 +545,18 @@ func (r *HostConfigReconciler) syncHosts(hc *v1alpha1.HostConfig, in *inputs) {
 				}
 			}
 		}
+		if st.State == v1alpha1.HostPending && st.Message == "" && inRun(hc, h.Name) {
+			st.Message = "waits until an earlier run on it has ended"
+		}
 		hosts = append(hosts, st)
 	}
 	hc.Status.Hosts = hosts
+}
+
+// inRun reports whether a run that goes on includes a host. One that isn't Running was removed
+// meanwhile and is back: it may be another machine now, so the run's result isn't its own.
+func inRun(hc *v1alpha1.HostConfig, host string) bool {
+	return slices.ContainsFunc(runsOf(hc), func(run v1alpha1.HostConfigRun) bool { return slices.Contains(run.Hosts, host) })
 }
 
 func (r *HostConfigReconciler) retryDue(h v1alpha1.HostStatus) bool {
@@ -717,7 +726,7 @@ func (r *HostConfigReconciler) startRun(ctx context.Context, hc *v1alpha1.HostCo
 	run := v1alpha1.HostConfigRun{ConfigHash: in.hash}
 	for i := range hc.Status.Hosts {
 		h := &hc.Status.Hosts[i]
-		if h.State == v1alpha1.HostPending && !in.down[h.Name] && !waitsForTurn(*h) && len(run.Hosts) < maxRunHosts {
+		if h.State == v1alpha1.HostPending && !in.down[h.Name] && !waitsForTurn(*h) && !inRun(hc, h.Name) && len(run.Hosts) < maxRunHosts {
 			h.State = v1alpha1.HostRunning
 			run.Hosts = append(run.Hosts, h.Name)
 		}
@@ -990,7 +999,7 @@ func (r *HostConfigReconciler) follow(ctx context.Context, hc *v1alpha1.HostConf
 	var failed []string
 	for i := range hc.Status.Hosts {
 		h := &hc.Status.Hosts[i]
-		if !slices.Contains(run.Hosts, h.Name) {
+		if h.State != v1alpha1.HostRunning || !slices.Contains(run.Hosts, h.Name) {
 			continue
 		}
 		h.LastRunTime, h.ConfigHash, h.Message = &now, run.ConfigHash, ""
