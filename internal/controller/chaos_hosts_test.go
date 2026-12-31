@@ -60,6 +60,10 @@ func (c flakyClient) Delete(ctx context.Context, obj client.Object, opts ...clie
 	return c.do("delete", obj, func() error { return c.Client.Delete(ctx, obj, opts...) })
 }
 
+func (c flakyClient) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
+	return c.do("update", obj, func() error { return c.Client.Update(ctx, obj, opts...) })
+}
+
 func (c flakyClient) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
 	return c.do("patch", obj, func() error { return c.Client.Patch(ctx, obj, patch, opts...) })
 }
@@ -74,6 +78,14 @@ func (w flakyStatus) Update(ctx context.Context, obj client.Object, opts ...clie
 		return before
 	}
 	return errors.Join(w.SubResourceWriter.Update(ctx, obj, opts...), after)
+}
+
+func (w flakyStatus) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+	before, after := w.fails("status", obj)
+	if before != nil {
+		return before
+	}
+	return errors.Join(w.SubResourceWriter.Patch(ctx, obj, patch, opts...), after)
 }
 
 var chaosText = regexp.MustCompile(`# config-\d+`)

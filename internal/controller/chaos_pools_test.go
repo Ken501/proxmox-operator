@@ -87,7 +87,21 @@ func chaosPools(t *testing.T, seed uint64) {
 			fatal("update: %v", err)
 		}
 	}
-	trouble, badStarts := 0, false
+	trouble, apiTrouble, badStarts := 0, 0, false
+	flaky := flakyClient{k8sClient, func(what string, obj any) (error, error) {
+		if rnd.IntN(100) >= apiTrouble {
+			return nil, nil
+		}
+		err := fmt.Errorf("no answer to %s %T", what, obj)
+		if rnd.IntN(2) == 0 {
+			note("%v", err)
+			return err, nil
+		}
+		note("%v, but it's done", err)
+		return nil, err
+	}}
+	unreliable := func() { r.Client, r.Reader = flaky, flaky }
+	unreliable()
 	pve.before = func(call string) {
 		if !strings.HasPrefix(call, "Resources") && !strings.HasPrefix(call, "VMConfig") && !strings.HasPrefix(call, "Guest") && !strings.HasPrefix(call, "Storages") {
 			note("%.130s", call)
@@ -178,7 +192,7 @@ func chaosPools(t *testing.T, seed uint64) {
 	}
 	for range 60 {
 		name := pools[rnd.IntN(2)]
-		switch rnd.IntN(13) {
+		switch rnd.IntN(15) {
 		case 0, 1:
 			n := int32(rnd.IntN(4))
 			note("scale %s to %d", name, n)
@@ -189,6 +203,7 @@ func chaosPools(t *testing.T, seed uint64) {
 		case 3:
 			note("the operator restarts")
 			r = restart()
+			unreliable()
 			forgive()
 		case 4:
 			known := append(getNodePool(t, pools[0]).Status.VMs, getNodePool(t, pools[1]).Status.VMs...)
@@ -230,6 +245,9 @@ func chaosPools(t *testing.T, seed uint64) {
 		case 10:
 			note("tasks end with an error")
 			pve.completeTasks("something went wrong")
+		case 11, 12:
+			apiTrouble = []int{0, 5, 20, 100}[rnd.IntN(4)]
+			note("%d %% of the calls to the API server fail", apiTrouble)
 		}
 		if rnd.IntN(3) > 0 {
 			pve.completeClones()
@@ -240,7 +258,7 @@ func chaosPools(t *testing.T, seed uint64) {
 		pass()
 	}
 
-	trouble, badStarts, pve.slow = 0, false, false
+	trouble, apiTrouble, badStarts, pve.slow = 0, 0, false, false
 	locked(func() {
 		for i := range pve.nodes {
 			pve.nodes[i].Status = "online"
