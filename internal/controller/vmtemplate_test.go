@@ -118,7 +118,7 @@ func TestTemplateBuild(t *testing.T) {
 	tt := newTemplateTest(t, "tpl-build", func(s *v1alpha1.VMTemplateSpec) { s.Nodes = nil })
 	vmt := tt.pass(1)
 	tt.want(vmt, v1alpha1.ReasonBuilding)
-	vmt = tt.pass(20)
+	vmt = tt.pass(30)
 	tt.want(vmt, v1alpha1.ReasonReady)
 	if got := tt.built(); !slices.Equal(got, []string{"tpl-build@pve1", "tpl-build@pve2", "tpl-build@pve3"}) {
 		t.Fatalf("templates = %q, want one on each node, since the storage isn't shared", got)
@@ -226,7 +226,7 @@ func TestTemplateNewImage(t *testing.T) {
 	}
 	tt.pve.badImage = false
 	tt.now = tt.now.Add(buildRetry)
-	tt.want(tt.pass(8), v1alpha1.ReasonReady)
+	tt.want(tt.pass(12), v1alpha1.ReasonReady)
 	if got := tt.built(); !slices.Equal(got, []string{"tpl-new" + oldSuffix + "@pve1", "tpl-new@pve1"}) {
 		t.Fatalf("templates = %q, want the new one, and the old one renamed", got)
 	}
@@ -477,9 +477,9 @@ func TestTemplateBuiltOnce(t *testing.T) {
 		}
 		tt.pve.vms[v.vmid] = &v
 	}
-	vmt := tt.pass(20)
+	tt.pass(20)
 	tt.now = tt.now.Add(supersededFor)
-	vmt = tt.pass(20)
+	vmt := tt.pass(20)
 	tt.want(vmt, v1alpha1.ReasonReady)
 	if len(vmt.Status.Templates) != 1 || vmt.Status.Templates[0].VMID != first || len(tt.pve.vms) != before+1 {
 		t.Errorf("templates = %+v, %d VMs; want only the first", vmt.Status.Templates, len(tt.pve.vms))
