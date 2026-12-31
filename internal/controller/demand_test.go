@@ -78,7 +78,7 @@ func joinNode(t *testing.T, np *v1alpha1.VMNodePool, e v1alpha1.VMStatus, age ti
 		t.Fatal(err)
 	}
 	node.Status.Allocatable = corev1.ResourceList{
-		corev1.ResourceCPU:    *resource.NewQuantity(int64(np.Spec.VM.Cores), resource.DecimalSI),
+		corev1.ResourceCPU:    *resource.NewQuantity(int64(sizeOf(np, &e).cores), resource.DecimalSI),
 		corev1.ResourceMemory: resource.MustParse("1900Mi"), corev1.ResourcePods: resource.MustParse("110"),
 	}
 	node.Status.Capacity = node.Status.Allocatable
