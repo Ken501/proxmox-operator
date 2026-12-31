@@ -208,8 +208,10 @@ func (p *templatePass) observe(ctx context.Context) error {
 		if res.Type == "qemu" && res.Pool == p.Pool && !res.IsTemplate() {
 			p.vms = append(p.vms, res)
 		}
-		if res.Type != "qemu" || res.Pool != p.Pool || !slices.Contains(tagsOf(res.Tags), templateTag) {
-			if res.IsTemplate() && res.Name == p.vmt.Name {
+		// It only has the tag a moment after it was made. Until then its name tells.
+		named, tagged := res.Name == p.vmt.Name, slices.Contains(tagsOf(res.Tags), templateTag)
+		if res.Type != "qemu" || res.Pool != p.Pool || !named && !tagged {
+			if res.IsTemplate() && named {
 				p.taken = vmid
 			}
 			continue
@@ -226,6 +228,9 @@ func (p *templatePass) observe(ctx context.Context) error {
 		}
 		values := descriptionValues(cfg["description"])
 		if values[descCluster] != p.ClusterID || values[descVMTemplate] != p.vmt.Name {
+			if res.IsTemplate() && !tagged {
+				p.taken = vmid
+			}
 			continue
 		}
 		p.owned[vmid] = ownedTemplate{res: res, cfg: cfg}
@@ -411,6 +416,14 @@ func (p *templatePass) step(ctx context.Context, t *v1alpha1.BuiltTemplate) erro
 		case there && vm.cfg["scsi0"] == "":
 			p.fail(ctx, t, "the VM has no disk: the import didn't finish")
 			return nil
+		case there && !slices.Contains(tagsOf(vm.cfg["tags"]), templateTag):
+			// Not earlier: while it creates a VM, Proxmox VE 9 looks for the right to set tags
+			// on the VM, not on the pool that the VM will be in.
+			since := t.Since
+			upid, err := p.Proxmox.UpdateVMConfig(ctx, t.Node, int(t.VMID), url.Values{"tags": {templateTag}})
+			err = p.started(ctx, t, "tagging the VM", upid, err)
+			t.Since = since
+			return err
 		case there && t.Preparation != "":
 			p.enter(t, v1alpha1.TemplatePhasePreparing, "")
 			return p.prepare(ctx, t, vm, there)
@@ -515,7 +528,7 @@ func (p *templatePass) importImage(ctx context.Context, t *v1alpha1.BuiltTemplat
 		prepared = descPreparation + ": " + t.Preparation + "\n"
 	}
 	upid, err := p.Proxmox.CreateVMFromImage(ctx, t.Node, proxmox.ImageOptions{
-		VMID: vmid, Name: p.vmt.Name, Pool: p.Pool, Tags: templateTag,
+		VMID: vmid, Name: p.vmt.Name, Pool: p.Pool,
 		Description: fmt.Sprintf("Managed by proxmox-operator. Don't edit or delete this template by hand: change or delete the VMTemplate.\n\n%s: %s\n%s: %s\n%s: %s\n%s",
 			descCluster, p.ClusterID, descVMTemplate, p.vmt.Name, descImage, t.Checksum, prepared),
 		Storage: p.vmt.Spec.Storage, Image: p.vmt.Spec.ImageStorage + ":import/" + p.imageFile(t), CPUType: p.vmt.Spec.CPUType,

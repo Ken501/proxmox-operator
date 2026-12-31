@@ -654,7 +654,7 @@ func (f *fakeProxmox) CreateVMFromImage(_ context.Context, node string, o proxmo
 		return upid, nil
 	}
 	f.vms[o.VMID] = &fakeVM{vmid: o.VMID, node: node, pool: o.Pool, cfg: proxmox.VMConfig{
-		"name": o.Name, "description": o.Description, "tags": o.Tags, "scsi0": fmt.Sprintf("%s:vm-%d-disk-0,size=3584M", o.Storage, o.VMID), "agent": "enabled=1", "cpu": o.CPUType, "boot": "order=scsi0",
+		"name": o.Name, "description": o.Description, "scsi0": fmt.Sprintf("%s:vm-%d-disk-0,size=3584M", o.Storage, o.VMID), "agent": "enabled=1", "cpu": o.CPUType, "boot": "order=scsi0",
 	}}
 	return f.task("qmcreate", node), nil
 }
