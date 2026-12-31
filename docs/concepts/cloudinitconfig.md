@@ -145,6 +145,9 @@ looks at:
 - VMs in its Proxmox pool that no VMNodePool lists, for example after a restore. If one of them can't be read because
   its Proxmox node is offline, no VM gets an address until it can.
 
+A VMNodePool that loses its status while a VM is being cloned can't see that VM until the clone is done, and
+another VM may get its address meanwhile. The operator notices that before the VM's first start, and replaces it.
+
 It can't see other machines, so **keep the range free of everything else**: leave it out of the DHCP range, and don't
 put the control plane's virtual address in it. Two Kubernetes clusters shouldn't share one.
 

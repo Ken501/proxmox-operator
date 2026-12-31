@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
@@ -119,6 +121,22 @@ func pickTemplate(templates []v1alpha1.TemplateRef, nodes []proxmox.Resource, no
 		}
 	}
 	return v1alpha1.TemplateRef{}, errors.New("no Proxmox node with a template is online")
+}
+
+// takenByPools adds the VMIDs in the status of every VMNodePool. Proxmox gives the VMID of a VM that
+// was just deleted to the next one. If that is another pool's, the pool that had it takes the new VM
+// for its own, moved somewhere else, and never cleans up. So it has to see first that its VM is gone.
+func takenByPools(ctx context.Context, reader client.Reader, taken map[int]bool) error {
+	var pools v1alpha1.VMNodePoolList
+	if err := reader.List(ctx, &pools); err != nil { // not from the cache, which may lag behind
+		return fmt.Errorf("listing VMNodePools, for the VMIDs in use: %w", err)
+	}
+	for _, np := range pools.Items {
+		for _, e := range np.Status.VMs {
+			taken[int(e.VMID)] = true
+		}
+	}
+	return nil
 }
 
 // allocateVMID returns a free VMID that isn't in taken. Without a range it starts at

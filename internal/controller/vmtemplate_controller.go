@@ -547,6 +547,9 @@ func (p *templatePass) importImage(ctx context.Context, t *v1alpha1.BuiltTemplat
 	for _, other := range p.vmt.Status.Templates {
 		taken[int(other.VMID)] = true // also when its VM isn't there yet, or not any more
 	}
+	if err := takenByPools(ctx, p.Reader, taken); err != nil {
+		return err
+	}
 	vmid, err := allocateVMID(ctx, p.Proxmox, p.VMIDs, taken, nil)
 	if err != nil {
 		return err

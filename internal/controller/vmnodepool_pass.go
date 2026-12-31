@@ -505,6 +505,9 @@ func (p *pass) scale(ctx context.Context) {
 		return
 	}
 	around, err := p.lookAround(ctx)
+	if err == nil {
+		err = takenByPools(ctx, p.Reader, taken)
+	}
 	if err != nil {
 		p.errs = append(p.errs, err)
 		return
@@ -881,10 +884,19 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	iso := isoVolume(p.cic.Spec.ISOStorage, initialName(*e))
 	if volumeOf(cfg["ide2"]) != iso && !hasRun {
 		e.Phase = v1alpha1.VMPhaseCreating
-		if _, fits := p.interfaces(e, cfg); !fits && !running {
-			vmLog(ctx, e).Info("the addresses in the CloudInitConfig changed before the VM first started; replacing it", "assignedAddress", e.AssignedAddress)
+		why := ""
+		if _, fits := p.interfaces(e, cfg); !fits {
+			why = "the addresses in its CloudInitConfig have changed"
+		} else if other, err := p.sharesAddress(ctx, e); err != nil {
+			fail("comparing its static address with those of other VMs", err)
+			return
+		} else if other != "" {
+			why = "VM " + other + " has the same static address"
+		}
+		if why != "" && !running {
+			vmLog(ctx, e).Info("replacing a VM before its first start: "+why, "assignedAddress", e.AssignedAddress)
 			e.Phase = v1alpha1.VMPhaseDeleting
-			e.Message = "replaced, because the addresses in its CloudInitConfig have changed"
+			e.Message = "replaced, because " + why
 			p.busy = true
 			return
 		}
