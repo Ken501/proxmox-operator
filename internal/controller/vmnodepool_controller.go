@@ -239,6 +239,10 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, errors.Join(err, r.patchStatus(ctx, &nodePool, base))
 	}
 	p.sync(ctx)
+	if err := p.recoverSizes(ctx); err != nil { // before anything counts or configures the VMs
+		p.setConditions(configCond, unknown(v1alpha1.ReasonReadError, "%v", err))
+		return ctrl.Result{}, errors.Join(err, r.patchStatus(ctx, &nodePool, base))
+	}
 	p.deleteLeftISOs(ctx)
 	p.reopenFound(ctx)
 	p.failover(ctx)     // before anything counts the VMs
