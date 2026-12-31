@@ -462,6 +462,11 @@ func (p *pass) scale(ctx context.Context) {
 		p.retryAt = b.until
 		return
 	}
+	if name := p.makesWay(); name != "" {
+		p.limit = fmt.Sprintf("VM %s can't be set up and makes way before others are created", name)
+		p.busy = true
+		return
+	}
 	maxNew := p.MaxNewVMs
 	if maxNew == 0 {
 		maxNew = DefaultMaxNewVMs
@@ -738,6 +743,12 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 			p.fail(ctx, *e, true, fmt.Sprintf("VM %s can't start on %s: %v", e.Name, node, err))
 			return
 		}
+		if p.givesUp(e, cfg) {
+			e.Phase, e.Message = v1alpha1.VMPhaseDeleting, fmt.Sprintf("%s: %v", step, err)
+			p.busy = true
+			p.fail(ctx, *e, true, fmt.Sprintf("VM %s (VMID %d) couldn't be set up on %s for %s, and makes way for another: %s", e.Name, vmid, node, setUpPatience, e.Message))
+			return
+		}
 		e.Phase = v1alpha1.VMPhaseFailed
 		e.Message = fmt.Sprintf("%s: %v", step, err)
 		p.errs = append(p.errs, fmt.Errorf("VM %s: %s", e.Name, e.Message))
@@ -871,6 +882,44 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	p.event(ctx, e, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)
 	e.Message = "booting"
 	p.busy = true
+}
+
+// givesUp is true when a new VM should be deleted, because setting it up has failed for too long.
+// Its disks may be what fills the storage, so one goes at a time, and the others try again before
+// the next one. The cloud-init ISO is attached last, so without it the VM has never run, and
+// nothing is lost.
+func (p *pass) givesUp(e *v1alpha1.VMStatus, cfg proxmox.VMConfig) bool {
+	vmid := int(e.VMID)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if e.StartedAt != nil || len(e.Addresses) > 0 || volumeOf(cfg["ide2"]) == isoVolume(p.cic.Spec.ISOStorage, initialName(*e)) {
+		delete(p.unfinished, vmid)
+		return false
+	}
+	first := p.unfinished[vmid]
+	if first.vm != e.Name {
+		p.unfinished[vmid] = unfinished{vm: e.Name, since: p.now()}
+		return false
+	}
+	if p.now().Sub(first.since) < setUpPatience || p.leavingVMs() > 0 {
+		return false
+	}
+	delete(p.unfinished, vmid)
+	return true
+}
+
+// makesWay returns a VM of the pool that is about to go because of givesUp, or "". A new one would
+// take the space that it and the ones before it free.
+func (p *pass) makesWay() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, e := range p.nodePool.Status.VMs {
+		first := p.unfinished[int(e.VMID)]
+		if e.Phase == v1alpha1.VMPhaseFailed && first.vm == e.Name && p.now().Sub(first.since) >= setUpPatience {
+			return e.Name
+		}
+	}
+	return ""
 }
 
 // unseenDisk returns a disk of a new VM that its node doesn't see yet, or "". When another

@@ -63,6 +63,8 @@ const (
 	addressPatience = 5 * time.Minute
 	// failedRequeue is how often a node pool with failed VMs is checked again.
 	failedRequeue = 30 * time.Second
+	// setUpPatience is how long setting up a new VM may fail before the VM makes way for another.
+	setUpPatience = 10 * time.Minute
 	// minBackoff and maxBackoff bound the wait after a VM couldn't be created.
 	minBackoff = 30 * time.Second
 	maxBackoff = 10 * time.Minute
@@ -125,6 +127,7 @@ type VMNodePoolReconciler struct {
 	tried       map[types.UID]try  // pending pod → the VMs added for it
 	failedVMIDs map[int]time.Time  // VMID → when creating a VM with it last failed
 	unseen      map[int]unseenDisks
+	unfinished  map[int]unfinished    // VMID → since when setting the VM up has failed
 	firewalls   map[int]firewallCheck // VMID → the last look at its firewall
 	emptyChecks map[string]emptyCheck // node pool → the last look for empty nodes
 	moves       map[string]try        // VM → how often its node was being emptied
@@ -135,6 +138,12 @@ type vmTask struct {
 	upid string
 	// step says what the task does, for messages: "growing the boot disk".
 	step string
+}
+
+// unfinished is a new VM that can't be set up.
+type unfinished struct {
+	vm    string // Proxmox gives VMIDs again
+	since time.Time
 }
 
 // destroy is the destruction of a VM.
@@ -182,6 +191,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		r.tasks, r.isos, r.labelled, r.backoffs = map[int]vmTask{}, map[int]string{}, map[int]labelled{}, map[string]backoff{}
 		r.failedNodes = map[string]map[string]time.Time{}
 		r.failedVMIDs = map[int]time.Time{}
+		r.unfinished = map[int]unfinished{}
 		r.unseen = map[int]unseenDisks{}
 		r.firewalls = map[int]firewallCheck{}
 		r.destroys = map[int]destroy{}
