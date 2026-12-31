@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -288,5 +289,50 @@ func TestPCIDeviceTakenEverywhere(t *testing.T) {
 	delete(pve.vms, 77)
 	if e := pass(4); e.Phase != v1alpha1.VMPhaseReady || len(names) != 1 {
 		t.Errorf("VM %+v, names %v", e, names)
+	}
+}
+
+// With all devices taken by others, a VM is tried on each node once, and then waits.
+func TestPCIDeviceTakenOnTwoNodes(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.mappings[0].Map = pve.mappings[0].Map[:2]
+	for vmid, node := range map[int]string{77: "pve1", 78: "pve2"} {
+		pve.vms[vmid] = &fakeVM{vmid: vmid, node: node, hidden: true, running: true, cfg: proxmox.VMConfig{"hostpci0": "mapping=gpu"}}
+	}
+	r := pciPool(t, pve, "pci-both-taken", 1, "gpu")
+	now := time.Now()
+	r.Now = func() time.Time { return now }
+	names := map[string]bool{}
+	for range 24 { // 8 minutes
+		_ = reconcileOnce(t, r, "pci-both-taken")
+		for _, e := range nodePoolNow(t, "pci-both-taken").Status.VMs {
+			names[e.Name] = true
+		}
+		now = now.Add(20 * time.Second)
+	}
+	if len(names) != 2 {
+		t.Errorf("VMs %v, want one per node", names)
+	}
+}
+
+// Another problem than the start isn't one of the device.
+func TestPCIDeviceRefused(t *testing.T) {
+	pve := newFakeProxmox()
+	r := pciPool(t, pve, "pci-refused", 1, "gpu")
+	pve.before = func(call string) {
+		pve.err = nil
+		if strings.Contains(call, "hostpci") {
+			pve.err = errors.New("Permission check failed (/mapping/pci/gpu, Mapping.Use)")
+		}
+	}
+	names := map[string]bool{}
+	for range 8 {
+		_ = reconcileOnce(t, r, "pci-refused")
+		for _, e := range nodePoolNow(t, "pci-refused").Status.VMs {
+			names[e.Name] = true
+		}
+	}
+	if e := nodePoolNow(t, "pci-refused").Status.VMs; len(names) != 1 || e[0].Phase != v1alpha1.VMPhaseFailed || !strings.Contains(e[0].Message, "Mapping.Use") {
+		t.Errorf("VMs %+v, names %v", e, names)
 	}
 }
