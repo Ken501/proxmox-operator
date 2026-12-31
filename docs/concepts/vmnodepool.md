@@ -942,6 +942,10 @@ At most three VMs of a node pool are created and booted at the same time (`maxNe
 is dropped, a `CreateFailed` event says why, and the node pool waits before trying again:
 30 seconds, doubling up to 10 minutes, until a VM comes up.
 
+A cloned VM that can't be set up, for example because its disk can't grow on a full storage, is `Failed`, and the
+operator goes on trying. After 10 minutes the VM is deleted, as if its clone had failed. It has never run, so nothing
+is lost. Only one goes at a time, because the space it frees may be what the others need.
+
 To remove a VM the operator:
 
 1. drains its Kubernetes node, if a HostConfig joined it: it cordons the node and evicts its
