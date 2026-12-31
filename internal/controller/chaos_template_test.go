@@ -24,29 +24,6 @@ import (
 // node pool. In the end, every node must have its template and nothing else be left.
 func TestChaosTemplate(t *testing.T) { chaosSeeds(t, 4, chaosTemplate) }
 
-// brokenStatus is a client that can't store a status while broken says so. The operator then
-// goes on without it, as after a crash.
-type brokenStatus struct {
-	client.Client
-	broken func() bool
-}
-
-type brokenWriter struct {
-	client.SubResourceWriter
-	broken func() bool
-}
-
-func (c brokenStatus) Status() client.SubResourceWriter {
-	return brokenWriter{c.Client.Status(), c.broken}
-}
-
-func (w brokenWriter) Update(ctx context.Context, obj client.Object, opts ...client.SubResourceUpdateOption) error {
-	if w.broken() {
-		return errors.New("the API server doesn't answer")
-	}
-	return w.SubResourceWriter.Update(ctx, obj, opts...)
-}
-
 func chaosTemplate(t *testing.T, seed uint64) {
 	rnd := rand.New(rand.NewPCG(seed, 2))
 	name := fmt.Sprintf("chaostpl-%d", seed)
@@ -98,14 +75,23 @@ func chaosTemplate(t *testing.T, seed uint64) {
 
 	trouble, answer := 0, cloudinit.PreparedName
 	pve.hostName = func(int, string) (string, error) { return answer, nil }
-	tt.r.Client = brokenStatus{k8sClient, func() bool {
-		if rnd.IntN(100) >= trouble {
-			return false
+	apiTrouble := 0 // the share of calls to the API server that fail, in percent
+	flaky := flakyClient{k8sClient, func(what string, obj any) (error, error) {
+		if rnd.IntN(100) >= apiTrouble {
+			return nil, nil
 		}
-		note("the status isn't stored")
-		locked(forgive)
-		return true
+		err := fmt.Errorf("no answer to %s %T", what, obj)
+		if rnd.IntN(2) == 0 {
+			note("%v", err)
+			if what == "status" {
+				locked(forgive)
+			}
+			return err, nil
+		}
+		note("%v, but it's done", err)
+		return nil, err
 	}}
+	tt.r.Client, tt.r.Reader = flaky, flaky
 	pve.before = func(call string) {
 		if !strings.HasPrefix(call, "Resources") && !strings.HasPrefix(call, "VMConfig") && !strings.HasPrefix(call, "Storages") && !strings.HasPrefix(call, "Guest") {
 			note("%.130s", call)
@@ -161,7 +147,7 @@ func chaosTemplate(t *testing.T, seed uint64) {
 	}
 
 	for range 80 {
-		switch rnd.IntN(16) {
+		switch rnd.IntN(18) {
 		case 0, 1:
 			sum := []string{sumA, sumB}[rnd.IntN(2)]
 			note("image %.12s", sum)
@@ -219,6 +205,9 @@ func chaosTemplate(t *testing.T, seed uint64) {
 		case 14:
 			pve.badImage = !pve.badImage
 			note("bad image: %v", pve.badImage)
+		case 15, 16:
+			apiTrouble = []int{0, 5, 20, 100}[rnd.IntN(4)]
+			note("%d %% of the calls to the API server fail", apiTrouble)
 		}
 		if rnd.IntN(3) > 0 {
 			pve.completeTasks("OK")
@@ -226,7 +215,7 @@ func chaosTemplate(t *testing.T, seed uint64) {
 		pass()
 	}
 
-	trouble, badStarts, pve.slow, pve.badImage, answer = 0, false, false, false, cloudinit.PreparedName
+	trouble, apiTrouble, badStarts, pve.slow, pve.badImage, answer = 0, 0, false, false, false, cloudinit.PreparedName
 	for i := range pve.nodes {
 		pve.nodes[i].Status = "online"
 	}
