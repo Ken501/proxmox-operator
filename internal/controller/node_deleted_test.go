@@ -84,20 +84,25 @@ func TestPodsWhenNodeDeleted(t *testing.T) {
 func TestRepairNodeDeleted(t *testing.T) {
 	for name, tt := range map[string]struct {
 		state          v1alpha1.HostState
-		comesBack      bool
+		k3s, comesBack bool
 		restarts, gone int
 	}{
-		"back":  {v1alpha1.HostConfigured, true, 1, 0},
-		"stays": {v1alpha1.HostConfigured, false, 1, 1},
-		"never": {v1alpha1.HostFailed, false, 0, 0},
+		"back":  {v1alpha1.HostConfigured, false, true, 1, 0},
+		"stays": {v1alpha1.HostConfigured, false, false, 1, 1},
+		"k3s":   {v1alpha1.HostConfigured, true, false, 0, 1}, // whose agent can't come back
+		"never": {v1alpha1.HostFailed, false, false, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := startRepairing(t, "repair-gone-"+name, 1, nil)
-			create(t, &v1alpha1.HostConfig{ObjectMeta: metav1.ObjectMeta{Name: s.name}, Spec: v1alpha1.HostConfigSpec{
+			hc := &v1alpha1.HostConfig{ObjectMeta: metav1.ObjectMeta{Name: s.name}, Spec: v1alpha1.HostConfigSpec{
 				VMNodePoolRef: &v1alpha1.VMNodePoolReference{Name: s.name},
 				SSH:           v1alpha1.SSHSpec{User: "me", PrivateKeySecretRef: v1alpha1.SSHKeyReference{Name: "none"}},
 				KubeadmJoin:   &v1alpha1.KubeadmJoin{},
-			}})
+			}}
+			if tt.k3s {
+				hc.Spec.KubeadmJoin, hc.Spec.K3sJoin = nil, &v1alpha1.K3sJoin{ServerURL: "https://192.0.2.1:6443"}
+			}
+			create(t, hc)
 			hostIs(t, s.name, tt.state, s.now)
 			s.passes(4)
 			s.expect("with its node", 0, 0)
@@ -107,11 +112,13 @@ func TestRepairNodeDeleted(t *testing.T) {
 			s.joins = false
 			s.passes(19)
 			s.expect("for 9 minutes", 0, 0)
-			if got := s.repairs(); tt.restarts > 0 && !strings.Contains(got, "its Kubernetes node was deleted, for less than 10m0s") {
+			if got := s.repairs(); tt.state == v1alpha1.HostConfigured && !strings.Contains(got, "its Kubernetes node was deleted, for less than 10m0s") {
 				t.Errorf("condition = %q", got)
 			}
 			s.passes(4)
-			s.expect("for 11 minutes", tt.restarts, 0)
+			if !tt.k3s {
+				s.expect("for 11 minutes", tt.restarts, 0)
+			}
 			s.joins = tt.comesBack
 			s.passes(30)
 			s.joins = true
