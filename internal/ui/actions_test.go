@@ -285,8 +285,15 @@ func TestSignInActionGroups(t *testing.T) {
 
 // fakePower records what it was asked for.
 type fakePower struct {
-	asked []string
-	err   error
+	asked  []string
+	waited int
+	err    error
+	task   error // how the task ends
+}
+
+func (f *fakePower) WaitTask(context.Context, string, time.Duration) error {
+	f.waited++
+	return f.task
 }
 
 func (f *fakePower) Power(_ context.Context, node string, vmid int, container bool, a proxmox.PowerAction) (string, error) {
@@ -391,5 +398,33 @@ func TestPowerIsOnlyForItsGroups(t *testing.T) {
 	}
 	if w := admin.do(http.MethodGet, "/api/map", nil); !strings.Contains(w.Body.String(), `"mayAct":true,"mayPower":false`) {
 		t.Error("the page offers to stop guests where that is off")
+	}
+}
+
+// Proxmox accepts a start or stop, and then it can still fail.
+func TestPowerThatFails(t *testing.T) {
+	lock := &proxmox.TaskError{ExitStatus: "can't lock file '/var/lock/qemu-server/lock-1.conf' - got timeout"}
+	for name, tt := range map[string]struct {
+		body   string
+		task   error
+		code   int
+		says   string
+		waited int
+	}{
+		"it works":            {`{"action":"stop","name":"web","id":1}`, nil, 204, "", 1},
+		"another task has it": {`{"action":"stop","name":"web","id":1}`, lock, 409, "another task still works on it", 1},
+		"it can't start":      {`{"action":"start","name":"old","id":3}`, &proxmox.TaskError{ExitStatus: "no space left"}, 409, "couldn't do it: no space left", 1},
+		"it takes longer":     {`{"action":"start","name":"old","id":3}`, context.DeadlineExceeded, 204, "", 1},
+		"a shutdown may take": {`{"action":"shutdown","name":"web","id":1}`, lock, 204, "", 0},
+		"so may a restart":    {`{"action":"reboot","name":"web","id":1}`, lock, 204, "", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			admin, _, _, f := newPower(t)
+			f.task = tt.task
+			w := admin.post(tt.body, nil)
+			if w.Code != tt.code || !strings.Contains(w.Body.String(), tt.says) || f.waited != tt.waited {
+				t.Errorf("= %d %q, waited %d times; want %d with %q, %d", w.Code, w.Body, f.waited, tt.code, tt.says, tt.waited)
+			}
+		})
 	}
 }

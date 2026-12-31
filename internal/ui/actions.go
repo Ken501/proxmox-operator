@@ -38,7 +38,12 @@ func (s *Server) AllowActions(w Writer) { s.writer = w }
 // Power starts and stops guests. Its Proxmox token is another one than the Reader's.
 type Power interface {
 	Power(ctx context.Context, node string, vmid int, container bool, a proxmox.PowerAction) (task string, err error)
+	WaitTask(ctx context.Context, task string, timeout time.Duration) error
 }
+
+// powerWait is how long the visitor waits for a start or stop. A guest that another task works on
+// makes Proxmox give up after 10 seconds.
+const powerWait = 13 * time.Second
 
 // AllowPower lets the same people start and stop guests, as far as the token of p may.
 func (s *Server) AllowPower(p Power) { s.power = p }
@@ -148,7 +153,8 @@ func (s *Server) act(ctx context.Context, a action) (obj client.Object, reason, 
 	return nil, "", "", refusal{http.StatusBadRequest, "there is no such action"}
 }
 
-// changePower starts or stops a guest. It returns once Proxmox began.
+// changePower starts or stops a guest. A start or stop is usually over when it returns. What asks
+// the guest can take minutes, so it returns once Proxmox began.
 func (s *Server) changePower(ctx context.Context, a action) error {
 	s.forget() // what the visitor saw may be old
 	now := s.current(ctx)
@@ -172,8 +178,24 @@ func (s *Server) changePower(ctx context.Context, a action) error {
 				s.log.Error(err, "the token for actions may not do this")
 				return refusal{http.StatusForbidden, "the page's token for actions may not do this: it needs VM.PowerMgmt on this guest"}
 			}
+			if err != nil {
+				return err
+			}
 			s.log.V(1).Info("Proxmox began a task", "task", task)
-			return err
+			if a.Action != string(proxmox.PowerStart) && a.Action != string(proxmox.PowerStop) {
+				return nil
+			}
+			err = s.power.WaitTask(ctx, task, powerWait)
+			var failed *proxmox.TaskError
+			switch {
+			case errors.As(err, &failed) && proxmox.IsLocked(err):
+				return refusal{http.StatusConflict, "another task still works on it, such as a restart that it doesn't answer; try again when that is over"}
+			case errors.As(err, &failed):
+				return refusal{http.StatusConflict, "Proxmox couldn't do it: " + short(failed.ExitStatus)}
+			case err != nil: // it goes on all the same
+				s.log.V(1).Info("Proxmox hasn't finished the task yet", "task", task, "reason", err.Error())
+			}
+			return nil
 		}
 	}
 	return refusal{http.StatusNotFound, "this guest doesn't exist any more, or isn't a VM or container"}
