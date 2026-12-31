@@ -16,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
@@ -57,6 +58,11 @@ func chaosOptions(seed uint64, s *v1alpha1.VMNodePoolSpec) (said []string) {
 	some("repair", func() { s.Repair = &v1alpha1.Repair{After: "3m", MaxUnhealthy: "100%"} })
 	some("failover", func() { s.Failover = &v1alpha1.Failover{After: "3m", MaxNodes: 1} })
 	some("budget", func() { s.Disruption.Budgets = []v1alpha1.DisruptionBudget{{Nodes: "1"}} })
+	if s.Disruption.Budgets == nil {
+		some("a budget for half of every hour", func() {
+			s.Disruption.Budgets = []v1alpha1.DisruptionBudget{{Nodes: "0", Schedule: "0 * * * *", Duration: "30m"}}
+		})
+	}
 	some("placement", func() {
 		s.Placement.Strategy = []v1alpha1.PlacementStrategy{v1alpha1.PlacementPack, v1alpha1.PlacementMostFreeMemory, v1alpha1.PlacementMostFreeCPU}[rnd.IntN(3)]
 		s.Placement.Weights = map[string]v1alpha1.NodeWeight{"pve1": 3, "pve2": 0}
@@ -111,10 +117,14 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		note("%v, but it's done", err)
 		return nil, err
 	}}
+	var said []string // the events of the last pass
 	restart := func() *VMNodePoolReconciler {
 		r := newNodePoolReconciler(pve)
 		r.Client, r.Reader = flaky, flaky
-		r.Recorder = nil // the fake one blocks after 100 events, and nobody reads them
+		r.Recorder = nil // the fake one blocks after 100 events
+		if options {
+			r.Recorder = chaosEvents(func(text string) { said = append(said, text) })
+		}
 		r.Now, r.DrainTimeout, r.ScaleForPods = func() time.Time { return now }, 10*time.Minute, scaling
 		r.CheckAddresses = options
 		return r
@@ -325,7 +335,18 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		if taken != "" {
 			joined = pods.nodes()
 		}
+		said = nil
 		err := reconcileOnce(t, r, name)
+		for _, b := range spec.Disruption.Budgets {
+			if b.Schedule == "" || now.UTC().Minute() >= 30 {
+				continue
+			}
+			for _, text := range said {
+				if strings.Contains(text, "has run nothing since") || strings.Contains(text, "room on other nodes") || strings.Contains(text, "the VM is outdated") {
+					fatal("the budget keeps all VMs now, but: %s", text)
+				}
+			}
+		}
 		if err != nil {
 			note("pass: %v", err)
 		}
@@ -621,4 +642,11 @@ func joinHosts(t *testing.T, name string, running func(string) bool, now time.Ti
 	if err := k8sClient.Status().Update(context.Background(), hc); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// chaosEvents gets the text of every event.
+type chaosEvents func(text string)
+
+func (f chaosEvents) Eventf(_, _ runtime.Object, _, _, _, note string, args ...any) {
+	f(fmt.Sprintf(note, args...))
 }
