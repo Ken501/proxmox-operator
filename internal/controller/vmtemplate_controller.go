@@ -211,7 +211,7 @@ func (p *templatePass) observe(ctx context.Context) error {
 		// It only has the tag a moment after it was made, and Proxmox lists a new VM without its
 		// name for some seconds. The description tells whose it is.
 		named, tagged := res.Name == p.vmt.Name, slices.Contains(tagsOf(res.Tags), templateTag)
-		recorded := slices.ContainsFunc(p.vmt.Status.Templates, func(t v1alpha1.BuiltTemplate) bool { return t.VMID == vmid })
+		recorded := slices.ContainsFunc(p.vmt.Status.Templates, func(t v1alpha1.BuiltTemplate) bool { return t.VMID == vmid && t.Node == res.Node })
 		if res.Type != "qemu" || res.Pool != p.Pool || !named && !tagged && !recorded && res.Name != "" {
 			if res.IsTemplate() && named {
 				p.taken = vmid
@@ -249,10 +249,19 @@ func (p *templatePass) observe(ctx context.Context) error {
 	}
 	// Ready templates that someone deleted are built again.
 	p.vmt.Status.Templates = slices.DeleteFunc(p.vmt.Status.Templates, func(t v1alpha1.BuiltTemplate) bool {
-		_, there := p.owned[t.VMID]
+		_, there := p.vmOf(&t)
 		return t.Phase == v1alpha1.TemplatePhaseReady && !there && online(p.nodes, t.Node)
 	})
 	return nil
+}
+
+// vmOf returns a template's VM. After a build that failed, another node's template can have the VMID.
+func (p *templatePass) vmOf(t *v1alpha1.BuiltTemplate) (vm ownedTemplate, there bool) {
+	vm, there = p.owned[t.VMID]
+	if !there || vm.res.Node != t.Node {
+		return ownedTemplate{}, false
+	}
+	return vm, true
 }
 
 func (p *templatePass) enter(t *v1alpha1.BuiltTemplate, phase v1alpha1.TemplatePhase, message string) {
@@ -405,7 +414,7 @@ func (p *templatePass) step(ctx context.Context, t *v1alpha1.BuiltTemplate) erro
 			return p.importImage(ctx, t)
 		}
 	}
-	vm, there := p.owned[t.VMID]
+	vm, there := p.vmOf(t)
 	if there && vm.cfg["template"] == "1" && !vm.res.IsTemplate() {
 		// Proxmox lists it as a template some seconds later. CloudInitConfigs look at that list.
 		t.Message = "waiting for Proxmox to list the template"
@@ -478,6 +487,12 @@ func (p *templatePass) step(ctx context.Context, t *v1alpha1.BuiltTemplate) erro
 			return err
 		case there && vm.cfg["lock"] == "" && (t.Preparation != "" || p.now().Sub(t.Since.Time) > cloneGrace):
 			since := t.Since
+			if err := p.deleteISO(ctx, t, vm.cfg); err != nil {
+				if p.now().Sub(since.Time) < isoPatience {
+					return err
+				}
+				ctrl.LoggerFrom(ctx).Info("couldn't delete a cloud-init ISO; delete it by hand", "volume", volumeOf(vm.cfg["ide2"]), "error", err.Error())
+			}
 			if err := p.strip(ctx, t, vm.cfg); err != nil {
 				return p.started(ctx, t, "removing the ISO", "", err)
 			}
@@ -529,6 +544,9 @@ func (p *templatePass) importImage(ctx context.Context, t *v1alpha1.BuiltTemplat
 	for vmid := range p.guest {
 		taken[int(vmid)] = true
 	}
+	for _, other := range p.vmt.Status.Templates {
+		taken[int(other.VMID)] = true // also when its VM isn't there yet, or not any more
+	}
 	vmid, err := allocateVMID(ctx, p.Proxmox, p.VMIDs, taken, nil)
 	if err != nil {
 		return err
@@ -541,6 +559,9 @@ func (p *templatePass) importImage(ctx context.Context, t *v1alpha1.BuiltTemplat
 	prepared := ""
 	if t.Preparation != "" {
 		prepared = descPreparation + ": " + t.Preparation + "\n"
+		if pr := p.vmt.Spec.Prepare; pr != nil {
+			prepared += descISOStorage + ": " + pr.ISOStorage + "\n"
+		}
 	}
 	upid, err := p.Proxmox.CreateVMFromImage(ctx, t.Node, proxmox.ImageOptions{
 		VMID: vmid, Name: p.vmt.Name, Pool: p.Pool,
@@ -596,6 +617,17 @@ func (p *templatePass) imageNeeded(node string) bool {
 	})
 }
 
+// imageInUse reports whether another build is at work with the file that t was made from, for
+// example after `prepare` was changed. That one deletes it when it's done.
+func (p *templatePass) imageInUse(t *v1alpha1.BuiltTemplate) bool {
+	s := p.storage(p.vmt.Spec.ImageStorage)
+	return slices.ContainsFunc(p.vmt.Status.Templates, func(o v1alpha1.BuiltTemplate) bool {
+		self := o.Node == t.Node && o.VMID == t.VMID && o.Preparation == t.Preparation
+		return !self && o.Checksum == t.Checksum && (o.Node == t.Node || s != nil && s.Shared == 1) &&
+			(o.Phase == v1alpha1.TemplatePhaseDownloading || o.Phase == v1alpha1.TemplatePhaseImporting)
+	})
+}
+
 // imageFile is the name of the downloaded image.
 func (p *templatePass) imageFile(t *v1alpha1.BuiltTemplate) string {
 	_, sum, _ := strings.Cut(t.Checksum, ":")
@@ -635,7 +667,7 @@ func (p *templatePass) discard(ctx context.Context, t *v1alpha1.BuiltTemplate) (
 		t.Task = ""
 	}
 	// Only VMs whose description says that they are this VMTemplate's.
-	if vm, ok := p.owned[t.VMID]; ok {
+	if vm, ok := p.vmOf(t); ok {
 		if lock := vm.cfg["lock"]; lock != "" {
 			t.Message = fmt.Sprintf("waiting for Proxmox lock %q", lock)
 			return false, nil
@@ -648,18 +680,20 @@ func (p *templatePass) discard(ctx context.Context, t *v1alpha1.BuiltTemplate) (
 			t.Task = upid
 			return false, nil
 		}
-		upid, err := p.Proxmox.DeleteVM(ctx, vm.res.Node, int(t.VMID))
-		if err == nil {
-			p.deleteISO(ctx, t, volumeOf(vm.cfg["ide2"]))
+		if err := p.deleteISO(ctx, t, vm.cfg); err != nil {
+			return false, err
 		}
+		upid, err := p.Proxmox.DeleteVM(ctx, vm.res.Node, int(t.VMID))
 		if err != nil {
 			return false, fmt.Errorf("deleting VM %d: %w", t.VMID, err)
 		}
 		t.Task = upid
 		return false, nil
 	}
-	if err := p.deleteImage(ctx, t); err != nil {
-		return false, err
+	if !p.imageInUse(t) {
+		if err := p.deleteImage(ctx, t); err != nil {
+			return false, err
+		}
 	}
 	t.VMID = 0
 	return true, nil
@@ -685,7 +719,7 @@ func (p *templatePass) retire(ctx context.Context) error {
 				kept = append(kept, t) // still in use until the new ones are there
 				continue
 			}
-			vm := p.owned[t.VMID]
+			vm, _ := p.vmOf(&t)
 			if !strings.HasSuffix(vm.cfg["name"], oldSuffix) {
 				if _, err := p.Proxmox.UpdateVMConfig(ctx, vm.res.Node, int(t.VMID), url.Values{"name": {p.vmt.Name + oldSuffix}}); err != nil {
 					errs = append(errs, fmt.Errorf("renaming template %d: %w", t.VMID, err))

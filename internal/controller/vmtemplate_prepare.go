@@ -24,6 +24,10 @@ import (
 // descPreparation is the description key that records what a template was prepared with.
 const descPreparation = "pvekit.dev/preparation"
 
+// descISOStorage says where the ISO is that a template's VM is prepared with, also when it was
+// uploaded and never attached.
+const descISOStorage = "pvekit.dev/iso-storage"
+
 const (
 	// prepareTimeout is the default of the field `timeout`.
 	prepareTimeout = 30 * time.Minute
@@ -163,27 +167,39 @@ func (p *templatePass) strip(ctx context.Context, t *v1alpha1.BuiltTemplate, cfg
 	if cfg["ide2"] == "" && cfg["net0"] == "" {
 		return nil
 	}
-	iso := volumeOf(cfg["ide2"])
 	upid, err := p.Proxmox.UpdateVMConfig(ctx, t.Node, int(t.VMID), url.Values{"cores": {"1"}, "memory": {"1024"}, "delete": {"net0,ide2"}})
 	if err == nil {
 		err = p.Proxmox.WaitTask(ctx, upid, shortTask)
 	}
-	if err != nil {
-		return err
-	}
-	p.deleteISO(ctx, t, iso)
-	return nil
+	return err
 }
 
-// deleteISO deletes the ISO that a VM was prepared with, best effort: it holds no secrets.
-func (p *templatePass) deleteISO(ctx context.Context, t *v1alpha1.BuiltTemplate, iso string) {
+// isoPatience is how long a template waits for its ISO to be deleted.
+const isoPatience = 5 * time.Minute
+
+// deleteISO deletes the ISO that a VM was prepared with. That comes before the VM is
+// deleted: only its configuration says where the ISO is when the next pass has to try again.
+func (p *templatePass) deleteISO(ctx context.Context, t *v1alpha1.BuiltTemplate, cfg proxmox.VMConfig) error {
+	iso := volumeOf(cfg["ide2"])
 	storage, _, ok := strings.Cut(iso, ":iso/"+prepareISO(t, p.vmt.Name))
 	if !ok {
-		return
+		if storage = descriptionValues(cfg["description"])[descISOStorage]; storage == "" {
+			return nil
+		}
+		iso = storage + ":iso/" + prepareISO(t, p.vmt.Name)
 	}
-	if _, err := p.Proxmox.DeleteVolume(ctx, t.Node, storage, iso); err != nil && !proxmox.IsNotFound(err) {
+	upid, err := p.Proxmox.DeleteVolume(ctx, t.Node, storage, iso)
+	if err == nil {
+		err = p.Proxmox.WaitTask(ctx, upid, shortTask)
+	}
+	switch {
+	case err == nil || proxmox.IsNotFound(err):
+		return nil
+	case proxmox.IsForbidden(err):
 		ctrl.LoggerFrom(ctx).Info("couldn't delete a cloud-init ISO; delete it by hand", "volume", iso, "error", err.Error())
+		return nil
 	}
+	return fmt.Errorf("deleting the ISO: %w", err)
 }
 
 // prepareError returns the end of what the VM says about its failure, if its agent may read files.
