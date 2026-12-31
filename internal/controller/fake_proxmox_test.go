@@ -77,6 +77,7 @@ type fakeProxmox struct {
 }
 
 type fakeVM struct {
+	nameless int // how often it is still listed without its name
 	vmid     int
 	node     string
 	pool     string
@@ -221,8 +222,13 @@ func (f *fakeProxmox) Resources(_ context.Context, typ proxmox.ResourceType) ([]
 			if v.template {
 				tpl = 1
 			}
+			name := v.cfg["name"]
+			if v.nameless > 0 { // as Proxmox lists new VMs
+				v.nameless--
+				name = ""
+			}
 			out = append(out, proxmox.Resource{ID: fmt.Sprintf("qemu/%d", id), Type: "qemu", Node: v.node, VMID: proxmox.Int(id), HAState: v.haState,
-				Name: v.cfg["name"], Template: tpl, Pool: v.pool, Status: status, Tags: v.cfg["tags"]})
+				Name: name, Template: tpl, Pool: v.pool, Status: status, Tags: v.cfg["tags"]})
 		}
 		return append(out, f.extra...), nil
 	}
@@ -653,7 +659,7 @@ func (f *fakeProxmox) CreateVMFromImage(_ context.Context, node string, o proxmo
 		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: f.importExit}
 		return upid, nil
 	}
-	f.vms[o.VMID] = &fakeVM{vmid: o.VMID, node: node, pool: o.Pool, cfg: proxmox.VMConfig{
+	f.vms[o.VMID] = &fakeVM{vmid: o.VMID, node: node, pool: o.Pool, nameless: 8, cfg: proxmox.VMConfig{
 		"name": o.Name, "description": o.Description, "scsi0": fmt.Sprintf("%s:vm-%d-disk-0,size=3584M", o.Storage, o.VMID), "agent": "enabled=1", "cpu": o.CPUType, "boot": "order=scsi0",
 	}}
 	return f.task("qmcreate", node), nil
