@@ -27,6 +27,15 @@ func (c *Client) Power(ctx context.Context, node string, vmid int, container boo
 		kind = "lxc"
 	}
 	var upid string
-	err := c.do(ctx, http.MethodPost, fmt.Sprintf("/nodes/%s/%s/%d/status/%s", url.PathEscape(node), kind, vmid, a), nil, &upid)
+	path := fmt.Sprintf("/nodes/%s/%s/%d/status/%s", url.PathEscape(node), kind, vmid, a)
+	if a == PowerStop {
+		// A shutdown that the guest doesn't answer holds its lock for minutes, and the stop would
+		// fail. For guests that Proxmox HA manages, Proxmox refuses this, as an old version does.
+		err := c.do(ctx, http.MethodPost, path, url.Values{"overrule-shutdown": {"1"}}, &upid)
+		if !IsStatus(err, http.StatusBadRequest) {
+			return upid, err
+		}
+	}
+	err := c.do(ctx, http.MethodPost, path, nil, &upid)
 	return upid, err
 }

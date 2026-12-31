@@ -179,7 +179,8 @@ ui:
 ```
 
 - **Restart** and **shut down** ask the guest. When it doesn't answer, Proxmox's task fails after a while, and the guest
-  goes on running. **Stop** is like pulling the plug.
+  goes on running. **Stop** is like pulling the plug. It also ends a shutdown that still waits, except for guests that
+  Proxmox HA manages. While a restart waits, the page says that you have to try again later.
 - **The operator starts its own VMs again** when someone turns them off. To get rid of one, replace it or lower
   `replicas`.
 - **The buttons are there for every guest** that runs or is stopped. Where the token may not do it, the page says so.
