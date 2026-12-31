@@ -86,7 +86,7 @@ The Proxmox API can't upload cloud-init snippets, so the operator builds a small
 per VM with the NoCloud layout (`user-data` and `meta-data`, volume label `cidata`),
 uploads it to the CloudInitConfig's `isoStorage` on the VM's node as
 `pvekit-<vm>.iso`, and attaches it as the CD-ROM `ide2`, in place of the template's
-own cloud-init drive. Without `network-config`, cloud-init configures DHCP on the first
+own cloud-init drive. Without `network-config`, which it has only with [static addresses](cloudinitconfig.md#static-addresses), cloud-init configures DHCP on the first
 interface. The ISO stays attached for the VM's life and is deleted with the VM.
 
 ## Safety

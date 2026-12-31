@@ -57,6 +57,8 @@ type pass struct {
 	newVMs map[string]v1alpha1.TemplateRef
 	// patterns are the names that new VMs get at their first boot, by the ones they have now.
 	patterns map[string]string
+	// usedAddresses are addresses that no new VM may get; nil until they are needed.
+	usedAddresses map[netip.Addr]bool
 
 	busy     bool          // something is in flight: check again soon
 	waited   time.Duration // for tasks, see taskWait
@@ -290,6 +292,7 @@ func (p *pass) sync(ctx context.Context) {
 			if name := nameFromISO(obs.cfg["ide2"]); name != "" && name != e.Name {
 				e.InitialName = name
 			}
+			e.AssignedAddress = recordedAddress(obs.cfg)
 			kept = append(kept, e)
 			p.event(ctx, &e, normal, "Adopted", "found VM %s (VMID %d) in Proxmox", e.Name, vmid)
 		}
@@ -515,6 +518,14 @@ func (p *pass) scale(ctx context.Context) {
 			p.limit = err.Error()
 			return
 		}
+		address, err := p.newAddress(ctx)
+		if none := (*addressError)(nil); errors.As(err, &none) {
+			p.limit, p.roomless = none.text, none.text
+			return
+		} else if err != nil {
+			p.errs = append(p.errs, err)
+			return
+		}
 		taken[vmid] = true
 		p.nodePool.Status.VMs = append(p.nodePool.Status.VMs, v1alpha1.VMStatus{
 			Name:      name,
@@ -525,6 +536,8 @@ func (p *pass) scale(ctx context.Context) {
 			Phase:     v1alpha1.VMPhaseCreating,
 			CreatedAt: &metav1.Time{Time: p.now()},
 			Message:   fmt.Sprintf("cloning template %d from %s", tpl.VMID, tpl.Node),
+
+			AssignedAddress: address,
 		})
 		p.newVMs[name] = tpl
 		if isExtra {
@@ -794,6 +807,13 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	iso := isoVolume(p.cic.Spec.ISOStorage, initialName(*e))
 	if volumeOf(cfg["ide2"]) != iso && !hasRun {
 		e.Phase = v1alpha1.VMPhaseCreating
+		if _, fits := p.staticAddress(e); !fits && !running {
+			vmLog(ctx, e).Info("the addresses in the CloudInitConfig changed before the VM first started; replacing it", "assignedAddress", e.AssignedAddress)
+			e.Phase = v1alpha1.VMPhaseDeleting
+			e.Message = "replaced, because the addresses in its CloudInitConfig have changed"
+			p.busy = true
+			return
+		}
 		if err := p.uploadISO(ctx, e, node, cfg); err != nil {
 			fail("uploading the cloud-init ISO", err)
 			return
@@ -1012,7 +1032,7 @@ func (p *pass) hardware(e *v1alpha1.VMStatus, cfg proxmox.VMConfig) url.Values {
 	if vm.CPUType != "" {
 		params.Set("cpu", vm.CPUType)
 	}
-	params.Set("net0", netDevice(net))
+	params.Set("net0", netDevice(net.NetworkSpec))
 	if drives := cloudInitDrives(cfg); len(drives) > 0 {
 		slices.Sort(drives)
 		params.Set("delete", strings.Join(drives, ","))
@@ -1052,10 +1072,14 @@ func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string,
 	if err != nil {
 		return err
 	}
-	iso, err := cloudinit.ISO(map[string][]byte{
+	files := map[string][]byte{
 		"user-data": userData,
 		"meta-data": cloudinit.MetaData(e.Name, e.Name), // HostConfig runs check the instance ID
-	})
+	}
+	if address, _ := p.staticAddress(e); address != nil {
+		files["network-config"] = cloudinit.NetworkConfig(macOf(cfg["net0"]), *address)
+	}
+	iso, err := cloudinit.ISO(files)
 	if err != nil {
 		return err
 	}
@@ -1301,10 +1325,17 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 	for name, tpl := range p.newVMs {
 		i := slices.IndexFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name })
 		e := p.nodePool.Status.VMs[i]
+		if p.cic.Spec.Network.IPv4 != nil && e.AssignedAddress == "" {
+			// The API server drops what its CRD doesn't have, and nothing would know the address.
+			p.fail(ctx, e, false, "the CRD of VMNodePools is from an earlier version and can't store static addresses: apply the chart's CRDs")
+			p.nodePool.Status.VMs = slices.Delete(p.nodePool.Status.VMs, i, i+1)
+			failed = true
+			continue
+		}
 		upid, err := p.Proxmox.CloneVM(ctx, tpl.Node, int(tpl.VMID), proxmox.CloneOptions{
 			NewID:       int(e.VMID),
 			Name:        e.Name,
-			Description: description(p.ClusterID, p.nodePool.Name, p.origin(ctx, tpl, sizeOf(p.nodePool, &e))) + patternLine(p.patterns[name]),
+			Description: description(p.ClusterID, p.nodePool.Name, p.origin(ctx, tpl, sizeOf(p.nodePool, &e))) + patternLine(p.patterns[name]) + addressLine(e.AssignedAddress),
 			Pool:        p.Pool,
 			Storage:     p.cic.Spec.Storage,
 			Target:      e.Node,

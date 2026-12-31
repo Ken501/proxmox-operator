@@ -13,7 +13,7 @@ already run:
   also [build it](../concepts/vmtemplate.md) for you. Its machine ID must be
   empty, as it is in a cloud image that was never started.
 - A storage for the VMs' disks, and a network where VMs get an address from **DHCP**, with more free addresses
-  than VMs you plan.
+  than VMs you plan, or a [range of static addresses](../concepts/cloudinitconfig.md#static-addresses).
 
 **Kubernetes**
 

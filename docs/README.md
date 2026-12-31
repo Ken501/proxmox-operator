@@ -81,6 +81,7 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | Cloud-init: merges `userData` with hostname, user and SSH keys, delivers it as a NoCloud ISO | Done |
 | Deleting a VMNodePool deletes its VMs and ISOs (finalizer) | Done |
 | VM addresses from the QEMU guest agent; a VM is Ready once the agent answers | Done |
+| Static addresses from a range, instead of DHCP | Done |
 | HostConfig: configures hosts over SSH with Ansible, in Jobs | Done |
 | HostConfig: copies files, such as certificates, from Secrets and ConfigMaps | Done |
 | HostConfig: joins hosts and a VMNodePool's VMs to the cluster with kubeadm | Done |
@@ -96,6 +97,7 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | Budgets: how many VMs may go at once, and when | Done |
 | Choosing Proxmox nodes: a list, weights, strategies, and limits for memory and VMs per node | Done |
 | VMTemplate: makes VM templates from cloud images (off by default) | Done |
+| VMTemplate: installs packages in its templates | Done |
 | Replacing outdated VMs step by step when their configuration changes (off by default) | Done |
 | Restarting or replacing VMs that stay unhealthy, and those of a Proxmox node that fails (off by default) | Done |
 | Emptying a Proxmox node for maintenance | Done |

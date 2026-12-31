@@ -87,6 +87,9 @@ func (p *pass) refuseTaken(ctx context.Context, e *v1alpha1.VMStatus, node strin
 	e.TakenAddress = address
 	e.Phase = v1alpha1.VMPhaseFailed
 	e.Message = fmt.Sprintf("its DHCP server gave it %s, which %s has; it is powered off and replaced later. Leave this address out of the DHCP range", address, by)
+	if address == e.AssignedAddress {
+		e.Message = fmt.Sprintf("its static address %s is one that %s has; it is powered off and replaced later. Leave this address out of the range in the CloudInitConfig", address, by)
+	}
 	p.powerOff(ctx, e, node, vmid)
 	return true
 }

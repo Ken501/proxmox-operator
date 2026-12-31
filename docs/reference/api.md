@@ -94,7 +94,7 @@ _Appears in:_
 | `template` _[TemplateSelector](#templateselector)_ | Template selects the Proxmox VM template the VMs are cloned from. The template<br />must have cloud-init installed; its own cloud-init drive is replaced by the<br />operator's ISO. |  |  |
 | `storage` _string_ | Storage is the Proxmox storage the cloned disks are written to. It must allow<br />the `images` content type and be available on every node VMs are placed on. |  | MinLength: 1 <br /> |
 | `isoStorage` _string_ | ISOStorage is the Proxmox storage the operator uploads each VM's cloud-init ISO<br />to, on the VM's node. It must allow the `iso` content type. Each ISO is a few<br />kilobytes and is deleted with its VM, so a small, dedicated storage is enough. |  | MinLength: 1 <br /> |
-| `network` _[NetworkSpec](#networkspec)_ | Network configures the VM's first network interface, net0, which replaces the<br />template's (with a new MAC address). The interface gets its address from DHCP. | \{  \} | Optional: \{\} <br /> |
+| `network` _[VMNetworkSpec](#vmnetworkspec)_ | Network configures the VM's first network interface, net0, which replaces the<br />template's (with a new MAC address). The interface gets its address from DHCP, or<br />from a range, see IPv4. | \{  \} | Optional: \{\} <br /> |
 | `user` _string_ | User is the name of the default user cloud-init creates. When unset, the<br />image's default user is kept (for example `ubuntu` on Ubuntu cloud images). |  | MaxLength: 32 <br />Pattern: `^[a-z_][a-z0-9_-]*$` <br />Optional: \{\} <br /> |
 | `sshAuthorizedKeys` _string array_ | SSHAuthorizedKeys are public keys added to the default user. |  | Optional: \{\} <br /> |
 | `userData` _string_ | UserData is a cloud-config document (it must start with `#cloud-config`) that<br />cloud-init runs on first boot. The operator adds the hostname, the user, the<br />SSH keys and, when Kubernetes is set, the steps that join the cluster. Its own<br />commands run after the ones in this document. |  | Optional: \{\} <br /> |
@@ -407,6 +407,25 @@ _Appears in:_
 | `message` _string_ | Message explains the state. |  | Optional: \{\} <br /> |
 
 
+#### IPv4Spec
+
+
+
+IPv4Spec is a range of static addresses and what goes with them.
+
+
+
+_Appears in:_
+- [VMNetworkSpec](#vmnetworkspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `addresses` _string array_ | Addresses are the addresses that VMs get: single ones, and ranges such as<br />`192.0.2.100-192.0.2.150`. Nothing else may use them. CloudInitConfigs may share them. |  | MaxItems: 64 <br />MinItems: 1 <br />items:Pattern: `^[0-9]+(\.[0-9]+)\{3\}(-[0-9]+(\.[0-9]+)\{3\})?$` <br /> |
+| `prefix` _integer_ | Prefix is the length of the network's prefix, for example 24. |  | Maximum: 30 <br />Minimum: 8 <br /> |
+| `gateway` _string_ | Gateway is the address of the network's router. VMs never get it. |  | Pattern: `^[0-9]+(\.[0-9]+)\{3\}$` <br /> |
+| `nameservers` _string array_ | Nameservers are the DNS servers of the VMs. Without any, VMs can't resolve names,<br />unless the image or UserData configures them. |  | MaxItems: 3 <br />items:Pattern: `^[0-9]+(\.[0-9]+)\{3\}$` <br />Optional: \{\} <br /> |
+
+
 #### ImageSources
 
 
@@ -603,8 +622,8 @@ NetworkSpec configures a VM network interface.
 
 
 _Appears in:_
-- [CloudInitConfigSpec](#cloudinitconfigspec)
 - [TemplatePreparation](#templatepreparation)
+- [VMNetworkSpec](#vmnetworkspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -1072,6 +1091,25 @@ _Appears in:_
 | `vmid` _integer_ | VMID of the template. |  | Minimum: 100 <br />Optional: \{\} <br /> |
 
 
+#### VMNetworkSpec
+
+
+
+VMNetworkSpec configures the first network interface of a VMNodePool's VMs.
+
+
+
+_Appears in:_
+- [CloudInitConfigSpec](#cloudinitconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `bridge` _string_ | Bridge is the Proxmox bridge the interface is attached to. | vmbr0 | Pattern: `^[a-zA-Z][a-zA-Z0-9_.-]*$` <br />Optional: \{\} <br /> |
+| `vlan` _integer_ | VLAN is the VLAN tag of the interface. Unset means untagged. |  | Maximum: 4094 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `model` _string_ | Model is the emulated network card. | virtio | Enum: [virtio e1000 e1000e rtl8139 vmxnet3] <br />Optional: \{\} <br /> |
+| `ipv4` _[IPv4Spec](#ipv4spec)_ | IPv4, when set, gives each VM a static address from a range, instead of one from DHCP. |  | Optional: \{\} <br /> |
+
+
 #### VMNodePool
 
 
@@ -1249,6 +1287,7 @@ _Appears in:_
 | `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is how much memory the VM has in Proxmox, once it is configured. |  | Optional: \{\} <br /> |
 | `phase` _[VMPhase](#vmphase)_ | Phase is where the VM is in its life. |  | Enum: [Creating Starting Joining Ready Deleting Failed] <br /> |
 | `addresses` _string array_ | Addresses are the IP addresses of the VM's first network interface, as its<br />QEMU guest agent reports them: IPv4 first, without loopback and link-local<br />addresses. |  | Optional: \{\} <br /> |
+| `assignedAddress` _string_ | AssignedAddress is the static address that the operator chose for the VM, from the range in<br />its CloudInitConfig. It's free again when the VM is gone. |  | Optional: \{\} <br /> |
 | `takenAddress` _string_ | TakenAddress is an address that the VM got although the cluster already used it. The VM is<br />kept off, and replaced later. |  | Optional: \{\} <br /> |
 | `hostKeys` _string array_ | HostKeys are the VM's public SSH host keys, as its QEMU guest agent reports them.<br />HostConfigs only accept these. |  | Optional: \{\} <br /> |
 | `hostKeysMessage` _string_ | HostKeysMessage says why the VM's SSH host keys can't be known. HostConfigs then<br />accept any key from it. |  | Optional: \{\} <br /> |

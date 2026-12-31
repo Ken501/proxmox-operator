@@ -21,10 +21,31 @@ func hashInput() (*v1alpha1.VMNodePool, *v1alpha1.CloudInitConfig) {
 		Cores: 2, Memory: resource.MustParse("4Gi"), DiskSize: ptr(resource.MustParse("20Gi")), CPUType: "host", StartOnBoot: ptr(true),
 	}}}
 	cic := &v1alpha1.CloudInitConfig{Spec: v1alpha1.CloudInitConfigSpec{
-		Template: v1alpha1.TemplateSelector{Name: "ubuntu"}, Storage: "a", ISOStorage: "b", Network: v1alpha1.NetworkSpec{Bridge: "vmbr0"},
+		Template: v1alpha1.TemplateSelector{Name: "ubuntu"}, Storage: "a", ISOStorage: "b", Network: v1alpha1.VMNetworkSpec{NetworkSpec: v1alpha1.NetworkSpec{Bridge: "vmbr0"}},
 		User: "me", SSHAuthorizedKeys: []string{"ssh-ed25519 A"}, UserData: "#cloud-config\n", InstallGuestAgent: ptr(true),
 	}}
 	return np, cic
+}
+
+// A longer range of static addresses is no reason to replace VMs, another gateway is one.
+func TestConfigHashStaticAddresses(t *testing.T) {
+	key := bytes.Repeat([]byte{1}, hashKeySize)
+	hash := func(address, gateway string) string {
+		np, cic := hashInput()
+		cic.Spec.Network.IPv4 = &v1alpha1.IPv4Spec{Addresses: []string{address}, Prefix: 24, Gateway: gateway}
+		h := configHash(key, np, poolSize(np), cic)
+		if cic.Spec.Network.IPv4.Addresses == nil {
+			t.Error("the CloudInitConfig was changed")
+		}
+		return h
+	}
+	base := hash("192.0.2.10", "192.0.2.1")
+	if hash("192.0.2.10-192.0.2.20", "192.0.2.1") != base {
+		t.Error("another range gives another hash")
+	}
+	if hash("192.0.2.10", "192.0.2.2") == base {
+		t.Error("another gateway gives the same hash")
+	}
 }
 
 func TestConfigHash(t *testing.T) {
@@ -47,12 +68,15 @@ func TestConfigHash(t *testing.T) {
 		"memory": {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) {
 			np.Spec.VM.Memory = resource.MustParse("8Gi")
 		}, false},
-		"disk":        {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.VM.DiskSize = nil }, false},
-		"cpu type":    {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.VM.CPUType = "" }, false},
-		"onboot":      {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.VM.StartOnBoot = ptr(false) }, false},
-		"template":    {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.Template.Name = "debian" }, false},
-		"storage":     {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.Storage = "c" }, false},
-		"network":     {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.Network.VLAN = ptr(int32(5)) }, false},
+		"disk":     {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.VM.DiskSize = nil }, false},
+		"cpu type": {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.VM.CPUType = "" }, false},
+		"onboot":   {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.VM.StartOnBoot = ptr(false) }, false},
+		"template": {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.Template.Name = "debian" }, false},
+		"storage":  {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.Storage = "c" }, false},
+		"network":  {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.Network.VLAN = ptr(int32(5)) }, false},
+		"static addresses": {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) {
+			c.Spec.Network.IPv4 = &v1alpha1.IPv4Spec{Addresses: []string{"192.0.2.10"}, Prefix: 24, Gateway: "192.0.2.1"}
+		}, false},
 		"user":        {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.User = "" }, false},
 		"SSH keys":    {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.SSHAuthorizedKeys = nil }, false},
 		"user data":   {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.UserData += "a: b\n" }, false},

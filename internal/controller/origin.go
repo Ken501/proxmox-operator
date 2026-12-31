@@ -41,7 +41,7 @@ func (p *pass) origin(ctx context.Context, tpl v1alpha1.TemplateRef, size vmSize
 }
 
 // configHash is the hash of what a node pool's VMs of a size are built from. It leaves out what
-// makes no other VM: Proxmox tags, the ISO storage, and where VMs are placed. The key keeps
+// makes no other VM: Proxmox tags, the ISO storage, the range of static addresses, and where VMs are placed. The key keeps
 // people who can read nodes from testing guesses of a password in the user data against it.
 //
 // Another hash means that a VM is out of date. So a new field may only be added in a way that
@@ -52,11 +52,16 @@ func configHash(key []byte, nodePool *v1alpha1.VMNodePool, size vmSize, cic *v1a
 	if vm.DiskSize != nil {
 		disk = vm.DiskSize.Value()
 	}
+	network := c.Network
+	if network.IPv4 != nil { // a longer range replaces no VMs
+		v4 := *network.IPv4
+		v4.Addresses, network.IPv4 = nil, &v4
+	}
 	mac := hmac.New(sha256.New, key)
 	// Written to a hash, and made of plain values: this can't fail.
 	_ = json.NewEncoder(mac).Encode([]any{
 		size.cores, size.mib, disk, vm.CPUType, ptrValue(vm.StartOnBoot),
-		c.Template, c.Storage, c.Network, c.User, append([]string{}, c.SSHAuthorizedKeys...), c.UserData, ptrValue(c.InstallGuestAgent),
+		c.Template, c.Storage, network, c.User, append([]string{}, c.SSHAuthorizedKeys...), c.UserData, ptrValue(c.InstallGuestAgent),
 	})
 	return hex.EncodeToString(mac.Sum(nil))[:12]
 }
