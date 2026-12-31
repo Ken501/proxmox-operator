@@ -336,6 +336,9 @@ func (p *pass) cloneInFlight(ctx context.Context, e v1alpha1.VMStatus, age time.
 	return age < cloneGrace, false, fmt.Sprintf("cloning VM %s didn't start or failed", e.Name)
 }
 
+// startStep is the step that starts a VM.
+const startStep = "starting the VM"
+
 // pending follows the last task of a VM. working is true while the task runs, or while
 // Proxmox can't say; err is the task's error once it failed. step says what the task
 // does. A finished task is forgotten, so its error is returned once.
@@ -728,8 +731,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 			p.busy = true
 			return
 		}
-		if deviceTaken(e, err) {
-			// Another VM has it, maybe for good. This one has never been up, so nothing is lost.
+		if p.startsElsewhere(ctx, e, step) {
 			e.Phase, e.Message = v1alpha1.VMPhaseDeleting, fmt.Sprintf("%s: %v", step, err)
 			p.busy = true
 			p.fail(ctx, *e, true, fmt.Sprintf("VM %s can't start on %s: %v", e.Name, node, err))
@@ -862,7 +864,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		e.Phase = v1alpha1.VMPhaseStarting
 		e.StartedAt = &metav1.Time{Time: p.now()}
 	}
-	if !run("starting the VM", upid, err) {
+	if !run(startStep, upid, err) {
 		return
 	}
 	p.event(ctx, e, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)

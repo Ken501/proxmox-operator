@@ -58,7 +58,7 @@ func pciParams(mappings []string, cfg proxmox.VMConfig) map[string]string {
 
 // noDevice returns why a Proxmox node has no PCI devices for another VM of the pool, "" when it
 // has. It only knows of the operator's own VMs. When another VM uses a device, Proxmox refuses
-// to start the new one, see deviceTaken. The devices of the VM
+// to start the new one, see startsElsewhere. The devices of the VM
 // without count as free.
 func (p *pass) noDevice(node string, s surroundings, without *v1alpha1.VMStatus) string {
 	want := map[string]int{}
@@ -104,10 +104,23 @@ func (p *pass) devicesUsed(node, mapping string, s surroundings, without *v1alph
 	return n
 }
 
-// deviceTaken is true when a VM that has never been up can't start because another one uses its
-// PCI device.
-func deviceTaken(e *v1alpha1.VMStatus, err error) bool {
-	return len(e.PCIDevices) > 0 && len(e.Addresses) == 0 && strings.Contains(err.Error(), "PCI device") && strings.Contains(err.Error(), "already in use")
+// startsElsewhere is true when a VM with PCI devices that can't start should be created again on
+// another Proxmox node: another VM may have its device, maybe for good. It has never been up, so
+// nothing is lost. When no other node can take it, it stays, and the operator goes on trying.
+func (p *pass) startsElsewhere(ctx context.Context, e *v1alpha1.VMStatus, step string) bool {
+	if step != startStep || len(e.PCIDevices) == 0 || len(e.Addresses) > 0 {
+		return false
+	}
+	around, err := p.lookAround(ctx)
+	if err != nil {
+		return false // a later pass asks again
+	}
+	nodes, err := p.withRoom(around, sizeOf(p.nodePool, e))
+	failed := p.recentlyFailed()
+	return err == nil && slices.ContainsFunc(nodes, func(n proxmox.Resource) bool {
+		_, before := failed[n.Node]
+		return n.Node != e.Node && !before
+	})
 }
 
 // holding returns the VMs that must go before a new one can be created, because the new one gets

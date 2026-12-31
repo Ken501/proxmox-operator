@@ -248,3 +248,45 @@ func TestPCIDeviceAdopted(t *testing.T) {
 		t.Errorf("VMs = %+v", vms)
 	}
 }
+
+// Two VMs that are created at once don't get the same device.
+func TestPCIDevicesAtOnce(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.mappings[0].Map = pve.mappings[0].Map[:1]
+	r := pciPool(t, pve, "pci-once", 2, "gpu")
+	r.MaxNewVMs = 5
+	for range 6 {
+		_ = reconcileOnce(t, r, "pci-once")
+		if vms := nodePoolNow(t, "pci-once").Status.VMs; len(vms) > 1 {
+			t.Fatalf("VMs = %+v, want one", vms)
+		}
+	}
+}
+
+// Without another node, a VM waits for its device, and isn't cloned again and again.
+func TestPCIDeviceTakenEverywhere(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.mappings[0].Map = pve.mappings[0].Map[1:2]
+	pve.vms[77] = &fakeVM{vmid: 77, node: "pve2", hidden: true, running: true, cfg: proxmox.VMConfig{"hostpci0": "mapping=gpu"}}
+	r := pciPool(t, pve, "pci-wait", 1, "gpu")
+	now := time.Now()
+	r.Now = func() time.Time { return now }
+	names := map[string]bool{}
+	pass := func(n int) (e v1alpha1.VMStatus) {
+		for range n {
+			_ = reconcileOnce(t, r, "pci-wait")
+			for _, e = range nodePoolNow(t, "pci-wait").Status.VMs {
+				names[e.Name] = true
+			}
+			now = now.Add(20 * time.Second)
+		}
+		return e
+	}
+	if e := pass(15); e.Phase != v1alpha1.VMPhaseFailed || !strings.Contains(e.Message, "already in use") || len(names) != 1 {
+		t.Fatalf("VM %+v, names %v", e, names)
+	}
+	delete(pve.vms, 77)
+	if e := pass(4); e.Phase != v1alpha1.VMPhaseReady || len(names) != 1 {
+		t.Errorf("VM %+v, names %v", e, names)
+	}
+}

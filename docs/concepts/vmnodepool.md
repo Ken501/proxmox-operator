@@ -282,8 +282,9 @@ Mappings*. A VM gets one device of the mapping. List a mapping twice for two.
 
 **Where the VMs go:** only to Proxmox nodes that have a free device. The operator counts what its own VMs have, also
 those that are powered off. When there is none left, no VM is created, and the condition `Ready` says so for each Proxmox
-node. The operator doesn't know which devices other VMs use. If a new VM can't start because another one has its device,
-the operator deletes it and prefers other Proxmox nodes for the next one.
+node. The operator doesn't know which devices other VMs use. If a new VM can't start, for example because another one has its
+device, the operator deletes it and creates one on another Proxmox node. When no other node has a free device, it keeps the VM
+and goes on trying to start it.
 
 **Replacing a VM:** if a device is free, the new VM comes first, as [always](#replacing-them). Otherwise the old one goes
 first, and the pool has one VM less meanwhile. An old VM stays if its pods have no room on other nodes, so a pod that
