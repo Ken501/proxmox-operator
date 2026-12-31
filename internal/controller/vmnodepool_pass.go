@@ -293,6 +293,7 @@ func (p *pass) sync(ctx context.Context) {
 				e.InitialName = name
 			}
 			e.AssignedAddress, e.ExtraAddresses = recordedAddresses(obs.cfg)
+			e.PCIDevices = mappingsIn(obs.cfg)
 			kept = append(kept, e)
 			p.event(ctx, &e, normal, "Adopted", "found VM %s (VMID %d) in Proxmox", e.Name, vmid)
 		}
@@ -334,6 +335,9 @@ func (p *pass) cloneInFlight(ctx context.Context, e v1alpha1.VMStatus, age time.
 	// The operator was restarted, or another replica took over, so the reason is unknown.
 	return age < cloneGrace, false, fmt.Sprintf("cloning VM %s didn't start or failed", e.Name)
 }
+
+// startStep is the step that starts a VM.
+const startStep = "starting the VM"
 
 // pending follows the last task of a VM. working is true while the task runs, or while
 // Proxmox can't say; err is the task's error once it failed. step says what the task
@@ -539,6 +543,7 @@ func (p *pass) scale(ctx context.Context) {
 
 			AssignedAddress: address,
 			ExtraAddresses:  extra,
+			PCIDevices:      mappingsOf(p.nodePool),
 		})
 		p.newVMs[name] = tpl
 		if isExtra {
@@ -726,6 +731,12 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 			p.busy = true
 			return
 		}
+		if p.startsElsewhere(ctx, e, step) {
+			e.Phase, e.Message = v1alpha1.VMPhaseDeleting, fmt.Sprintf("%s: %v", step, err)
+			p.busy = true
+			p.fail(ctx, *e, true, fmt.Sprintf("VM %s can't start on %s: %v", e.Name, node, err))
+			return
+		}
 		e.Phase = v1alpha1.VMPhaseFailed
 		e.Message = fmt.Sprintf("%s: %v", step, err)
 		p.errs = append(p.errs, fmt.Errorf("VM %s: %s", e.Name, e.Message))
@@ -776,6 +787,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 			p.busy = true
 			return
 		}
+		e.PCIDevices = append(mappingsIn(cfg), mappingsOf(p.nodePool)...) // the template's too; and the spec can have changed since
 		upid, err := p.Proxmox.UpdateVMConfig(ctx, node, vmid, p.hardware(e, cfg))
 		if !run("configuring the VM", upid, err) {
 			return
@@ -852,7 +864,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		e.Phase = v1alpha1.VMPhaseStarting
 		e.StartedAt = &metav1.Time{Time: p.now()}
 	}
-	if !run("starting the VM", upid, err) {
+	if !run(startStep, upid, err) {
 		return
 	}
 	p.event(ctx, e, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)
@@ -1052,6 +1064,9 @@ func (p *pass) hardware(e *v1alpha1.VMStatus, cfg proxmox.VMConfig) url.Values {
 	params.Set("net0", netDevice(net.NetworkSpec, filter))
 	for i, extra := range p.cic.Spec.ExtraNetworks {
 		params.Set(fmt.Sprintf("net%d", i+1), netDevice(extra.NetworkSpec, filter))
+	}
+	for key, value := range pciParams(mappingsOf(p.nodePool), cfg) {
+		params.Set(key, value)
 	}
 	if drives := cloudInitDrives(cfg); len(drives) > 0 {
 		slices.Sort(drives)

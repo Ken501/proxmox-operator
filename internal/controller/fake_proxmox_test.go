@@ -29,6 +29,7 @@ type fakeProxmox struct {
 	before   func(call string)
 	nodes    []proxmox.Resource
 	storages []proxmox.Storage
+	mappings []proxmox.PCIMapping
 	vms      map[int]*fakeVM
 	// extra are listed as they are, for example containers.
 	extra []proxmox.Resource
@@ -109,6 +110,9 @@ func newFakeProxmox() *fakeProxmox {
 			{Storage: "local", Type: "dir", Content: "iso,vztmpl,backup"},
 			{Storage: "local-lvm", Type: "lvmthin", Content: "images,rootdir"},
 		},
+		mappings: []proxmox.PCIMapping{{ID: "gpu", Map: []string{
+			"node=pve1,path=0000:01:00,id=10de:1234", "node=pve2,path=0000:01:00,id=10de:1234", "node=pve3,path=0000:01:00,id=10de:1234",
+		}}},
 		vms:   map[int]*fakeVM{},
 		isos:  map[string][]byte{},
 		tasks: map[string]proxmox.TaskStatus{},
@@ -246,6 +250,25 @@ func (f *fakeProxmox) Storages(context.Context) ([]proxmox.Storage, error) {
 		return nil, err
 	}
 	return slices.Clone(f.storages), nil
+}
+
+func (f *fakeProxmox) PCIMappings(context.Context) ([]proxmox.PCIMapping, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.mappings), f.call("PCIMappings")
+}
+
+// gpus counts the devices of the mapping gpu that running VMs on a node have, also those of
+// other users.
+func (f *fakeProxmox) gpus(node string) (n int) {
+	for _, v := range f.vms {
+		for i := 0; v.running && v.node == node && i < 16; i++ {
+			if strings.HasPrefix(v.cfg[fmt.Sprintf("hostpci%d", i)], "mapping=gpu") {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 func (f *fakeProxmox) NextID(context.Context) (int, error) {
@@ -449,6 +472,10 @@ func (f *fakeProxmox) power(node string, vmid int, on bool) (string, error) {
 	}
 	v.running = on
 	upid := f.task("qmstart", node)
+	if on && f.gpus(node) > 0 && f.gpus(node) > f.mappings[0].DevicesOn(node) {
+		v.running = false
+		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: "PCI device '0000:01:00.0' already in use by VMID '77'"}
+	}
 	if on && f.startExit != nil {
 		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: f.startExit(vmid)}
 	}

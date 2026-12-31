@@ -880,6 +880,22 @@ _Appears in:_
 | `Maintenance` | OutdatedMaintenance means the VMNodePool's annotation `pvekit.dev/proxmox-maintenance`<br />names the VM's Proxmox node.<br /> |
 
 
+#### PCIDevice
+
+
+
+PCIDevice is a PCI device of the Proxmox node that a VM gets for itself.
+
+
+
+_Appears in:_
+- [VMSpec](#vmspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `mapping` _string_ | Mapping is the name of a PCI resource mapping in Proxmox. The VM gets one of its devices<br />that is free. List it twice for two of them. |  | MaxLength: 128 <br />Pattern: `^[A-Za-z][A-Za-z0-9_-]+$` <br /> |
+
+
 #### Placement
 
 
@@ -1420,6 +1436,7 @@ _Appears in:_
 | `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is the VM's memory, a whole number of MiB (for example `4Gi` or<br />`3072Mi`). |  |  |
 | `diskSize` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | DiskSize grows the template's boot disk to this size. Disks are never shrunk;<br />when unset or smaller than the template's disk, the disk keeps its size. |  | Optional: \{\} <br /> |
 | `extraDisks` _[ExtraDisk](#extradisk) array_ | ExtraDisks are more, empty disks for each VM. They are deleted with it. |  | MaxItems: 8 <br />Optional: \{\} <br /> |
+| `pciDevices` _[PCIDevice](#pcidevice) array_ | PCIDevices are devices of the Proxmox node that each VM gets for itself, such as a GPU.<br />VMs are only created on Proxmox nodes that have them free. |  | MaxItems: 8 <br />Optional: \{\} <br /> |
 | `cpuType` _string_ | CPUType is the Proxmox CPU type, for example `host` or `x86-64-v2-AES`. When<br />unset, the template's CPU type is kept. If that has none either, Proxmox uses<br />a basic model that much of today's software doesn't run on. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 | `startOnBoot` _boolean_ | StartOnBoot starts the VM when its Proxmox node boots. | true | Optional: \{\} <br /> |
 | `tags` _string array_ | Tags are added to the VMs in Proxmox, next to the operator's own tags and those of<br />the CloudInitConfig. A change only reaches VMs that are created afterwards. |  | items:Pattern: `^[a-z0-9_][a-z0-9_.+-]*$` <br />Optional: \{\} <br /> |
@@ -1448,6 +1465,7 @@ _Appears in:_
 | `addresses` _string array_ | Addresses are the IP addresses of the VM's first network interface, as its<br />QEMU guest agent reports them: IPv4 first, without loopback and link-local<br />addresses. |  | Optional: \{\} <br /> |
 | `assignedAddress` _string_ | AssignedAddress is the static address that the operator chose for the VM, from the range in<br />its CloudInitConfig. It's free again when the VM is gone. |  | Optional: \{\} <br /> |
 | `extraAddresses` _string array_ | ExtraAddresses are the static addresses that the operator chose for the interfaces in<br />ExtraNetworks of the CloudInitConfig, in the same order. |  | Optional: \{\} <br /> |
+| `pciDevices` _string array_ | PCIDevices are the PCI resource mappings that the VM has a device of, one entry per device. |  | Optional: \{\} <br /> |
 | `takenAddress` _string_ | TakenAddress is an address that the VM got although the cluster already used it. The VM is<br />kept off, and replaced later. |  | Optional: \{\} <br /> |
 | `hostKeys` _string array_ | HostKeys are the VM's public SSH host keys, as its QEMU guest agent reports them.<br />HostConfigs only accept these. |  | Optional: \{\} <br /> |
 | `hostKeysMessage` _string_ | HostKeysMessage says why the VM's SSH host keys can't be known. HostConfigs then<br />accept any key from it. |  | Optional: \{\} <br /> |

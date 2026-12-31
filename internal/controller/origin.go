@@ -83,6 +83,10 @@ func configHash(key []byte, nodePool *v1alpha1.VMNodePool, size vmSize, cic *v1a
 		slices.SortFunc(extra, func(a, b []any) int { return cmp.Compare(a[0].(string), b[0].(string)) })
 		_ = json.NewEncoder(mac).Encode(map[string]any{"extraDisks": extra})
 	}
+	if devices := mappingsOf(nodePool); len(devices) > 0 {
+		slices.Sort(devices)
+		_ = json.NewEncoder(mac).Encode(map[string]any{"pciDevices": devices})
+	}
 	return hex.EncodeToString(mac.Sum(nil))[:12]
 }
 

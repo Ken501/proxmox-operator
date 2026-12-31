@@ -493,6 +493,27 @@ spec:
                       `3072Mi`).
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
+                  pciDevices:
+                    description: |-
+                      PCIDevices are devices of the Proxmox node that each VM gets for itself, such as a GPU.
+                      VMs are only created on Proxmox nodes that have them free.
+                    items:
+                      description: PCIDevice is a PCI device of the Proxmox node that
+                        a VM gets for itself.
+                      properties:
+                        mapping:
+                          description: |-
+                            Mapping is the name of a PCI resource mapping in Proxmox. The VM gets one of its devices
+                            that is free. List it twice for two of them.
+                          maxLength: 128
+                          pattern: ^[A-Za-z][A-Za-z0-9_-]+$
+                          type: string
+                      required:
+                      - mapping
+                      type: object
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-type: atomic
                   startOnBoot:
                     default: true
                     description: StartOnBoot starts the VM when its Proxmox node boots.
@@ -944,6 +965,13 @@ spec:
                         type: string
                       type: array
                       x-kubernetes-list-type: set
+                    pciDevices:
+                      description: PCIDevices are the PCI resource mappings that the
+                        VM has a device of, one entry per device.
+                      items:
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: atomic
                     phase:
                       description: Phase is where the VM is in its life.
                       enum:

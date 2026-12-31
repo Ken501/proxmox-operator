@@ -97,6 +97,15 @@ type CloudInitConfigReference struct {
 	Name string `json:"name"`
 }
 
+// PCIDevice is a PCI device of the Proxmox node that a VM gets for itself.
+type PCIDevice struct {
+	// Mapping is the name of a PCI resource mapping in Proxmox. The VM gets one of its devices
+	// that is free. List it twice for two of them.
+	// +kubebuilder:validation:MaxLength=128
+	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9_-]+$`
+	Mapping string `json:"mapping"`
+}
+
 // ExtraDisk is an empty disk that each VM gets besides its boot disk.
 type ExtraDisk struct {
 	// Name is the disk's serial number, by which the VM finds it as
@@ -202,6 +211,13 @@ type VMSpec struct {
 	// +listMapKey=name
 	// +optional
 	ExtraDisks []ExtraDisk `json:"extraDisks,omitempty"`
+
+	// PCIDevices are devices of the Proxmox node that each VM gets for itself, such as a GPU.
+	// VMs are only created on Proxmox nodes that have them free.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=atomic
+	// +optional
+	PCIDevices []PCIDevice `json:"pciDevices,omitempty"`
 
 	// CPUType is the Proxmox CPU type, for example `host` or `x86-64-v2-AES`. When
 	// unset, the template's CPU type is kept. If that has none either, Proxmox uses
@@ -546,6 +562,11 @@ type VMStatus struct {
 	// +listType=atomic
 	// +optional
 	ExtraAddresses []string `json:"extraAddresses,omitempty"`
+
+	// PCIDevices are the PCI resource mappings that the VM has a device of, one entry per device.
+	// +listType=atomic
+	// +optional
+	PCIDevices []string `json:"pciDevices,omitempty"`
 
 	// TakenAddress is an address that the VM got although the cluster already used it. The VM is
 	// kept off, and replaced later.

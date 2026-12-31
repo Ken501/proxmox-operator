@@ -19,6 +19,7 @@ import (
 type surroundings struct {
 	storages []proxmox.Storage
 	pools    []v1alpha1.VMNodePool // the others
+	mappings []proxmox.PCIMapping  // only read when the VMs get PCI devices
 }
 
 func (p *pass) lookAround(ctx context.Context) (surroundings, error) {
@@ -27,7 +28,13 @@ func (p *pass) lookAround(ctx context.Context) (surroundings, error) {
 	if s.storages, err = p.Proxmox.Storages(ctx); err != nil {
 		return s, fmt.Errorf("listing storages: %w", err)
 	}
-	if where := p.nodePool.Spec.Placement; where.MinFreeMemory == nil && (where.Strategy == "" || where.Strategy == v1alpha1.PlacementSpread) {
+	devices := len(p.nodePool.Spec.VM.PCIDevices) > 0
+	if devices {
+		if s.mappings, err = p.Proxmox.PCIMappings(ctx); err != nil {
+			return s, fmt.Errorf("listing PCI resource mappings: %w", err)
+		}
+	}
+	if where := p.nodePool.Spec.Placement; !devices && where.MinFreeMemory == nil && (where.Strategy == "" || where.Strategy == v1alpha1.PlacementSpread) {
 		return s, nil
 	}
 	var list v1alpha1.VMNodePoolList
@@ -82,6 +89,9 @@ func (p *pass) noRoom(node proxmox.Resource, s surroundings, size vmSize) string
 		case !s.storages[i].AvailableOn(node.Node):
 			return fmt.Sprintf("the storage %s of the extra disk %s isn't available there", id, d.Name)
 		}
+	}
+	if msg := p.noDevice(node.Node, s, nil); msg != "" {
+		return msg
 	}
 	if most := p.nodePool.Spec.Placement.MaxVMsPerNode; most != nil {
 		if n := vmsOn(p.nodePool, node.Node); n >= int(*most) {

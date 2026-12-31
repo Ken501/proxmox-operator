@@ -107,7 +107,7 @@ pveum acl modify /vms/9001 --users proxmox-operator@pve --roles ProxmoxOperatorT
 ```
 
 Until then, CloudInitConfigs that use it report `TemplateNotFound` or `StorageNotFound`, since the token can't see
-it.
+it. [PCI devices](../concepts/vmnodepool.md#pci-devices) need a grant as well.
 
 ## 2. Create the namespace and the credentials Secret
 

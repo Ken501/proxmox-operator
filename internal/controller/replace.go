@@ -197,8 +197,19 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 		return cmp.Or(min(deletionRank(*a.vm), 2)-min(deletionRank(*b.vm), 2), createdAt(*a.vm, p.now()).Compare(createdAt(*b.vm, p.now())))
 	})
 
-	// VMs with fixed names can't be there twice, so with these the old one goes first.
-	if moving == nil && np.Status.ExtraVMs == 0 && len(np.Spec.VMNames) == 0 && len(active) <= target(np) {
+	// VMs with fixed names can't be there twice, so with these the old one goes first. The same
+	// goes for PCI devices when there is no other one.
+	oldFirst := len(np.Spec.VMNames) > 0
+	if !oldFirst && moving == nil && np.Status.ExtraVMs == 0 {
+		first, err := p.holding(ctx, may)
+		if err != nil {
+			return unknown(v1alpha1.ReasonReadError, "looking for free PCI devices: %v", err)
+		}
+		if oldFirst = len(first) > 0; oldFirst {
+			may = first
+		}
+	}
+	if moving == nil && np.Status.ExtraVMs == 0 && !oldFirst && len(active) <= target(np) {
 		if p.waiting {
 			return waiting("%d VM(s) to replace stay for now: pods are waiting for VMs, and these come first", outdated)
 		}
