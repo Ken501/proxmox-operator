@@ -162,3 +162,35 @@ func TestExtendedResourceNames(t *testing.T) {
 		t.Error("0 is accepted")
 	}
 }
+
+// When the GPU never comes, a pod goes to another pool that says it has one. As long as it may
+// still come, it doesn't.
+func TestExtendedResourcesElsewhere(t *testing.T) {
+	const name, other = "gpu-pool-a", "gpu-pool-b"
+	pve, r := demandSetup(t, name, withGPU(1))
+	begin := time.Now()
+	now := begin
+	r.Now = func() time.Time { return now }
+	pod := pendingGPU(t, name, "1")
+	defer removeNow(t, pod)
+	for range 5 {
+		mustReconcile(t, r, name)
+	}
+	joinNodes(t, name, 0)
+	scalingPool(t, pve, other, withGPU(1))
+	for ; now.Sub(begin) < 50*time.Minute; now = now.Add(2 * time.Minute) {
+		mustReconcile(t, r, name)
+		mustReconcile(t, r, other)
+	}
+	a, _ := scaling(t, name)
+	if b, c := scaling(t, other); a != 1 || b != 0 {
+		t.Fatalf("%d and %d VMs wanted, want 1 and 0; %+v", a, b, c)
+	}
+	for ; now.Sub(begin) < 70*time.Minute; now = now.Add(2 * time.Minute) {
+		mustReconcile(t, r, name)
+		mustReconcile(t, r, other)
+	}
+	if b, c := scaling(t, other); b != 1 {
+		t.Errorf("%d VMs wanted in the other pool, want 1; %+v", b, c)
+	}
+}
