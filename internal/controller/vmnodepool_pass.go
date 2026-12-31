@@ -295,6 +295,9 @@ func (p *pass) sync(ctx context.Context) {
 			}
 			e.AssignedAddress, e.ExtraAddresses = recordedAddresses(obs.cfg)
 			e.PCIDevices = mappingsIn(obs.cfg)
+			if name := nameFromISO(obs.cfg["ide2"]); name != "" {
+				e.StartedAt = e.CreatedAt // the ISO is attached right before the first start: it may have run
+			}
 			kept = append(kept, e)
 			p.event(ctx, &e, normal, "Adopted", "found VM %s (VMID %d) in Proxmox", e.Name, vmid)
 		}
@@ -337,8 +340,12 @@ func (p *pass) cloneInFlight(ctx context.Context, e v1alpha1.VMStatus, age time.
 	return age < cloneGrace, false, fmt.Sprintf("cloning VM %s didn't start or failed", e.Name)
 }
 
-// startStep is the step that starts a VM.
-const startStep = "starting the VM"
+// startStep is the step that starts a VM, and firstStart the one that does so for a VM that has
+// never run.
+const (
+	startStep  = "starting the VM"
+	firstStart = "starting the VM for the first time"
+)
 
 // pending follows the last task of a VM. working is true while the task runs, or while
 // Proxmox can't say; err is the task's error once it failed. step says what the task
@@ -724,6 +731,9 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		return
 	}
 	fail := func(step string, err error) {
+		if step == firstStart {
+			e.StartedAt = nil // it still has never run
+		}
 		if proxmox.IsTransient(err) {
 			// Proxmox is slow or busy. The next pass looks at what happened and goes on.
 			vmLog(ctx, e).Info("Proxmox is busy; trying again", "step", step, "error", err.Error())
@@ -743,7 +753,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 			p.fail(ctx, *e, true, fmt.Sprintf("VM %s can't start on %s: %v", e.Name, node, err))
 			return
 		}
-		if p.givesUp(e, cfg) {
+		if p.givesUp(e) {
 			e.Phase, e.Message = v1alpha1.VMPhaseDeleting, fmt.Sprintf("%s: %v", step, err)
 			p.busy = true
 			p.fail(ctx, *e, true, fmt.Sprintf("VM %s (VMID %d) couldn't be set up on %s for %s, and makes way for another: %s", e.Name, vmid, node, setUpPatience, e.Message))
@@ -779,6 +789,9 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	if err != nil {
 		fail("reading the VM's status", err)
 		return
+	}
+	if running && e.StartedAt == nil {
+		e.StartedAt = &metav1.Time{Time: p.now()} // someone else's start, or one that Proxmox reported as failed
 	}
 	if running && managed(cfg) {
 		// Configured and booted: spec changes apply to new VMs only.
@@ -856,7 +869,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		}
 	}
 
-	if want := p.cic.Spec.Firewall; want != nil && !hasRun {
+	if want := p.cic.Spec.Firewall; want != nil && len(e.Addresses) == 0 {
 		// Without its firewall it doesn't start.
 		if _, err := p.setFirewall(ctx, proxmox.GuestFirewall(node, "qemu", int64(vmid)), want); err != nil {
 			fail("setting up the firewall", err)
@@ -871,12 +884,16 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		return
 	}
 	e.Message = ""
+	step = startStep
+	if !hasRun {
+		step = firstStart
+	}
 	upid, err := p.Proxmox.StartVM(ctx, node, vmid)
 	if err == nil {
 		e.Phase = v1alpha1.VMPhaseStarting
 		e.StartedAt = &metav1.Time{Time: p.now()}
 	}
-	if !run(startStep, upid, err) {
+	if !run(step, upid, err) {
 		return
 	}
 	p.event(ctx, e, normal, "Started", "started VM %s (VMID %d) on %s", e.Name, vmid, node)
@@ -886,13 +903,12 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 
 // givesUp is true when a new VM should be deleted, because setting it up has failed for too long.
 // Its disks may be what fills the storage, so one goes at a time, and the others try again before
-// the next one. The cloud-init ISO is attached last, so without it the VM has never run, and
-// nothing is lost.
-func (p *pass) givesUp(e *v1alpha1.VMStatus, cfg proxmox.VMConfig) bool {
+// the next one. Only a VM that has never run goes, so nothing is lost.
+func (p *pass) givesUp(e *v1alpha1.VMStatus) bool {
 	vmid := int(e.VMID)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if e.StartedAt != nil || len(e.Addresses) > 0 || volumeOf(cfg["ide2"]) == isoVolume(p.cic.Spec.ISOStorage, initialName(*e)) {
+	if e.StartedAt != nil || len(e.Addresses) > 0 {
 		delete(p.unfinished, vmid)
 		return false
 	}

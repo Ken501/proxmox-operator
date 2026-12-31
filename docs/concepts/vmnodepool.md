@@ -283,8 +283,8 @@ Mappings*. A VM gets one device of the mapping. List a mapping twice for two.
 **Where the VMs go:** only to Proxmox nodes that have a free device. The operator counts what its own VMs have, also
 those that are powered off. When there is none left, no VM is created, and the condition `Ready` says so for each Proxmox
 node. The operator doesn't know which devices other VMs use. If a new VM can't start, for example because another one has its
-device, the operator deletes it and creates one on another Proxmox node. When no other node has a free device, it keeps the VM
-and goes on trying to start it.
+device, the operator deletes it and creates one on another Proxmox node. When no other node has a free device, it goes on
+trying for 10 minutes, as for [any new VM](#how-a-vm-is-created-and-deleted).
 
 **Replacing a VM:** if a device is free, the new VM comes first, as [always](#replacing-them). Otherwise the old one goes
 first, and the pool has one VM less meanwhile. An old VM stays if its pods have no room on other nodes, so a pod that
@@ -942,7 +942,7 @@ At most three VMs of a node pool are created and booted at the same time (`maxNe
 is dropped, a `CreateFailed` event says why, and the node pool waits before trying again:
 30 seconds, doubling up to 10 minutes, until a VM comes up.
 
-A cloned VM that can't be set up, for example because its disk can't grow on a full storage, is `Failed`, and the
+A cloned VM that can't be set up or started, for example because its disk can't grow on a full storage, is `Failed`, and the
 operator goes on trying. After 10 minutes the VM is deleted, as if its clone had failed. It has never run, so nothing
 is lost. Only one goes at a time, because the space it frees may be what the others need.
 

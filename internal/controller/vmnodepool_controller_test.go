@@ -1029,7 +1029,7 @@ func TestVMNodePoolSlowStorage(t *testing.T) {
 	pve.completeTasks("OK")
 	passes("attaching the cloud-init ISO", "UpdateVMConfig", 2)
 	pve.completeTasks("OK")
-	passes("starting the VM", "Power", 1)
+	passes("starting the VM for the first time", "Power", 1)
 
 	// The start failed after all: the VM is Failed and says why.
 	for _, v := range pve.vms {
@@ -1041,7 +1041,7 @@ func TestVMNodePoolSlowStorage(t *testing.T) {
 	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: nodePool.Name}}); err == nil {
 		t.Error("a failed start isn't retried with backoff")
 	}
-	if e := getNodePool(t, nodePool.Name).Status.VMs[0]; e.Phase != v1alpha1.VMPhaseFailed || !strings.Contains(e.Message, "starting the VM: proxmox task failed: not enough memory") {
+	if e := getNodePool(t, nodePool.Name).Status.VMs[0]; e.Phase != v1alpha1.VMPhaseFailed || !strings.Contains(e.Message, "starting the VM for the first time: proxmox task failed: not enough memory") {
 		t.Errorf("VM = %s (%s), want Failed with the task's error", e.Phase, e.Message)
 	}
 	mustReconcile(t, r, nodePool.Name)

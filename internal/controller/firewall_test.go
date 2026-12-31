@@ -341,3 +341,36 @@ func TestFirewallConfig(t *testing.T) {
 		_ = k8sClient.Delete(context.Background(), cic)
 	}
 }
+
+// The status is lost before a VM's firewall is set up. The VM is found again, and it still gets its
+// firewall before it starts.
+func TestFirewallOfFoundVM(t *testing.T) {
+	const name = "firewall-found"
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := firewallPool(t, pve, name, workersFirewall())
+	pve.firewallErr = map[string]error{"set": errors.New("not now"), "add": errors.New("not now")}
+	for range 6 {
+		_ = reconcileOnce(t, r, name)
+	}
+	np := getNodePool(t, name)
+	if len(np.Status.VMs) != 1 || pve.count("Power") > 0 {
+		t.Fatalf("VMs = %+v, want one that hasn't started", np.Status.VMs)
+	}
+	e := np.Status.VMs[0]
+	np.Status.VMs = nil
+	if err := k8sClient.Status().Update(context.Background(), &np); err != nil {
+		t.Fatal(err)
+	}
+	_ = reconcileOnce(t, r, name)
+	if pve.count("Power") > 0 {
+		t.Error("the VM started without its firewall")
+	}
+	pve.firewallErr = nil
+	for range 4 {
+		_ = reconcileOnce(t, r, name)
+	}
+	if fw := pve.firewallOf(e); pve.count("Power") == 0 || len(fw.rules) != 2 {
+		t.Errorf("rules = %+v, want two, and the VM started", fw.rules)
+	}
+}
