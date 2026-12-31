@@ -94,7 +94,7 @@ func (p *pass) look(ctx context.Context) {
 			e.Phase, e.Message = v1alpha1.VMPhaseFailed, fmt.Sprintf("no longer in Proxmox, or not in the pool %q", p.Pool)
 		case !ok || !up:
 		default:
-			running, err := p.isRunning(ctx, vm, vmid)
+			running, err := p.isRunning(ctx, e, vm)
 			switch {
 			case err != nil:
 				e.Message = fmt.Sprintf("reading the VM's status: %v", err)

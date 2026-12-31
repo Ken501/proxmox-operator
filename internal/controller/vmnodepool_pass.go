@@ -775,7 +775,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		return !working
 	}
 
-	running, err := p.isRunning(ctx, obs, vmid)
+	running, err := p.isRunning(ctx, e, obs)
 	if err != nil {
 		fail("reading the VM's status", err)
 		return
@@ -963,12 +963,13 @@ func (p *pass) unseenDisk(ctx context.Context, e *v1alpha1.VMStatus, node string
 }
 
 // isRunning reports whether a VM runs. The cluster's list of VMs, which obs is from, may
-// be some seconds old, so a VM that it shows as stopped is asked for itself.
-func (p *pass) isRunning(ctx context.Context, obs *observedVM, vmid int) (bool, error) {
-	if obs.res.Status == "running" {
+// be some seconds old, so a VM that it shows as stopped is asked for itself. So is a new one that it
+// shows as running: a deleted VM may have had its VMID before.
+func (p *pass) isRunning(ctx context.Context, e *v1alpha1.VMStatus, obs *observedVM) (bool, error) {
+	if obs.res.Status == "running" && (e.StartedAt != nil || len(e.Addresses) > 0) {
 		return true, nil
 	}
-	s, err := p.Proxmox.VMStatus(ctx, obs.res.Node, vmid)
+	s, err := p.Proxmox.VMStatus(ctx, obs.res.Node, int(e.VMID))
 	return s.Status == "running", err
 }
 
@@ -1282,7 +1283,7 @@ func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observed
 		// The step below is tried again.
 		vmLog(ctx, e).Info("a Proxmox task failed on a VM being deleted", "step", step, "error", err.Error())
 	}
-	running, err := p.isRunning(ctx, obs, vmid)
+	running, err := p.isRunning(ctx, e, obs)
 	if err != nil {
 		run("reading the VM's status", "", err)
 		return

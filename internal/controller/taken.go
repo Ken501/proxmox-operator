@@ -106,7 +106,7 @@ func (p *pass) holdTaken(ctx context.Context, e *v1alpha1.VMStatus, obs *observe
 		return
 	}
 	p.recheckIn(since.Add(takenRetry).Sub(p.now()))
-	running, err := p.isRunning(ctx, obs, int(e.VMID))
+	running, err := p.isRunning(ctx, e, obs)
 	if err != nil {
 		vmLog(ctx, e).Info("can't tell whether the VM is off; trying again", "error", err.Error())
 		p.busy = true
