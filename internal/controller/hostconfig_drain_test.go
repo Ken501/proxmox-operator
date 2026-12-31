@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -267,6 +268,22 @@ func TestHostDrainStops(t *testing.T) {
 		})
 		again := &v1alpha1.HostConfig{ObjectMeta: metav1.ObjectMeta{Name: rt.name}, Spec: old.Spec}
 		create(t, again)
+		// It looks again when the API server gave no answer the first time
+		reader := rt.r.Reader
+		rt.r.Reader = flakyClient{k8sClient, func(what string, obj any) (before, after error) {
+			if _, ok := obj.(*corev1.NodeList); ok {
+				return errors.New("no answer"), nil
+			}
+			return nil, nil
+		}}
+		if err := reconcileOnce(t, rt.r, rt.name); err == nil {
+			t.Fatal("no error although the nodes couldn't be listed")
+		}
+		rt.r.Reader = reader
+		rt.cordoned("0")
+		if c := condition(t, getHostConfig(t, rt.name).Status.Conditions, v1alpha1.ConditionReady); c.Reason != v1alpha1.ReasonRunError {
+			t.Errorf("Ready = %s: %s", c.Reason, c.Message)
+		}
 		if err := reconcileOnce(t, rt.r, rt.name); err != nil {
 			t.Fatal(err)
 		}
