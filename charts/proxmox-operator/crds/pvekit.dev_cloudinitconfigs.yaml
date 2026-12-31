@@ -144,6 +144,93 @@ spec:
                 maxItems: 7
                 type: array
                 x-kubernetes-list-type: atomic
+              firewall:
+                description: |-
+                  Firewall filters the traffic of the VMs in Proxmox, on all their interfaces. It only
+                  works while the firewall is on for the whole Proxmox cluster.
+                properties:
+                  defaultIn:
+                    default: Drop
+                    description: DefaultIn is what happens to incoming traffic that
+                      no rule is about.
+                    enum:
+                    - Accept
+                    - Drop
+                    - Reject
+                    type: string
+                  defaultOut:
+                    default: Accept
+                    description: DefaultOut is what happens to outgoing traffic that
+                      no rule is about.
+                    enum:
+                    - Accept
+                    - Drop
+                    - Reject
+                    type: string
+                  rules:
+                    description: Rules in the order in which they count.
+                    items:
+                      description: FirewallRule says what happens to some traffic.
+                        Without Protocol and Peers it's about all of it.
+                      properties:
+                        action:
+                          default: Accept
+                          description: FirewallAction is what happens to traffic.
+                            Reject tells the sender, Drop doesn't.
+                          enum:
+                          - Accept
+                          - Drop
+                          - Reject
+                          type: string
+                        comment:
+                          description: Comment is shown in Proxmox.
+                          maxLength: 100
+                          pattern: ^[^\n\r]*$
+                          type: string
+                        direction:
+                          default: In
+                          description: Direction is In for traffic to the VM, or Out.
+                          enum:
+                          - In
+                          - Out
+                          type: string
+                        peers:
+                          description: Peers are the addresses or networks at the
+                            other end, all IPv4 or all IPv6. Empty means all.
+                          items:
+                            type: string
+                          maxItems: 50
+                          type: array
+                          x-kubernetes-list-type: set
+                        ports:
+                          description: Ports are the destination ports, each a number
+                            or a range such as `30000-32767`.
+                          items:
+                            pattern: ^[0-9]{1,5}(-[0-9]{1,5})?$
+                            type: string
+                          maxItems: 7
+                          type: array
+                          x-kubernetes-list-type: set
+                        protocol:
+                          enum:
+                          - tcp
+                          - udp
+                          - sctp
+                          - icmp
+                          - ipv6-icmp
+                          - esp
+                          - ah
+                          - gre
+                          type: string
+                      type: object
+                      x-kubernetes-validations:
+                      - message: ports need the protocol tcp, udp or sctp
+                        rule: '!has(self.ports) || size(self.ports) == 0 || (has(self.protocol)
+                          && self.protocol in [''tcp'', ''udp'', ''sctp''])'
+                    maxItems: 50
+                    type: array
+                    x-kubernetes-list-type: atomic
+                type: object
               installGuestAgent:
                 default: true
                 description: |-

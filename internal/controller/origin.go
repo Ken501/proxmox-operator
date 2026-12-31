@@ -72,6 +72,9 @@ func configHash(key []byte, nodePool *v1alpha1.VMNodePool, size vmSize, cic *v1a
 		}
 		_ = json.NewEncoder(mac).Encode(extra)
 	}
+	if c.Firewall != nil { // its rules also reach VMs that run already
+		_ = json.NewEncoder(mac).Encode(map[string]any{"firewall": true})
+	}
 	if len(vm.ExtraDisks) > 0 {
 		var extra [][]any
 		for _, d := range vm.ExtraDisks {

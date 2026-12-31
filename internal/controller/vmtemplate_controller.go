@@ -208,9 +208,11 @@ func (p *templatePass) observe(ctx context.Context) error {
 		if res.Type == "qemu" && res.Pool == p.Pool && !res.IsTemplate() {
 			p.vms = append(p.vms, res)
 		}
-		// It only has the tag a moment after it was made. Until then its name tells.
+		// It only has the tag a moment after it was made, and Proxmox lists a new VM without its
+		// name for some seconds. The description tells whose it is.
 		named, tagged := res.Name == p.vmt.Name, slices.Contains(tagsOf(res.Tags), templateTag)
-		if res.Type != "qemu" || res.Pool != p.Pool || !named && !tagged {
+		recorded := slices.ContainsFunc(p.vmt.Status.Templates, func(t v1alpha1.BuiltTemplate) bool { return t.VMID == vmid })
+		if res.Type != "qemu" || res.Pool != p.Pool || !named && !tagged && !recorded && res.Name != "" {
 			if res.IsTemplate() && named {
 				p.taken = vmid
 			}
@@ -234,7 +236,7 @@ func (p *templatePass) observe(ctx context.Context) error {
 			continue
 		}
 		p.owned[vmid] = ownedTemplate{res: res, cfg: cfg}
-		if slices.ContainsFunc(p.vmt.Status.Templates, func(t v1alpha1.BuiltTemplate) bool { return t.VMID == vmid }) {
+		if recorded {
 			continue
 		}
 		// The status was lost, for example with a restored object.
@@ -342,7 +344,15 @@ func (p *templatePass) check() *metav1.Condition {
 
 // wanted reports whether t is one of the templates that shall exist.
 func (p *templatePass) wanted(t v1alpha1.BuiltTemplate) bool {
-	return t.Checksum == p.vmt.Spec.Image.Checksum && t.Preparation == preparation(p.vmt) && slices.Contains(p.targets(), t.Node) && t.Phase != v1alpha1.TemplatePhaseDeleting
+	return t.Checksum == p.vmt.Spec.Image.Checksum && t.Preparation == preparation(p.vmt) && slices.Contains(p.targets(), t.Node) && t.Phase != v1alpha1.TemplatePhaseDeleting && !p.surplus(t)
+}
+
+// surplus reports whether t's node has another template that is ready and the same.
+func (p *templatePass) surplus(t v1alpha1.BuiltTemplate) bool {
+	return slices.ContainsFunc(p.vmt.Status.Templates, func(o v1alpha1.BuiltTemplate) bool {
+		return o.VMID != t.VMID && o.Node == t.Node && o.Checksum == t.Checksum && o.Preparation == t.Preparation &&
+			o.Phase == v1alpha1.TemplatePhaseReady && (t.Phase != v1alpha1.TemplatePhaseReady || o.VMID < t.VMID)
+	})
 }
 
 // build takes the next step of the first template that isn't done.
@@ -396,6 +406,11 @@ func (p *templatePass) step(ctx context.Context, t *v1alpha1.BuiltTemplate) erro
 		}
 	}
 	vm, there := p.owned[t.VMID]
+	if there && vm.cfg["template"] == "1" && !vm.res.IsTemplate() {
+		// Proxmox lists it as a template some seconds later. CloudInitConfigs look at that list.
+		t.Message = "waiting for Proxmox to list the template"
+		return nil
+	}
 	switch t.Phase {
 	case v1alpha1.TemplatePhaseDownloading:
 		algorithm, sum, _ := strings.Cut(t.Checksum, ":")

@@ -80,7 +80,8 @@ func TestConfigHash(t *testing.T) {
 		"memory": {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) {
 			np.Spec.VM.Memory = resource.MustParse("8Gi")
 		}, false},
-		"disk": {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.VM.DiskSize = nil }, false},
+		"disk":     {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.VM.DiskSize = nil }, false},
+		"firewall": {func(_ *v1alpha1.VMNodePool, c *v1alpha1.CloudInitConfig) { c.Spec.Firewall = &v1alpha1.Firewall{} }, false},
 		"extra disk": {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) {
 			np.Spec.VM.ExtraDisks = []v1alpha1.ExtraDisk{extraDisk("data", "")}
 		}, false},

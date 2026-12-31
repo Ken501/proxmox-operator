@@ -35,6 +35,12 @@ type ProxmoxAPI interface {
 	CreateVMFromImage(ctx context.Context, node string, o proxmox.ImageOptions) (string, error)
 	ConvertToTemplate(ctx context.Context, node string, vmid int) (string, error)
 
+	FirewallOptions(ctx context.Context, firewall string) (proxmox.FirewallOptions, error)
+	SetFirewallOptions(ctx context.Context, firewall string, o proxmox.FirewallOptions) error
+	FirewallRules(ctx context.Context, firewall string) ([]proxmox.FirewallRule, error)
+	AddFirewallRule(ctx context.Context, firewall string, r proxmox.FirewallRule) error
+	DeleteFirewallRule(ctx context.Context, firewall string, r proxmox.FirewallRule) error
+
 	VMDisks(ctx context.Context, node, storage string, vmid int) ([]proxmox.Volume, error)
 	UploadISO(ctx context.Context, node, storage, filename string, data []byte) (string, error)
 	DeleteVolume(ctx context.Context, node, storage, volid string) (string, error)

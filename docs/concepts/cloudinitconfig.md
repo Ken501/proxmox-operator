@@ -189,6 +189,62 @@ spec:
 - **Changes** are for new VMs, and make the existing ones [outdated](vmnodepool.md#replacing-them), except for changes
   of `addresses`.
 
+### `firewall`
+
+Rules that Proxmox applies to the traffic of each VM, on all its interfaces. They work outside the VM, so nothing in
+it can change them. This example is for workers with flannel as the network plugin:
+
+```yaml
+spec:
+  firewall:
+    rules:
+      - comment: SSH, for HostConfigs. Their Jobs run on any node
+        protocol: tcp
+        ports: ["22"]
+        peers: ["192.0.2.0/24"]
+      - comment: kubelet, for logs, kubectl exec and metrics
+        protocol: tcp
+        ports: ["10250"]
+        peers: ["192.0.2.0/24"]
+      - comment: flannel's VXLAN, between all nodes
+        protocol: udp
+        ports: ["8472"]
+        peers: ["192.0.2.0/24"]
+      - comment: Services of the type NodePort
+        protocol: tcp
+        ports: ["30000-32767"]
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `defaultIn` | `Drop` | what happens to incoming traffic that no rule is about: `Accept`, `Drop`, or `Reject`, which tells the sender |
+| `defaultOut` | `Accept` | the same for outgoing traffic |
+| `rules[].direction` | `In` | `In` for traffic to the VM, or `Out` |
+| `rules[].action` | `Accept` | `Accept`, `Drop` or `Reject` |
+| `rules[].protocol` | all | `tcp`, `udp`, `sctp`, `icmp`, `ipv6-icmp`, `esp`, `ah` or `gre` |
+| `rules[].ports` | all | up to 7 destination ports or ranges, such as `30000-32767` |
+| `rules[].peers` | all | addresses or networks at the other end, all IPv4 or all IPv6 |
+| `rules[].comment` | none | shown in Proxmox |
+
+The first rule that fits decides. Replies to allowed traffic, and getting an address by DHCP or IPv6, always work.
+
+- **Proxmox's firewall must be on for the whole cluster,** at *Datacenter → Firewall → Options*. Otherwise the rules do
+  nothing. The operator doesn't turn it on, because that also blocks most traffic to the Proxmox nodes themselves: read
+  [Proxmox's documentation](https://pve.proxmox.com/pve-docs/chapter-pve-firewall.html) first. If the token has
+  `Sys.Audit` on `/`, the message of the `Ready` condition says when it's off. It doesn't need this right otherwise.
+- **Wrong rules can take nodes offline.** Nodes need more than Kubernetes' own ports: your network plugin, storage and
+  load balancer have theirs. Try rules with one VM first.
+- **A VM never starts without its rules.** If they can't be set, it stays off, and its `message` says why.
+- **Changes reach running VMs,** within minutes and without a restart. The operator also looks every 30 minutes, and puts
+  back what was changed in Proxmox.
+- **VMs from before** you added `firewall` don't get one while they run. They become
+  [outdated](vmnodepool.md#replacing-them). VMs keep their rules when you remove it.
+- **Rules made by hand** stay, but count after the operator's. Those are the ones with a comment that begins with `pvekit`.
+- **It doesn't see traffic between pods** on network plugins with a tunnel, such as flannel's VXLAN. Use Kubernetes'
+  NetworkPolicies for that.
+
+The token needs no more rights than usual: `VM.Config.Network` on the operator's pool.
+
 ### `user` and `sshAuthorizedKeys`
 
 `user` renames the image's default user (for example `ubuntu`); the user keeps the

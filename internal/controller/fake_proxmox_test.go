@@ -21,6 +21,7 @@ import (
 // operator depends on it: clones run until completeClones, a clone joins its pool
 // only when it finishes, and VMs outside a pool are invisible to the token.
 type fakeProxmox struct {
+	fakeFirewalls
 	disks     int  // disks made by UpdateVMConfig
 	baseInUse bool // deleting a template fails: it has linked clones
 	mu        sync.Mutex
@@ -77,6 +78,8 @@ type fakeProxmox struct {
 }
 
 type fakeVM struct {
+	nameless int // how often it is still listed without its name
+	unlisted int // how often it is still listed as a VM instead of a template
 	vmid     int
 	node     string
 	pool     string
@@ -218,11 +221,18 @@ func (f *fakeProxmox) Resources(_ context.Context, typ proxmox.ResourceType) ([]
 				status = "running"
 			}
 			tpl := proxmox.Int(0)
-			if v.template {
+			if v.unlisted > 0 { // as Proxmox lists new templates
+				v.unlisted--
+			} else if v.template {
 				tpl = 1
 			}
+			name := v.cfg["name"]
+			if v.nameless > 0 { // as Proxmox lists new VMs
+				v.nameless--
+				name = ""
+			}
 			out = append(out, proxmox.Resource{ID: fmt.Sprintf("qemu/%d", id), Type: "qemu", Node: v.node, VMID: proxmox.Int(id), HAState: v.haState,
-				Name: v.cfg["name"], Template: tpl, Pool: v.pool, Status: status, Tags: v.cfg["tags"]})
+				Name: name, Template: tpl, Pool: v.pool, Status: status, Tags: v.cfg["tags"]})
 		}
 		return append(out, f.extra...), nil
 	}
@@ -653,7 +663,7 @@ func (f *fakeProxmox) CreateVMFromImage(_ context.Context, node string, o proxmo
 		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: f.importExit}
 		return upid, nil
 	}
-	f.vms[o.VMID] = &fakeVM{vmid: o.VMID, node: node, pool: o.Pool, cfg: proxmox.VMConfig{
+	f.vms[o.VMID] = &fakeVM{vmid: o.VMID, node: node, pool: o.Pool, nameless: 8, cfg: proxmox.VMConfig{
 		"name": o.Name, "description": o.Description, "scsi0": fmt.Sprintf("%s:vm-%d-disk-0,size=3584M", o.Storage, o.VMID), "agent": "enabled=1", "cpu": o.CPUType, "boot": "order=scsi0",
 	}}
 	return f.task("qmcreate", node), nil
@@ -669,7 +679,10 @@ func (f *fakeProxmox) ConvertToTemplate(_ context.Context, node string, vmid int
 	if err != nil {
 		return "", err
 	}
-	v.template, v.cfg["template"] = true, "1"
+	if v.template {
+		return "", &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "you can't convert a template to a template"}
+	}
+	v.template, v.cfg["template"], v.unlisted = true, "1", 3
 	return f.task("qmtemplate", node), nil
 }
 

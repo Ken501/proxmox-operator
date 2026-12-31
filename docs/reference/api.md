@@ -115,6 +115,7 @@ _Appears in:_
 | `isoStorage` _string_ | ISOStorage is the Proxmox storage the operator uploads each VM's cloud-init ISO<br />to, on the VM's node. It must allow the `iso` content type. Each ISO is a few<br />kilobytes and is deleted with its VM, so a small, dedicated storage is enough. |  | MinLength: 1 <br /> |
 | `network` _[VMNetworkSpec](#vmnetworkspec)_ | Network configures the VM's first network interface, net0, which replaces the<br />template's (with a new MAC address). The interface gets its address from DHCP, or<br />from a range, see IPv4. | \{  \} | Optional: \{\} <br /> |
 | `extraNetworks` _[ExtraNetworkSpec](#extranetworkspec) array_ | ExtraNetworks are more network interfaces, net1 and on, for example for storage. The<br />default route, the VM's address in the status and its Kubernetes node's stay those of<br />Network. |  | MaxItems: 7 <br />Optional: \{\} <br /> |
+| `firewall` _[Firewall](#firewall)_ | Firewall filters the traffic of the VMs in Proxmox, on all their interfaces. It only<br />works while the firewall is on for the whole Proxmox cluster. |  | Optional: \{\} <br /> |
 | `user` _string_ | User is the name of the default user cloud-init creates. When unset, the<br />image's default user is kept (for example `ubuntu` on Ubuntu cloud images). |  | MaxLength: 32 <br />Pattern: `^[a-z_][a-z0-9_-]*$` <br />Optional: \{\} <br /> |
 | `sshAuthorizedKeys` _string array_ | SSHAuthorizedKeys are public keys added to the default user. |  | Optional: \{\} <br /> |
 | `userData` _string_ | UserData is a cloud-config document (it must start with `#cloud-config`) that<br />cloud-init runs on first boot. The operator adds the hostname, the user, the<br />SSH keys and, when Kubernetes is set, the steps that join the cluster. Its own<br />commands run after the ones in this document. |  | Optional: \{\} <br /> |
@@ -250,7 +251,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `name` _string_ | Name is the disk's serial number, by which the VM finds it, for example as<br />`/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<name>`. |  | MaxLength: 20 <br />Pattern: `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` <br /> |
+| `name` _string_ | Name is the disk's serial number, by which the VM finds it as<br />`/dev/disk/by-id/pvekit-<name>`. |  | MaxLength: 20 <br />Pattern: `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` <br /> |
 | `size` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Size is a whole number of GiB, for example `200Gi`. |  |  |
 | `storage` _string_ | Storage in Proxmox. When unset, it's that of the CloudInitConfig. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 | `ssd` _boolean_ | SSD tells the VM that the disk is an SSD. |  | Optional: \{\} <br /> |
@@ -309,6 +310,83 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `after` _string_ | After is how long a VM's Proxmox node must be offline, and its Kubernetes node not Ready, before<br />the VM is replaced. At least `1m`. | 10m | MaxLength: 20 <br />Pattern: `^([0-9]\{1,6\}(s\|m\|h))+$` <br />Optional: \{\} <br /> |
 | `maxNodes` _integer_ | MaxNodes is how many Proxmox nodes with VMs of the pool may be offline for their VMs to be<br />replaced. With more, the cause is probably the network, and the operator waits. | 1 | Maximum: 1000 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+
+
+#### Firewall
+
+
+
+Firewall has the rules for a VM's traffic. The first rule that fits decides.
+
+
+
+_Appears in:_
+- [CloudInitConfigSpec](#cloudinitconfigspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `defaultIn` _[FirewallAction](#firewallaction)_ | DefaultIn is what happens to incoming traffic that no rule is about. | Drop | Enum: [Accept Drop Reject] <br />Optional: \{\} <br /> |
+| `defaultOut` _[FirewallAction](#firewallaction)_ | DefaultOut is what happens to outgoing traffic that no rule is about. | Accept | Enum: [Accept Drop Reject] <br />Optional: \{\} <br /> |
+| `rules` _[FirewallRule](#firewallrule) array_ | Rules in the order in which they count. |  | MaxItems: 50 <br />Optional: \{\} <br /> |
+
+
+#### FirewallAction
+
+_Underlying type:_ _string_
+
+FirewallAction is what happens to traffic. Reject tells the sender, Drop doesn't.
+
+_Validation:_
+- Enum: [Accept Drop Reject]
+
+_Appears in:_
+- [Firewall](#firewall)
+- [FirewallRule](#firewallrule)
+
+| Field | Description |
+| --- | --- |
+| `Accept` | FirewallAccept lets traffic through.<br /> |
+| `Drop` | FirewallDrop discards traffic.<br /> |
+| `Reject` | FirewallReject discards traffic and tells the sender.<br /> |
+
+
+#### FirewallDirection
+
+_Underlying type:_ _string_
+
+FirewallDirection is from the VM's point of view.
+
+_Validation:_
+- Enum: [In Out]
+
+_Appears in:_
+- [FirewallRule](#firewallrule)
+
+| Field | Description |
+| --- | --- |
+| `In` | FirewallIn is traffic to the VM.<br /> |
+| `Out` | FirewallOut is traffic from the VM.<br /> |
+
+
+#### FirewallRule
+
+
+
+FirewallRule says what happens to some traffic. Without Protocol and Peers it's about all of it.
+
+
+
+_Appears in:_
+- [Firewall](#firewall)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `direction` _[FirewallDirection](#firewalldirection)_ | Direction is In for traffic to the VM, or Out. | In | Enum: [In Out] <br />Optional: \{\} <br /> |
+| `action` _[FirewallAction](#firewallaction)_ |  | Accept | Enum: [Accept Drop Reject] <br />Optional: \{\} <br /> |
+| `protocol` _string_ |  |  | Enum: [tcp udp sctp icmp ipv6-icmp esp ah gre] <br />Optional: \{\} <br /> |
+| `ports` _string array_ | Ports are the destination ports, each a number or a range such as `30000-32767`. |  | MaxItems: 7 <br />items:Pattern: `^[0-9]\{1,5\}(-[0-9]\{1,5\})?$` <br />Optional: \{\} <br /> |
+| `peers` _string array_ | Peers are the addresses or networks at the other end, all IPv4 or all IPv6. Empty means all. |  | MaxItems: 50 <br />Optional: \{\} <br /> |
+| `comment` _string_ | Comment is shown in Proxmox. |  | MaxLength: 100 <br />Pattern: `^[^\n\r]*$` <br />Optional: \{\} <br /> |
 
 
 #### Host

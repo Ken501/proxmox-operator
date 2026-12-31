@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -117,7 +118,7 @@ func TestTemplateBuild(t *testing.T) {
 	tt := newTemplateTest(t, "tpl-build", func(s *v1alpha1.VMTemplateSpec) { s.Nodes = nil })
 	vmt := tt.pass(1)
 	tt.want(vmt, v1alpha1.ReasonBuilding)
-	vmt = tt.pass(20)
+	vmt = tt.pass(30)
 	tt.want(vmt, v1alpha1.ReasonReady)
 	if got := tt.built(); !slices.Equal(got, []string{"tpl-build@pve1", "tpl-build@pve2", "tpl-build@pve3"}) {
 		t.Fatalf("templates = %q, want one on each node, since the storage isn't shared", got)
@@ -225,7 +226,7 @@ func TestTemplateNewImage(t *testing.T) {
 	}
 	tt.pve.badImage = false
 	tt.now = tt.now.Add(buildRetry)
-	tt.want(tt.pass(8), v1alpha1.ReasonReady)
+	tt.want(tt.pass(12), v1alpha1.ReasonReady)
 	if got := tt.built(); !slices.Equal(got, []string{"tpl-new" + oldSuffix + "@pve1", "tpl-new@pve1"}) {
 		t.Fatalf("templates = %q, want the new one, and the old one renamed", got)
 	}
@@ -447,5 +448,40 @@ func TestTemplateRetry(t *testing.T) {
 				t.Errorf("templates = %q, %d images; want one template and no image", got, len(tt.pve.isos))
 			}
 		})
+	}
+}
+
+// Proxmox lists a new VM without its name for some seconds. Its import may take longer than the
+// operator waits for a VM to appear.
+func TestTemplateBuiltOnce(t *testing.T) {
+	tt := newTemplateTest(t, "tpl-once", nil)
+	before := len(tt.pve.vms)
+	tt.pve.before = func(call string) {
+		if strings.HasPrefix(call, "CreateVMFromImage") {
+			tt.now = tt.now.Add(cloneGrace)
+		}
+	}
+	tt.want(tt.pass(20), v1alpha1.ReasonReady)
+	if n := tt.count("CreateVMFromImage"); n != 1 || len(tt.pve.vms) != before+1 {
+		t.Errorf("%d VMs made, %d in Proxmox; want one more than the %d before", n, len(tt.pve.vms), before)
+	}
+
+	// v0.78.1 could leave unfinished VMs behind. A status that was lost brings back all of them.
+	first := tt.get().Status.Templates[0].VMID
+	for i, ready := range []bool{false, true} {
+		v := *tt.pve.vms[int(first)]
+		v.vmid, v.cfg, v.template = 200+i, maps.Clone(v.cfg), ready
+		if !ready {
+			delete(v.cfg, "tags")
+			delete(v.cfg, "template")
+		}
+		tt.pve.vms[v.vmid] = &v
+	}
+	tt.pass(20)
+	tt.now = tt.now.Add(supersededFor)
+	vmt := tt.pass(20)
+	tt.want(vmt, v1alpha1.ReasonReady)
+	if len(vmt.Status.Templates) != 1 || vmt.Status.Templates[0].VMID != first || len(tt.pve.vms) != before+1 {
+		t.Errorf("templates = %+v, %d VMs; want only the first", vmt.Status.Templates, len(tt.pve.vms))
 	}
 }

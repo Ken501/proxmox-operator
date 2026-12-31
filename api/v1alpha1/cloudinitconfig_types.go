@@ -47,6 +47,11 @@ type CloudInitConfigSpec struct {
 	// +optional
 	ExtraNetworks []ExtraNetworkSpec `json:"extraNetworks,omitempty"`
 
+	// Firewall filters the traffic of the VMs in Proxmox, on all their interfaces. It only
+	// works while the firewall is on for the whole Proxmox cluster.
+	// +optional
+	Firewall *Firewall `json:"firewall,omitempty"`
+
 	// User is the name of the default user cloud-init creates. When unset, the
 	// image's default user is kept (for example `ubuntu` on Ubuntu cloud images).
 	// +kubebuilder:validation:Pattern=`^[a-z_][a-z0-9_-]*$`
@@ -268,4 +273,83 @@ type CloudInitConfigList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []CloudInitConfig `json:"items"`
+}
+
+// Firewall has the rules for a VM's traffic. The first rule that fits decides.
+type Firewall struct {
+	// DefaultIn is what happens to incoming traffic that no rule is about.
+	// +kubebuilder:default=Drop
+	// +optional
+	DefaultIn FirewallAction `json:"defaultIn,omitempty"`
+
+	// DefaultOut is what happens to outgoing traffic that no rule is about.
+	// +kubebuilder:default=Accept
+	// +optional
+	DefaultOut FirewallAction `json:"defaultOut,omitempty"`
+
+	// Rules in the order in which they count.
+	// +kubebuilder:validation:MaxItems=50
+	// +listType=atomic
+	// +optional
+	Rules []FirewallRule `json:"rules,omitempty"`
+}
+
+// FirewallAction is what happens to traffic. Reject tells the sender, Drop doesn't.
+// +kubebuilder:validation:Enum=Accept;Drop;Reject
+type FirewallAction string
+
+const (
+	// FirewallAccept lets traffic through.
+	FirewallAccept FirewallAction = "Accept"
+	// FirewallDrop discards traffic.
+	FirewallDrop FirewallAction = "Drop"
+	// FirewallReject discards traffic and tells the sender.
+	FirewallReject FirewallAction = "Reject"
+)
+
+// FirewallDirection is from the VM's point of view.
+// +kubebuilder:validation:Enum=In;Out
+type FirewallDirection string
+
+const (
+	// FirewallIn is traffic to the VM.
+	FirewallIn FirewallDirection = "In"
+	// FirewallOut is traffic from the VM.
+	FirewallOut FirewallDirection = "Out"
+)
+
+// FirewallRule says what happens to some traffic. Without Protocol and Peers it's about all of it.
+// +kubebuilder:validation:XValidation:rule="!has(self.ports) || size(self.ports) == 0 || (has(self.protocol) && self.protocol in ['tcp', 'udp', 'sctp'])",message="ports need the protocol tcp, udp or sctp"
+type FirewallRule struct {
+	// Direction is In for traffic to the VM, or Out.
+	// +kubebuilder:default=In
+	// +optional
+	Direction FirewallDirection `json:"direction,omitempty"`
+
+	// +kubebuilder:default=Accept
+	// +optional
+	Action FirewallAction `json:"action,omitempty"`
+
+	// +kubebuilder:validation:Enum=tcp;udp;sctp;icmp;ipv6-icmp;esp;ah;gre
+	// +optional
+	Protocol string `json:"protocol,omitempty"`
+
+	// Ports are the destination ports, each a number or a range such as `30000-32767`.
+	// +kubebuilder:validation:MaxItems=7
+	// +kubebuilder:validation:items:Pattern=`^[0-9]{1,5}(-[0-9]{1,5})?$`
+	// +listType=set
+	// +optional
+	Ports []string `json:"ports,omitempty"`
+
+	// Peers are the addresses or networks at the other end, all IPv4 or all IPv6. Empty means all.
+	// +kubebuilder:validation:MaxItems=50
+	// +listType=set
+	// +optional
+	Peers []string `json:"peers,omitempty"`
+
+	// Comment is shown in Proxmox.
+	// +kubebuilder:validation:MaxLength=100
+	// +kubebuilder:validation:Pattern=`^[^\n\r]*$`
+	// +optional
+	Comment string `json:"comment,omitempty"`
 }

@@ -224,17 +224,19 @@ spec:
 **The disks are deleted with their VM,** and all that is on them. The operator deletes VMs on its own, for example to
 scale down or to replace a broken one. Keep only data on them that can be lost, or that is also elsewhere.
 
-They are there before the VM first starts, so cloud-init can format and mount them. Always use the name with the
-serial number. Names like `/dev/sdb` can change with every start, and even the boot disk isn't always `/dev/sda`.
+They are there before the VM first starts, so cloud-init can format and mount them. In the VM, each one is
+`/dev/disk/by-id/pvekit-<name>`, and its partitions have `-part1` and so on after that: the operator adds a udev rule for it
+to the `bootcmd` of cloud-init. Always use this name. Names like `/dev/sdb` can change with every start, and even the boot
+disk isn't always `/dev/sda`.
 In the [CloudInitConfig](cloudinitconfig.md)'s `userData`:
 
 ```yaml
 fs_setup:
-  - device: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_data
+  - device: /dev/disk/by-id/pvekit-data
     partition: none
     filesystem: ext4
 mounts:
-  - [/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_data, /var/lib/data, ext4, "defaults,nofail"]
+  - [/dev/disk/by-id/pvekit-data, /var/lib/data, ext4, "defaults,nofail"]
 ```
 
 This was tested with Ubuntu 24.04, Debian 13, Rocky Linux 9 and 10, Fedora 45 and openSUSE Leap 16.1.
@@ -1049,6 +1051,8 @@ This is a safety net, not a replacement for a correct DHCP range:
 | `CreateFailed` | Warning | a clone failed; the message has Proxmox's error |
 | `VMDisappeared` | Warning | a VM was deleted outside the operator |
 | `VMFailed` | Warning | a VM became `Failed`; the message says why |
+| `FirewallUpdated` | Normal | a running VM got new [firewall rules](cloudinitconfig.md#firewall), or ones that were changed in Proxmox were put back |
+| `FirewallFailed` | Warning | the rules couldn't be set. The operator tries again every minute |
 | `NoCPUType` | Warning | a new VM has Proxmox's basic CPU model; set a [CPU type](#cpu-type) |
 | `ProxmoxError`, `ProxmoxNodeOffline` | Warning | Proxmox, or the node of some VMs, can't be reached |
 | `VMOutsidePool` | Warning | a VM being deleted was moved out of the pool; delete it by hand |
