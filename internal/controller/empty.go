@@ -220,9 +220,13 @@ func cordonedFirst(node *corev1.Node) int {
 }
 
 // mayGo reports whether a node may be removed once it is empty: it has been Ready long enough
-// for the scheduler to use it, and nobody wants to keep it.
+// for the scheduler to use it, and nobody wants to keep it. While it doesn't offer all it should, the
+// pods it was made for can't use it yet.
 func (p *pass) mayGo(node *corev1.Node) bool {
 	_, ours := removingSince(node)
+	if lacks(p.nodePool, node) != "" && p.now().Sub(readySince(node)) < p.joinPatience() {
+		return false
+	}
 	return isNodeReady(node) && p.now().Sub(readySince(node)) >= nodeSettle &&
 		!isSet(node, v1alpha1.DoNotDisruptAnnotation) && node.Spec.Unschedulable == ours
 }

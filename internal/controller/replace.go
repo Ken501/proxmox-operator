@@ -336,6 +336,10 @@ func (p *pass) notUp(vms []v1alpha1.VMStatus, active []int, nodeOf func(*v1alpha
 		}
 		if node := nodeOf(e); joined && (node == nil || !isNodeReady(node) || p.now().Sub(readySince(node)) < nodeSettle) {
 			return fmt.Sprintf("the Kubernetes node of the new VM %s isn't Ready, or only since a moment ago", e.Name)
+		} else if joined {
+			if name := lacks(p.nodePool, node); name != "" {
+				return fmt.Sprintf("the Kubernetes node of the new VM %s doesn't offer %s yet", e.Name, name)
+			}
 		}
 	}
 	return ""

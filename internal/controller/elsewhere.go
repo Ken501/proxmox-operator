@@ -165,6 +165,9 @@ func (p *pass) checkFailures() {
 	if len(p.stuck) > 0 {
 		why = append(why, fmt.Sprintf("%s created more than %s ago and still without a Kubernetes node, so pods go to other pools that fit; see the HostConfig", list(p.stuck, ", "), p.joinPatience()))
 	}
+	if len(p.lacking) > 0 {
+		why = append(why, fmt.Sprintf("more than %s after their creation, nodes don't offer what kubernetes.extendedResources says: %s, so pods go to other pools that fit; see the device plugin", p.joinPatience(), list(p.lacking, ", ")))
+	}
 	if len(why) == 0 {
 		return
 	}
@@ -218,7 +221,7 @@ func (p *pass) working() []string {
 		if !started && target(c.pool) <= len(activeVMs(vms)) && !p.justFull() {
 			continue
 		}
-		if meta.IsStatusConditionTrue(conditions, v1alpha1.ConditionOutOfRoom) || len(c.stuck) > 0 || p.failing(c.pool) {
+		if meta.IsStatusConditionTrue(conditions, v1alpha1.ConditionOutOfRoom) || c.broken() || p.failing(c.pool) {
 			continue
 		}
 		if ready := meta.FindStatusCondition(conditions, v1alpha1.ConditionReady); ready != nil && ready.Status == metav1.ConditionFalse && ready.Reason != v1alpha1.ReasonProvisioning {

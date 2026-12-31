@@ -290,9 +290,8 @@ and goes on trying to start it.
 first, and the pool has one VM less meanwhile. An old VM stays if its pods have no room on other nodes, so a pod that
 needs the only GPU has to go before.
 
-**With [`scaling.pendingPods`](#scaling),** the operator learns from a pool's nodes what they offer to pods. For a pod that
-asks for a GPU, a pool that has never had a node doesn't grow. Give it one with `replicas: 1` first, and wait until
-the node offers the GPU.
+**With [`scaling.pendingPods`](#scaling),** say in [`kubernetes.extendedResources`](#extended-resources) what the device
+plugin will offer, so that the pool grows for pods that ask for a GPU.
 
 VMs with such a device can't move to another Proxmox node while they run. Virtual GPUs (`mdev`) and USB devices aren't
 supported.
@@ -604,6 +603,30 @@ affinity:
 
 The operator doesn't set `topology.kubernetes.io/zone`, because some storage drivers tie
 volumes to a zone.
+
+#### Extended resources
+
+`extendedResources` says what every node of the pool will offer to pods once a device plugin runs on it, such as a GPU
+from [`vm.pciDevices`](#pci-devices):
+
+```yaml
+spec:
+  kubernetes:
+    extendedResources:
+      nvidia.com/gpu: 1
+```
+
+The operator only counts on it. Offering it is up to the device plugin, which usually is a DaemonSet that must
+tolerate the pool's taints.
+
+- **With [`scaling.pendingPods`](#scaling),** the pool grows for pods that ask for a GPU, also when it has no node. Without this field,
+  the operator only knows what the pool's nodes have offered so far.
+- **A device plugin starts some time after its node is Ready.** Until the node offers all of this, pods wait for it without another
+  VM, the node doesn't go as an empty one, and no other outdated VM is replaced.
+- **When it doesn't come,** within an hour after the VM's creation (twice the Helm value `vmReadyTimeout`), the condition
+  `ScalingForPendingPods` names the node, and the pool gets no more VMs for pods if another pool fits.
+
+A change is about new and existing nodes, and makes no VM outdated.
 
 ### `disruption`
 

@@ -37,6 +37,8 @@ type Shape struct {
 	// Offer is what nodes of this shape have offered to pods, nil when there was none yet. It is
 	// then estimated.
 	Offer corev1.ResourceList
+	// Extended are the extended resources that the nodes will offer, whatever Offer says of them.
+	Extended corev1.ResourceList
 	// DaemonSets are the cluster's; the ones that will run on the VMs take their share.
 	DaemonSets []appsv1.DaemonSet
 }
@@ -55,6 +57,7 @@ func (s Shape) Node() *corev1.Node {
 	if free == nil {
 		free = s.estimate()
 	}
+	maps.Copy(free, s.Extended.DeepCopy())
 	maps.Copy(labels, s.Labels)
 	for _, key := range s.perVM() {
 		delete(labels, key)
