@@ -15,6 +15,8 @@ type ProxmoxAPI interface {
 	Resources(ctx context.Context, typ proxmox.ResourceType) ([]proxmox.Resource, error)
 	Storages(ctx context.Context) ([]proxmox.Storage, error)
 
+	PCIMappings(ctx context.Context) ([]proxmox.PCIMapping, error)
+
 	NextID(ctx context.Context) (int, error)
 	VMIDFree(ctx context.Context, vmid int) (bool, error)
 	VMConfig(ctx context.Context, node string, vmid int) (proxmox.VMConfig, error)

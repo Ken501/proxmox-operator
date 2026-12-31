@@ -193,6 +193,7 @@ smallest number of VMs, and `status.desiredReplicas` the current one.
 | `memory` | required | memory, a whole number of MiB (`4Gi`, `3072Mi`), at least `16Mi` |
 | `diskSize` | template's size | grow the boot disk to this size (whole MiB); disks are never shrunk |
 | `extraDisks` | none | up to 8 more disks for each VM, see [Extra disks](#extra-disks) |
+| `pciDevices` | none | up to 8 devices of the Proxmox node for each VM, such as a GPU, see [PCI devices](#pci-devices) |
 | `cpuType` | template's type | Proxmox CPU type, see [CPU type](#cpu-type) |
 | `startOnBoot` | `true` | start the VM when its Proxmox node boots |
 | `tags` | none | Proxmox tags for this pool's VMs, besides `pvekit`, the pool's name and the [CloudInitConfig's tags](cloudinitconfig.md#tags). Lower-case letters, digits and `_ . + -`. A change only reaches new VMs |
@@ -243,6 +244,59 @@ This was tested with Ubuntu 24.04, Debian 13, Rocky Linux 9 and 10, Fedora 45 an
 
 Changes are for new VMs, and make the existing ones [outdated](#disruption). The disks don't count in `limits`, and the
 node's `ephemeral-storage` in Kubernetes is still only that of the disk with `/var/lib/kubelet`.
+
+#### PCI devices
+
+Each VM can get devices of its Proxmox node for itself, such as a GPU or a network card:
+
+```yaml
+spec:
+  replicas: 2
+  vm:
+    memory: 32Gi
+    cpuType: host
+    pciDevices:
+      - mapping: gpu
+  kubernetes:
+    labels:
+      example.com/gpu: "true"
+    taints:
+      - {key: example.com/gpu, value: "true", effect: NoSchedule}
+```
+
+`mapping` is the name of a [resource mapping](https://pve.proxmox.com/pve-docs/chapter-qm.html#resource_mapping)
+for PCI devices: one name for the same kind of device on several Proxmox nodes. Make it under *Datacenter* → *Resource
+Mappings*. A VM gets one device of the mapping. List a mapping twice for two.
+
+**Before you use it:**
+
+- Passing a device through must work on the Proxmox nodes: with an IOMMU, and with the device in a group of its own.
+- The operator's user needs a grant on the mapping:
+
+  ```bash
+  pveum acl modify /mapping/pci/gpu --users proxmox-operator@pve --roles PVEMappingUser
+  ```
+
+- The template decides about the machine type and UEFI. With the machine type `q35`, the device is a PCI Express one.
+- The VM needs the device's driver, and Kubernetes a device plugin to offer a GPU to pods. Both are up to you.
+
+**Where the VMs go:** only to Proxmox nodes that have a free device. The operator counts what its own VMs have, also
+those that are powered off. When there is none left, no VM is created, and the condition `Ready` says so for each Proxmox
+node. The operator doesn't know which devices other VMs use. If a new VM can't start because another one has its device,
+the operator deletes it and prefers other Proxmox nodes for the next one.
+
+**Replacing a VM:** if a device is free, the new VM comes first, as [always](#replacing-them). Otherwise the old one goes
+first, and the pool has one VM less meanwhile. An old VM stays if its pods have no room on other nodes, so a pod that
+needs the only GPU has to go before.
+
+**With [`scaling.pendingPods`](#scaling),** the operator learns from a pool's nodes what they offer to pods. For a pod that
+asks for a GPU, a pool that has never had a node doesn't grow. Give it one with `replicas: 1` first, and wait until
+the node offers the GPU.
+
+VMs with such a device can't move to another Proxmox node while they run. Virtual GPUs (`mdev`) and USB devices aren't
+supported.
+
+Changes are for new VMs, and make the existing ones [outdated](#disruption).
 
 #### CPU type
 
@@ -457,6 +511,7 @@ disruption:
   and the operator tries again later, after a longer pause each time.
 - **With `vmNames`,** the old VM goes first, because the new one gets its name. The pool has one VM
   less meanwhile.
+- **With [`pciDevices`](#pci-devices),** it's the same when no device is free.
 - **With `scaling.pendingPods`,** pods that wait for a VM come first, and an outdated node that is
   empty goes without a new VM.
 - **When `replicas` is lowered,** outdated VMs go first.
@@ -829,7 +884,7 @@ To add a VM the operator:
    `vmidRange`), and records the VM in `status.vms` as `Creating`;
 2. clones the template to the node pool's CloudInitConfig `storage`, into the
    operator's pool, with a description naming its owner;
-3. sets cores, memory, CPU type, start-at-boot, `net0` and tags, and removes the
+3. sets cores, memory, CPU type, start-at-boot, `net0`, `vm.pciDevices` and tags, and removes the
    template's cloud-init drive;
 4. grows the boot disk to `vm.diskSize`, and adds `vm.extraDisks`;
 5. uploads the VM's cloud-init ISO and attaches it;

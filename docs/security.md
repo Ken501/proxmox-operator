@@ -211,6 +211,7 @@ networkPolicy:
 | | | `Datastore.Allocate` | delete them again. It allows deleting *anything* on that storage, so use one only for this |
 | | | `Datastore.Audit` | check the storage |
 | `/sdn/zones/localnetwork/<bridge>[/<vlan>]` | ProxmoxOperatorNetwork | `SDN.Use` | attach VMs to the bridge (and VLAN) |
+| `/mapping/pci/<mapping>` | PVEMappingUser, which Proxmox has | `Mapping.Use`, `Mapping.Audit` | only with `vm.pciDevices`: see the Proxmox nodes with these devices and pass them to VMs. A VM has full control of its device, and may change its firmware |
 | `/nodes` | ProxmoxOperatorNodeAudit | `Sys.Audit` | read nodes' free memory to place VMs (read-only) |
 | `/nodes` | ProxmoxOperatorDownload | `Sys.AccessNetwork` | only with `buildTemplates`: let a node download an image |
 | `/storage/<image storage>` | ProxmoxOperatorImages | `Datastore.AllocateTemplate`, `Datastore.Audit` | only with `buildTemplates`: download images to it. It can't delete anything there |

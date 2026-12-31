@@ -77,6 +77,9 @@ func TestConfigHash(t *testing.T) {
 		same   bool
 	}{
 		"cores": {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) { np.Spec.VM.Cores = 4 }, false},
+		"pci devices": {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) {
+			np.Spec.VM.PCIDevices = []v1alpha1.PCIDevice{{Mapping: "gpu"}}
+		}, false},
 		"memory": {func(np *v1alpha1.VMNodePool, _ *v1alpha1.CloudInitConfig) {
 			np.Spec.VM.Memory = resource.MustParse("8Gi")
 		}, false},
