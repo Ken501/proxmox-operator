@@ -760,6 +760,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	if running && managed(cfg) {
 		// Configured and booted: spec changes apply to new VMs only.
 		p.checkUp(ctx, e, node, vmid, cfg)
+		p.keepFirewall(ctx, e, node, vmid, cfg)
 		return
 	}
 
@@ -827,6 +828,14 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 		}
 		upid, err := p.Proxmox.UpdateVMConfig(ctx, node, vmid, url.Values{"ide2": {iso + ",media=cdrom"}})
 		if !run("attaching the cloud-init ISO", upid, err) {
+			return
+		}
+	}
+
+	if want := p.cic.Spec.Firewall; want != nil && !hasRun {
+		// Without its firewall it doesn't start.
+		if _, err := p.setFirewall(ctx, proxmox.GuestFirewall(node, "qemu", int64(vmid)), want); err != nil {
+			fail("setting up the firewall", err)
 			return
 		}
 	}
@@ -1039,9 +1048,10 @@ func (p *pass) hardware(e *v1alpha1.VMStatus, cfg proxmox.VMConfig) url.Values {
 	if vm.CPUType != "" {
 		params.Set("cpu", vm.CPUType)
 	}
-	params.Set("net0", netDevice(net.NetworkSpec))
+	filter := p.cic.Spec.Firewall != nil
+	params.Set("net0", netDevice(net.NetworkSpec, filter))
 	for i, extra := range p.cic.Spec.ExtraNetworks {
-		params.Set(fmt.Sprintf("net%d", i+1), netDevice(extra.NetworkSpec))
+		params.Set(fmt.Sprintf("net%d", i+1), netDevice(extra.NetworkSpec, filter))
 	}
 	if drives := cloudInitDrives(cfg); len(drives) > 0 {
 		slices.Sort(drives)
@@ -1051,13 +1061,16 @@ func (p *pass) hardware(e *v1alpha1.VMStatus, cfg proxmox.VMConfig) url.Values {
 }
 
 // netDevice is a network device of a VM, which Proxmox gives a new MAC address.
-func netDevice(net v1alpha1.NetworkSpec) string {
+func netDevice(net v1alpha1.NetworkSpec, firewall bool) string {
 	nic := fmt.Sprintf("%s,bridge=%s", net.Model, net.Bridge)
 	if net.VLAN != nil {
 		nic += fmt.Sprintf(",tag=%d", *net.VLAN)
 	}
 	if net.MTU != nil {
 		nic += fmt.Sprintf(",mtu=%d", *net.MTU)
+	}
+	if firewall {
+		nic += firewallOn
 	}
 	return nic
 }
@@ -1257,6 +1270,7 @@ func (p *pass) cleanUp(ctx context.Context, e *v1alpha1.VMStatus) {
 	delete(p.tasks, vmid)
 	delete(p.destroys, vmid)
 	delete(p.labelled, vmid)
+	delete(p.firewalls, vmid)
 	p.mu.Unlock()
 	if vol == "" {
 		// The config names the storage, whether it's Ready or not.

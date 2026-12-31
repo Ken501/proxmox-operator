@@ -21,6 +21,7 @@ import (
 // operator depends on it: clones run until completeClones, a clone joins its pool
 // only when it finishes, and VMs outside a pool are invisible to the token.
 type fakeProxmox struct {
+	fakeFirewalls
 	disks     int  // disks made by UpdateVMConfig
 	baseInUse bool // deleting a template fails: it has linked clones
 	mu        sync.Mutex

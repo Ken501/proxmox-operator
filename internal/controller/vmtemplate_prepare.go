@@ -154,7 +154,7 @@ func (p *templatePass) setUp(ctx context.Context, t *v1alpha1.BuiltTemplate, cfg
 	}
 	return wait(p.Proxmox.UpdateVMConfig(ctx, node, vmid, url.Values{
 		"cores": {strconv.Itoa(int(max(pr.Cores, 1)))}, "memory": {strconv.FormatInt(memory, 10)},
-		"net0": {netDevice(pr.Network)}, "ide2": {iso + ",media=cdrom"},
+		"net0": {netDevice(pr.Network, false)}, "ide2": {iso + ",media=cdrom"},
 	}))
 }
 
