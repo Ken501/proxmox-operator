@@ -1073,6 +1073,13 @@ func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string,
 		UserData:          p.cic.Spec.UserData,
 		WriteFiles:        []cloudinit.File{cloudinit.AnnounceHostKey(e.Name)},
 	}
+	if disks := p.nodePool.Spec.VM.ExtraDisks; len(disks) > 0 {
+		names := make([]string, len(disks))
+		for i, d := range disks {
+			names[i] = d.Name
+		}
+		in.BootCmdFirst = []string{cloudinit.NameDisks(names)}
+	}
 	if ptrValue(p.cic.Spec.InstallGuestAgent) {
 		// Started before the user's commands, so the VM reports its address early.
 		in.Packages = []string{"qemu-guest-agent"}

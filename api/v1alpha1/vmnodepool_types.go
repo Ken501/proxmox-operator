@@ -99,8 +99,8 @@ type CloudInitConfigReference struct {
 
 // ExtraDisk is an empty disk that each VM gets besides its boot disk.
 type ExtraDisk struct {
-	// Name is the disk's serial number, by which the VM finds it, for example as
-	// `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<name>`.
+	// Name is the disk's serial number, by which the VM finds it as
+	// `/dev/disk/by-id/pvekit-<name>`.
 	// +kubebuilder:validation:MaxLength=20
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`
 	Name string `json:"name"`

@@ -250,7 +250,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `name` _string_ | Name is the disk's serial number, by which the VM finds it, for example as<br />`/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<name>`. |  | MaxLength: 20 <br />Pattern: `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` <br /> |
+| `name` _string_ | Name is the disk's serial number, by which the VM finds it as<br />`/dev/disk/by-id/pvekit-<name>`. |  | MaxLength: 20 <br />Pattern: `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` <br /> |
 | `size` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Size is a whole number of GiB, for example `200Gi`. |  |  |
 | `storage` _string_ | Storage in Proxmox. When unset, it's that of the CloudInitConfig. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 | `ssd` _boolean_ | SSD tells the VM that the disk is an SSD. |  | Optional: \{\} <br /> |

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -37,6 +38,8 @@ type Input struct {
 	Packages []string
 	// WriteFiles are appended to write_files.
 	WriteFiles []File
+	// BootCmdFirst are put at the start of bootcmd, which runs early in every boot.
+	BootCmdFirst []string
 	// RunCmdFirst are put at the start of runcmd, before the user's commands.
 	RunCmdFirst []string
 	// RunCmd are appended to runcmd, so they run after the user's commands.
@@ -46,7 +49,7 @@ type Input struct {
 // UserData merges in into the user's cloud-config. The user's document keeps its
 // formatting and comments; the operator sets hostname, preserve_hostname and user,
 // appends to ssh_authorized_keys, packages, write_files and runcmd, and puts
-// RunCmdFirst at the start of runcmd.
+// BootCmdFirst and RunCmdFirst at the start of bootcmd and runcmd.
 func UserData(in Input) ([]byte, error) {
 	root, err := parseMapping(in.UserData)
 	if err != nil {
@@ -74,9 +77,11 @@ func UserData(in Input) ([]byte, error) {
 			return nil, err
 		}
 	}
-	for i := len(in.RunCmdFirst) - 1; i >= 0; i-- {
-		if err := prependTo(root, "runcmd", scalar(in.RunCmdFirst[i])); err != nil {
-			return nil, err
+	for key, commands := range map[string][]string{"bootcmd": in.BootCmdFirst, "runcmd": in.RunCmdFirst} {
+		for _, c := range slices.Backward(commands) {
+			if err := prependTo(root, key, scalar(c)); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, f := range in.WriteFiles {
