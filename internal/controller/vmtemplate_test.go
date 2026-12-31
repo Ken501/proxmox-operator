@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -447,5 +448,40 @@ func TestTemplateRetry(t *testing.T) {
 				t.Errorf("templates = %q, %d images; want one template and no image", got, len(tt.pve.isos))
 			}
 		})
+	}
+}
+
+// Proxmox lists a new VM without its name for some seconds. Its import may take longer than the
+// operator waits for a VM to appear.
+func TestTemplateBuiltOnce(t *testing.T) {
+	tt := newTemplateTest(t, "tpl-once", nil)
+	before := len(tt.pve.vms)
+	tt.pve.before = func(call string) {
+		if strings.HasPrefix(call, "CreateVMFromImage") {
+			tt.now = tt.now.Add(cloneGrace)
+		}
+	}
+	tt.want(tt.pass(20), v1alpha1.ReasonReady)
+	if n := tt.count("CreateVMFromImage"); n != 1 || len(tt.pve.vms) != before+1 {
+		t.Errorf("%d VMs made, %d in Proxmox; want one more than the %d before", n, len(tt.pve.vms), before)
+	}
+
+	// v0.78.1 could leave unfinished VMs behind. A status that was lost brings back all of them.
+	first := tt.get().Status.Templates[0].VMID
+	for i, ready := range []bool{false, true} {
+		v := *tt.pve.vms[int(first)]
+		v.vmid, v.cfg, v.template = 200+i, maps.Clone(v.cfg), ready
+		if !ready {
+			delete(v.cfg, "tags")
+			delete(v.cfg, "template")
+		}
+		tt.pve.vms[v.vmid] = &v
+	}
+	vmt := tt.pass(20)
+	tt.now = tt.now.Add(supersededFor)
+	vmt = tt.pass(20)
+	tt.want(vmt, v1alpha1.ReasonReady)
+	if len(vmt.Status.Templates) != 1 || vmt.Status.Templates[0].VMID != first || len(tt.pve.vms) != before+1 {
+		t.Errorf("templates = %+v, %d VMs; want only the first", vmt.Status.Templates, len(tt.pve.vms))
 	}
 }
