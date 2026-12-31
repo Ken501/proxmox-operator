@@ -36,7 +36,8 @@ already run:
 | | Status |
 |---|---|
 | Proxmox VE 8.4 on x86-64 (Intel or AMD) | tested: on a real cluster |
-| other Proxmox VE 8 versions, and Proxmox VE 9 | **not tested** |
+| Proxmox VE 9.3 on x86-64 | tested on **one node in a VM**: building templates (also with `prepare`), VMs from full and linked clones, extra disks, networks, addresses, the firewall and the web page. **Not tested:** a cluster of several nodes, joining VMs to Kubernetes, and long-term use. Needs v0.78.5 or later |
+| other versions of Proxmox VE 8 and 9 | **not tested** |
 | arm64 servers, which Proxmox VE supports since 9.2 | **not tested**, and [scaling for pending pods](../concepts/vmnodepool.md#scaling) doesn't work there yet: it expects x86-64 nodes |
 
 The operator's image is also built for arm64, but has never been tested there. If you have arm64 servers and want
