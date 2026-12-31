@@ -94,6 +94,7 @@ type fakeVM struct {
 	// clonePool is the pool a clone in flight joins when it finishes.
 	clonePool string
 	cloneTask string
+	cloneOf   int // the template of a clone in flight
 	cfg       proxmox.VMConfig
 }
 
@@ -406,7 +407,7 @@ func (f *fakeProxmox) CloneVM(_ context.Context, node string, vmid int, opts pro
 	cfg["ide2"] = fmt.Sprintf("%s:vm-%d-cloudinit,media=cdrom", opts.Storage, opts.NewID)
 	upid := f.task("qmclone", node)
 	f.tasks[upid] = proxmox.TaskStatus{Status: "running"}
-	f.vms[opts.NewID] = &fakeVM{vmid: opts.NewID, node: target, clonePool: opts.Pool, cloneTask: upid, cfg: cfg}
+	f.vms[opts.NewID] = &fakeVM{vmid: opts.NewID, node: target, clonePool: opts.Pool, cloneTask: upid, cloneOf: vmid, cfg: cfg}
 	if f.ran[opts.NewID] {
 		f.vms[opts.NewID].mistaken = 3
 		delete(f.ran, opts.NewID)
@@ -515,8 +516,15 @@ func (f *fakeProxmox) DeleteVM(_ context.Context, node string, vmid int) (string
 		return "", errors.New("VM is running")
 	}
 	upid := f.task("qmdestroy", node)
+	linked, cloning := false, false
+	for _, other := range f.vms {
+		linked = linked || other != v && strings.Contains(other.cfg["scsi0"], fmt.Sprintf(":base-%d-disk-0/", vmid))
+		cloning = cloning || other.cfg["lock"] == "clone" && other.cloneOf == vmid
+	}
 	switch {
-	case f.baseInUse:
+	case cloning:
+		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: fmt.Sprintf("can't lock file '/var/lock/qemu-server/lock-%d.conf' - got timeout", vmid)}
+	case f.baseInUse || linked:
 		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: fmt.Sprintf("base volume 'local-lvm:base-%d-disk-0' is still in use by linked cloned", vmid)}
 	case f.busyDisks || len(f.destroying) > 0:
 		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: "rbd error: rbd: listing images failed: (2) No such file or directory"}
@@ -729,6 +737,7 @@ func (f *fakeProxmox) ConvertToTemplate(_ context.Context, node string, vmid int
 		return "", &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "you can't convert a template to a template"}
 	}
 	v.template, v.cfg["template"], v.unlisted = true, "1", 3
+	v.cfg["scsi0"] = strings.Replace(v.cfg["scsi0"], fmt.Sprintf(":vm-%d-", vmid), fmt.Sprintf(":base-%d-", vmid), 1)
 	return f.task("qmtemplate", node), nil
 }
 
