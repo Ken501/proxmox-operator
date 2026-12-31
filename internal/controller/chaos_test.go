@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
@@ -20,13 +24,48 @@ import (
 // must never have too many VMs or touch those of others, and end up as its spec says, with nothing
 // left behind. CHAOS_SEEDS=from-to runs other seeds than the few of every run.
 func TestChaos(t *testing.T) {
-	chaosSeeds(t, 8, func(t *testing.T, seed uint64) { chaos(t, seed, false) })
+	chaosSeeds(t, 8, func(t *testing.T, seed uint64) { chaos(t, seed, false, false) })
 }
 
 // TestChaosScaling does the same to a node pool that scales with the pods. In the end every pod must
 // run and no VM be left without one.
 func TestChaosScaling(t *testing.T) {
-	chaosSeeds(t, 2, func(t *testing.T, seed uint64) { chaos(t, seed, true) })
+	chaosSeeds(t, 2, func(t *testing.T, seed uint64) { chaos(t, seed, true, false) })
+}
+
+// TestChaosOptions does the same to node pools that use more of what they can: names with the
+// address, repair, failover, more sizes, and other ways to choose the Proxmox nodes.
+func TestChaosOptions(t *testing.T) {
+	chaosSeeds(t, 4, func(t *testing.T, seed uint64) { chaos(t, seed, seed%4 != 0, true) })
+}
+
+// chaosOptions turns on some options of a node pool.
+func chaosOptions(seed uint64, s *v1alpha1.VMNodePoolSpec) (said []string) {
+	rnd := rand.New(rand.NewPCG(seed, 2))
+	some := func(what string, f func()) {
+		if rnd.IntN(2) == 0 {
+			said = append(said, what)
+			f()
+		}
+	}
+	some("names with address", func() { s.VMNameTemplate = fmt.Sprintf("{ip}-w%d-{random}", seed) })
+	if s.VMNameTemplate == "" {
+		some("names with nothing but the address", func() { s.VMNameTemplate = fmt.Sprintf("{ip}-w%d", seed) })
+	}
+	some("repair", func() { s.Repair = &v1alpha1.Repair{After: "3m", MaxUnhealthy: "100%"} })
+	some("failover", func() { s.Failover = &v1alpha1.Failover{After: "3m", MaxNodes: 1} })
+	some("budget", func() { s.Disruption.Budgets = []v1alpha1.DisruptionBudget{{Nodes: "1"}} })
+	some("placement", func() {
+		s.Placement.Strategy = []v1alpha1.PlacementStrategy{v1alpha1.PlacementPack, v1alpha1.PlacementMostFreeMemory, v1alpha1.PlacementMostFreeCPU}[rnd.IntN(3)]
+		s.Placement.Weights = map[string]v1alpha1.NodeWeight{"pve1": 3, "pve2": 0}
+	})
+	some("free memory", func() { s.Placement.MinFreeMemory = ptr(resource.MustParse("1Gi")) })
+	if s.Scaling != nil {
+		some("sizes", func() {
+			s.Scaling.Sizes = []v1alpha1.VMSize{{Cores: 1, Memory: resource.MustParse("1Gi")}, {Cores: 4, Memory: resource.MustParse("8Gi")}}
+		})
+	}
+	return said
 }
 
 func chaosSeeds(t *testing.T, to int, run func(*testing.T, uint64)) {
@@ -41,11 +80,14 @@ func chaosSeeds(t *testing.T, to int, run func(*testing.T, uint64)) {
 	}
 }
 
-func chaos(t *testing.T, seed uint64, scaling bool) {
+func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	const most = 4
 	name := fmt.Sprintf("chaos-%d", seed)
 	if scaling {
 		name = fmt.Sprintf("chaospods-%d", seed)
+	}
+	if options {
+		name = fmt.Sprintf("chaosopt-%d", seed)
 	}
 	rnd := rand.New(rand.NewPCG(seed, 1))
 	pve := newFakeProxmox()
@@ -74,6 +116,11 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 		return r
 	}
 	r := restart()
+	choose := func(s *v1alpha1.VMNodePoolSpec) {
+		if options {
+			note("with %s", strings.Join(chaosOptions(seed, s), ", "))
+		}
+	}
 	if scaling {
 		scalingPool(t, pve, name, func(s *v1alpha1.VMNodePoolSpec) {
 			s.Replicas = ptr(int32(0))
@@ -81,13 +128,16 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 			if seed%2 == 0 {
 				s.Disruption.ConsolidationPolicy = v1alpha1.WhenEmptyOrUnderutilized
 			}
+			choose(s)
 		})
 	} else {
 		np := validVMNodePool(name, readyConfig(t, pve, name+"-config", nil).Name)
 		np.Spec.Replicas = ptr(int32(2))
 		np.Spec.Disruption = v1alpha1.Disruption{Outdated: v1alpha1.OutdatedReplace}
+		choose(&np.Spec)
 		create(t, np)
 	}
+	spec := getNodePool(t, name).Spec
 
 	fatal := func(format string, args ...any) {
 		t.Helper()
@@ -111,13 +161,23 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 		defer pve.mu.Unlock()
 		f()
 	}
+	// hung are VMs that run, but whose kubelet doesn't, until they are started again.
+	hung := map[int]bool{}
+	isHung := func(vm string) (is bool) {
+		locked(func() {
+			is = slices.ContainsFunc(ours(), func(v *fakeVM) bool { return hung[v.vmid] && v.cfg["name"] == vm })
+		})
+		return is
+	}
+	// firstName is the name that a VM was created with, which its ISO keeps.
+	firstName := func(v *fakeVM) string { return cmp.Or(nameFromISO(v.cfg["ide2"]), v.cfg["name"]) }
 	// orphans are ISOs without a VM. The operator can't know of those that it forgot in a restart or
 	// with the status.
 	forgiven := map[string]bool{}
 	orphans := func() (isos []string) {
 		locked(func() {
 			for id := range pve.isos {
-				if !forgiven[id] && !slices.ContainsFunc(ours(), func(v *fakeVM) bool { return strings.HasSuffix(id, "/"+isoFile(v.cfg["name"])) }) {
+				if !forgiven[id] && !slices.ContainsFunc(ours(), func(v *fakeVM) bool { return strings.HasSuffix(id, "/"+isoFile(firstName(v))) }) {
 					isos = append(isos, id)
 				}
 			}
@@ -148,7 +208,7 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 	pods := &chaosPods{t: t, pool: name, now: func() time.Time { return now }, cpu: map[string]string{}, note: note, cordoned: map[string]bool{}, running: func(vm string) (up bool) {
 		locked(func() {
 			up = slices.ContainsFunc(ours(), func(v *fakeVM) bool {
-				return v.running && v.cfg["name"] == vm && slices.ContainsFunc(pve.nodes, func(n proxmox.Resource) bool { return n.Node == v.node && n.Status == "online" })
+				return v.running && !hung[v.vmid] && v.cfg["name"] == vm && slices.ContainsFunc(pve.nodes, func(n proxmox.Resource) bool { return n.Node == v.node && n.Status == "online" })
 			})
 		})
 		return up
@@ -188,6 +248,7 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 	}
 	badStarts := false
 	pve.startExit = func(vmid int) string {
+		delete(hung, vmid)
 		if badStarts && rnd.IntN(2) == 0 {
 			pve.vms[vmid].running = false
 			note("start %d fails", vmid)
@@ -200,6 +261,11 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 	// forgotten is how many VMs the operator may not find again, because they are still being cloned or
 	// their node is offline.
 	forgotten := 0
+	// lost is how many VMs may wait for their Proxmox node with others in their place.
+	lost := 0
+	if spec.Failover != nil {
+		lost = most
+	}
 	pass := func() {
 		if scaling && !gone {
 			pods.tick()
@@ -209,7 +275,7 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 			note("pass: %v", err)
 		}
 		now = now.Add(time.Duration(5+rnd.IntN(56)) * time.Second)
-		if n := len(ours()); n > most+2+forgotten {
+		if n := len(ours()); n > most+2+forgotten+lost {
 			fatal("%d VMs", n)
 		}
 		names := map[string]bool{}
@@ -234,7 +300,7 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 	}
 
 	for range 60 {
-		switch rnd.IntN(18) {
+		switch rnd.IntN(map[bool]int{false: 18, true: 20}[options]) {
 		case 0:
 			if scaling {
 				otherPod()
@@ -258,7 +324,7 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 				delete(pve.vms, v.vmid)
 				if !has(known, v.cfg["name"]) {
 					unknown = v.cfg["name"]
-					forgiven[v.node+"/local:iso/"+isoFile(v.cfg["name"])] = true
+					forgiven[v.node+"/local:iso/"+isoFile(firstName(v))] = true
 				}
 			})
 			pods.forget(unknown)
@@ -277,7 +343,7 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 			got.Status = v1alpha1.VMNodePoolStatus{}
 			forgotten = len(ours())
 			for _, n := range pods.nodes() { // the VM may be about to be deleted
-				if !pods.running(n.Name) {
+				if !pods.running(n.Name) && !isHung(n.Name) {
 					pods.forget(n.Name)
 				}
 			}
@@ -315,6 +381,16 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 		case 15, 16:
 			apiTrouble = []int{0, 5, 20, 100}[rnd.IntN(4)]
 			note("%d %% of the calls to the API server fail", apiTrouble)
+		case 18, 19:
+			if scaling {
+				nodes := pods.nodes() // one that hasn't joined yet is up to the HostConfig
+				one(func(v *fakeVM) {
+					if v.running && slices.ContainsFunc(nodes, func(n corev1.Node) bool { return n.Name == v.cfg["name"] }) {
+						note("the kubelet of VM %d hangs", v.vmid)
+						hung[v.vmid] = true
+					}
+				})
+			}
 		}
 		if rnd.IntN(3) > 0 {
 			pve.completeClones()
@@ -332,6 +408,9 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 			pve.nodes[i].Status = "online"
 		}
 	})
+	if spec.Repair == nil {
+		clear(hung)
+	}
 	note("calm")
 	for range 30 { // finds them all
 		pve.completeClones()
@@ -358,7 +437,8 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 		}
 		for i, v := range vms {
 			e := st.VMs[slices.IndexFunc(st.VMs, func(e v1alpha1.VMStatus) bool { return int(e.VMID) == v.vmid })]
-			if e.Phase != v1alpha1.VMPhaseReady || len(e.Outdated) > 0 || !v.running || v.cfg["cores"] != fmt.Sprint(cores) || v.cfg["name"] != e.Name {
+			sized := v.cfg["cores"] == fmt.Sprint(cores) || spec.Scaling != nil && slices.ContainsFunc(spec.Scaling.Sizes, func(s v1alpha1.VMSize) bool { return v.cfg["cores"] == fmt.Sprint(s.Cores) })
+			if e.Phase != v1alpha1.VMPhaseReady || len(e.Outdated) > 0 || !v.running || !sized || v.cfg["name"] != e.Name || strings.Contains(e.Name, "vm") {
 				fatal("VM %d is %+v, with %v", i, e, v.cfg)
 			}
 		}
