@@ -88,9 +88,9 @@ func TestLinkedCloneChecks(t *testing.T) {
 // replaced returns a VMTemplate whose old template is due to be deleted.
 func replaced(t *testing.T, name string) (tt *templateTest, old int) {
 	tt = newTemplateTest(t, name, nil)
-	old = int(tt.pass(8).Status.Templates[0].VMID)
+	old = int(tt.pass(12).Status.Templates[0].VMID)
 	tt.update(func(v *v1alpha1.VMTemplate) { v.Spec.Image.Checksum = sumB })
-	tt.want(tt.pass(8), v1alpha1.ReasonReady)
+	tt.want(tt.pass(12), v1alpha1.ReasonReady)
 	return tt, old
 }
 
@@ -175,7 +175,7 @@ func TestTemplateClonedElsewhere(t *testing.T) {
 // The same when the VMTemplate itself is deleted.
 func TestTemplateDeletedClonedElsewhere(t *testing.T) {
 	tt := newTemplateTest(t, "tpl-linked-del", nil)
-	tt.pass(8)
+	tt.pass(12)
 	tt.pve.baseInUse = true
 	if err := k8sClient.Delete(context.Background(), tt.get()); err != nil {
 		t.Fatal(err)

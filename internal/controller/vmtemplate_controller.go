@@ -406,6 +406,11 @@ func (p *templatePass) step(ctx context.Context, t *v1alpha1.BuiltTemplate) erro
 		}
 	}
 	vm, there := p.owned[t.VMID]
+	if there && vm.cfg["template"] == "1" && !vm.res.IsTemplate() {
+		// Proxmox lists it as a template some seconds later. CloudInitConfigs look at that list.
+		t.Message = "waiting for Proxmox to list the template"
+		return nil
+	}
 	switch t.Phase {
 	case v1alpha1.TemplatePhaseDownloading:
 		algorithm, sum, _ := strings.Cut(t.Checksum, ":")
