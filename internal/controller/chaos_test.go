@@ -327,6 +327,14 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		})
 	}
 
+	annotate := func(key, value string) {
+		change(func(np *v1alpha1.VMNodePool) {
+			if np.Annotations == nil {
+				np.Annotations = map[string]string{}
+			}
+			np.Annotations[key] = value
+		})
+	}
 	deleteNode := func() {
 		nodes := pods.nodes()
 		if len(nodes) == 0 {
@@ -347,7 +355,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	}
 
 	for range 60 {
-		switch rnd.IntN(map[bool]int{false: 18, true: 22}[options]) {
+		switch rnd.IntN(map[bool]int{false: 18, true: 23}[options]) {
 		case 0:
 			if scaling {
 				otherPod()
@@ -417,9 +425,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			if vms := getNodePool(t, name).Status.VMs; len(vms) > 0 {
 				which := vms[rnd.IntN(len(vms))].Name
 				note("replace %s", which)
-				change(func(np *v1alpha1.VMNodePool) {
-					np.Annotations = map[string]string{"pvekit.dev/replace": which}
-				})
+				annotate(v1alpha1.ReplaceAnnotation, which)
 			}
 		case 13, 14:
 			if scaling {
@@ -442,6 +448,10 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			if scaling {
 				deleteNode()
 			}
+		case 22:
+			which := []string{"", "pve1", "pve2", "pve3"}[rnd.IntN(4)]
+			note("Proxmox nodes under maintenance: %q", which)
+			annotate(v1alpha1.MaintenanceAnnotation, which)
 		}
 		if rnd.IntN(3) > 0 {
 			pve.completeClones()
@@ -492,6 +502,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		for i, v := range vms {
 			e := st.VMs[slices.IndexFunc(st.VMs, func(e v1alpha1.VMStatus) bool { return int(e.VMID) == v.vmid })]
 			sized := v.cfg["cores"] == fmt.Sprint(cores) || spec.Scaling != nil && slices.ContainsFunc(spec.Scaling.Sizes, func(s v1alpha1.VMSize) bool { return v.cfg["cores"] == fmt.Sprint(s.Cores) })
+			if np := getNodePool(t, name); inMaintenance(&np, v.node) || np.Status.EmptiedProxmoxNodes != np.Annotations[v1alpha1.MaintenanceAnnotation] {
+				fatal("VM %d is on %s, and emptied are %q", i, v.node, np.Status.EmptiedProxmoxNodes)
+			}
 			if e.Phase != v1alpha1.VMPhaseReady || len(e.Outdated) > 0 || !v.running || !sized || v.cfg["name"] != e.Name || strings.HasPrefix(e.Name, "vm") {
 				fatal("VM %d is %+v, with %v", i, e, v.cfg)
 			}
@@ -505,6 +518,11 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		deleteNode()
 		settle(0)
 		clear(apart)
+	}
+	if vms := ours(); options && len(vms) > 0 {
+		note("%s needs maintenance", vms[0].node)
+		annotate(v1alpha1.MaintenanceAnnotation, vms[0].node)
+		settle(len(vms))
 	}
 	note("nothing is needed any more")
 	change(func(np *v1alpha1.VMNodePool) { np.Spec.Replicas = ptr(int32(0)) })
