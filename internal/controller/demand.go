@@ -275,6 +275,14 @@ func joinOf(np *v1alpha1.VMNodePool, configs []v1alpha1.HostConfig) *v1alpha1.Ho
 	return nil
 }
 
+// joinedBefore reports whether a HostConfig has joined a VM to Kubernetes, and did so before then.
+func joinedBefore(hc *v1alpha1.HostConfig, e *v1alpha1.VMStatus, then time.Time) bool {
+	return joinsCluster(hc) && slices.ContainsFunc(hc.Status.Hosts, func(h v1alpha1.HostStatus) bool {
+		return h.Name == e.Name && h.State == v1alpha1.HostConfigured && h.LastRunTime != nil && h.LastRunTime.Time.Before(then) &&
+			(e.CreatedAt == nil || !h.LastRunTime.Before(e.CreatedAt)) // otherwise an earlier VM of that name has
+	})
+}
+
 // joinsCluster reports whether a HostConfig joins its hosts to Kubernetes, in either way.
 func joinsCluster(hc *v1alpha1.HostConfig) bool {
 	return hc.Spec.KubeadmJoin != nil || agentOf(hc) != nil
@@ -406,6 +414,10 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 			return n.Name == np.Status.VMs[i].Name && n.Labels[nodePoolLabel] == np.Name
 		})
 		if at < 0 {
+			if joinedBefore(hc, &np.Status.VMs[i], p.now().Add(-nodeLost)) {
+				lost++ // its node was deleted, and the kubelet doesn't register again by itself
+				continue
+			}
 			if e := np.Status.VMs[i]; p.now().Sub(createdAt(e, p.now())) >= p.joinPatience() {
 				old = append(old, e)
 			}
