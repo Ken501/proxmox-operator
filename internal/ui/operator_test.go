@@ -84,7 +84,7 @@ func operatorExample() *fakeKube {
 		}, {ObjectMeta: metav1.ObjectMeta{Name: "apps"}, Spec: v1alpha1.VMNodePoolSpec{Replicas: ptr.To(int32(2))}}},
 		configs: []v1alpha1.HostConfig{{
 			ObjectMeta: metav1.ObjectMeta{Name: "join"},
-			Status: v1alpha1.HostConfigStatus{Conditions: ready("False", "HostFailed", "1 host failed"), CurrentRun: &v1alpha1.HostConfigRun{JobName: "join-3"}, Hosts: []v1alpha1.HostStatus{
+			Status: v1alpha1.HostConfigStatus{Conditions: ready("False", "HostFailed", "1 host failed"), CurrentRun: &v1alpha1.HostConfigRun{JobName: "join-3"}, MoreRuns: []v1alpha1.HostConfigRun{{JobName: "join-4"}}, Hosts: []v1alpha1.HostStatus{
 				{Name: "good", State: "Configured", LastRunTime: at}, {Name: "misconfigured", State: "Failed", Message: "task x failed"}, {Name: "new", State: "Pending"}}},
 		}},
 		// A node has its VM's name. "gone" has none.
@@ -129,7 +129,7 @@ func TestOperator(t *testing.T) {
 	if len(p.Events) != newestEvents || p.Events[0].Message != "newest" || p.Events[1].Message != "old" {
 		t.Errorf("events = %+v", p.Events)
 	}
-	if c := o.HostConfigs[0]; c.State != Failed || c.Job != "join-3" || c.Hosts[0].State != Healthy || c.Hosts[1].State != Failed || c.Hosts[2].State != Busy {
+	if c := o.HostConfigs[0]; c.State != Failed || c.Job != "join-3, join-4" || c.Hosts[0].State != Healthy || c.Hosts[1].State != Failed || c.Hosts[2].State != Busy {
 		t.Errorf("HostConfig = %+v", c)
 	}
 }

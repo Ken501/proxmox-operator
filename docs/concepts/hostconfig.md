@@ -539,6 +539,12 @@ finishes each task on all of them before it starts the next, so one slow host ho
 others. When a run reaches the limit, all its hosts count as failed and are tried again after 10
 minutes; raise `timeout` if your playbooks take long on many hosts.
 
+Hosts that are new don't wait for a run that is going on: they get one of their own, up to three at the same
+time, in `status.currentRun` and `status.moreRuns`. Changes to hosts that were configured before, and new tries
+after a failure, wait until no run is going on; while such a host waits, new ones wait with it, so that changes
+get their turn. If you upgraded the operator without
+[applying the chart's CRDs](../operations.md#upgrades), new hosts wait too, and the operator's log says so.
+
 ## How a run works
 
 ```mermaid

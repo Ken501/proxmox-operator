@@ -39,9 +39,9 @@ const nodePoolLabel = "pvekit.dev/vmnodepool"
 const tokenMargin = 5 * time.Minute
 
 // join creates the run's bootstrap token and returns how its hosts join the cluster.
-func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig, in *inputs, timeout time.Duration) (*ansible.Join, error) {
+func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig, in *inputs, run v1alpha1.HostConfigRun, timeout time.Duration) (*ansible.Join, error) {
 	if a := agentOf(hc); a != nil {
-		return r.joinAgent(ctx, hc, a, in, timeout)
+		return r.joinAgent(ctx, hc, a, in, run, timeout)
 	}
 	spec := hc.Spec.KubeadmJoin
 	endpoint, hashes, err := r.clusterInfo(ctx)
@@ -69,7 +69,7 @@ func (r *HostConfigReconciler) join(ctx context.Context, hc *v1alpha1.HostConfig
 	if err != nil {
 		return nil, err
 	}
-	token, err := r.bootstrapToken(ctx, hc, timeout, "system:bootstrappers:kubeadm:default-node-token")
+	token, err := r.bootstrapToken(ctx, hc, run, timeout, "system:bootstrappers:kubeadm:default-node-token")
 	if err != nil {
 		return nil, err
 	}
@@ -108,8 +108,8 @@ func registration(hc *v1alpha1.HostConfig, in *inputs) (map[string]string, []cor
 }
 
 // bootstrapToken creates the run's token, for nodes in the given group.
-func (r *HostConfigReconciler) bootstrapToken(ctx context.Context, hc *v1alpha1.HostConfig, timeout time.Duration, group string) (string, error) {
-	id, secret := hc.Status.CurrentRun.BootstrapTokenID, randomString(16)
+func (r *HostConfigReconciler) bootstrapToken(ctx context.Context, hc *v1alpha1.HostConfig, run v1alpha1.HostConfigRun, timeout time.Duration, group string) (string, error) {
+	id, secret := run.BootstrapTokenID, randomString(16)
 	token := &corev1.Secret{
 		ObjectMeta: r.runMeta(hc, metav1.NamespaceSystem, tokenSecretName(id)),
 		Type:       corev1.SecretTypeBootstrapToken,

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -39,6 +40,8 @@ const (
 	// maxRunHosts is how many hosts one run configures. Their results must fit in a
 	// container's termination message (4 KiB).
 	maxRunHosts = 40
+	// maxRuns is how many runs of a HostConfig go on at the same time. Each is a pod with Ansible.
+	maxRuns = 3
 	// hostRetry is how long a failed host waits before it's configured again.
 	hostRetry = 10 * time.Minute
 	// nodeRequeue is how often nodes that aren't Ready yet are checked.
@@ -109,6 +112,8 @@ type HostConfigReconciler struct {
 	// Now returns the current time; tests replace it.
 	Now func() time.Time
 
+	// oneRun is set when the CRD can't store more than one run.
+	oneRun atomic.Bool
 	// otherMinor is since when the API server has another minor version than the chosen one, by
 	// the UID of the HostConfig.
 	otherMinor sync.Map
@@ -263,23 +268,23 @@ func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostC
 		}
 	}
 	r.followLatest(ctx, hc)
-	exists := false
-	if hc.Status.CurrentRun != nil {
-		var err error
-		if exists, err = r.follow(ctx, hc); err != nil {
-			return 0, none, err
-		}
+	lost, err := r.followRuns(ctx, hc)
+	if err != nil {
+		return 0, none, err
 	}
 	in, err := r.resolve(ctx, hc)
 	if err != nil {
 		return 0, none, err
 	}
-	if run := hc.Status.CurrentRun; run != nil && !exists && !isPaused(hc) {
+	for _, run := range lost {
+		if isPaused(hc) {
+			break
+		}
 		// The Job was recorded but never created, or was deleted by hand.
 		if in.current(run.ConfigHash) {
-			err = r.createRun(ctx, hc, in)
+			err = r.createRun(ctx, hc, in, run)
 		} else {
-			err = r.endRun(ctx, hc)
+			err = r.endRun(ctx, hc, run)
 		}
 		if err != nil {
 			return 0, none, err
@@ -294,9 +299,11 @@ func (r *HostConfigReconciler) reconcile(ctx context.Context, hc *v1alpha1.HostC
 			return 0, none, err
 		}
 	}
-	if hc.Status.CurrentRun == nil && !isPaused(hc) {
-		if err := r.takeTurns(ctx, hc, in); err != nil {
-			return 0, none, err
+	if !isPaused(hc) {
+		if hc.Status.CurrentRun == nil {
+			if err := r.takeTurns(ctx, hc, in); err != nil {
+				return 0, none, err
+			}
 		}
 		if err := r.startRun(ctx, hc, in); err != nil {
 			return 0, none, err
@@ -507,7 +514,7 @@ func (r *HostConfigReconciler) syncHosts(hc *v1alpha1.HostConfig, in *inputs) {
 		if i >= 0 {
 			old := hc.Status.Hosts[i]
 			st.DrainStartedAt = old.DrainStartedAt
-			running := hc.Status.CurrentRun != nil && slices.Contains(hc.Status.CurrentRun.Hosts, h.Name)
+			running := slices.ContainsFunc(runsOf(hc), func(run v1alpha1.HostConfigRun) bool { return slices.Contains(run.Hosts, h.Name) })
 			sameAddress := old.Address == h.Address
 			// A pool's VM keeps its name for life, so a new DHCP lease changes nothing on
 			// it. A listed host at another address may be another machine.
@@ -669,10 +676,41 @@ func (r *HostConfigReconciler) takeTurns(ctx context.Context, hc *v1alpha1.HostC
 	return nil
 }
 
+// runsOf returns the runs in progress, the oldest first.
+func runsOf(hc *v1alpha1.HostConfig) []v1alpha1.HostConfigRun {
+	if hc.Status.CurrentRun == nil {
+		return nil
+	}
+	return append([]v1alpha1.HostConfigRun{*hc.Status.CurrentRun}, hc.Status.MoreRuns...)
+}
+
+// setRuns keeps CurrentRun set as long as there is a run.
+func setRuns(hc *v1alpha1.HostConfig, runs []v1alpha1.HostConfigRun) {
+	hc.Status.CurrentRun, hc.Status.MoreRuns = nil, nil
+	if len(runs) > 0 {
+		hc.Status.CurrentRun = &runs[0]
+	}
+	if len(runs) > 1 {
+		hc.Status.MoreRuns = runs[1:]
+	}
+}
+
 // startRun records a run for the pending hosts, then creates it. Recording first
 // means that a crash in between is picked up instead of forgotten.
+//
+// While another run is going on, only hosts that never had one get a run of their own: spec.rollout
+// counts the others. They wait until no run is going on, so none starts while one of them could.
 func (r *HostConfigReconciler) startRun(ctx context.Context, hc *v1alpha1.HostConfig, in *inputs) error {
-	run := &v1alpha1.HostConfigRun{ConfigHash: in.hash}
+	runs := runsOf(hc)
+	if len(runs) >= maxRuns || len(runs) > 0 && r.oneRun.Load() {
+		return nil
+	}
+	if len(runs) > 0 && slices.ContainsFunc(hc.Status.Hosts, func(h v1alpha1.HostStatus) bool {
+		return h.State == v1alpha1.HostPending && h.LastRunTime != nil && !in.down[h.Name]
+	}) {
+		return nil
+	}
+	run := v1alpha1.HostConfigRun{ConfigHash: in.hash}
 	for i := range hc.Status.Hosts {
 		h := &hc.Status.Hosts[i]
 		if h.State == v1alpha1.HostPending && !in.down[h.Name] && !waitsForTurn(*h) && len(run.Hosts) < maxRunHosts {
@@ -688,16 +726,42 @@ func (r *HostConfigReconciler) startRun(ctx context.Context, hc *v1alpha1.HostCo
 	}
 	hc.Status.Runs++
 	run.JobName = fmt.Sprintf("hostconfig-%s-%d", hc.Name, hc.Status.Runs)
-	hc.Status.CurrentRun = run
+	setRuns(hc, append(runs, run))
 	if err := r.Status().Update(ctx, hc); err != nil {
 		return err
 	}
-	return r.createRun(ctx, hc, in)
+	if len(runs) > 0 {
+		if kept, err := r.kept(ctx, hc, run); err != nil || !kept {
+			return err
+		}
+	}
+	return r.createRun(ctx, hc, in, run)
 }
 
-// createRun creates the current run's bootstrap token, files and Job.
-func (r *HostConfigReconciler) createRun(ctx context.Context, hc *v1alpha1.HostConfig, in *inputs) error {
-	run := hc.Status.CurrentRun
+// kept reports whether the API server stored a further run. With the CRD of an earlier version,
+// which `helm upgrade` leaves in place, it drops the field: the run would be forgotten, and its
+// hosts would get another one while it's going on.
+func (r *HostConfigReconciler) kept(ctx context.Context, hc *v1alpha1.HostConfig, run v1alpha1.HostConfigRun) (bool, error) {
+	var stored v1alpha1.HostConfig
+	if err := r.Reader.Get(ctx, client.ObjectKeyFromObject(hc), &stored); err != nil {
+		return false, err
+	}
+	if slices.ContainsFunc(runsOf(&stored), func(s v1alpha1.HostConfigRun) bool { return s.JobName == run.JobName }) {
+		return true, nil
+	}
+	r.oneRun.Store(true)
+	ctrl.LoggerFrom(ctx).Info("the CRD of HostConfigs is from an earlier version, so new hosts wait for the current run to end: apply the chart's CRDs, then restart the operator")
+	setRuns(hc, slices.DeleteFunc(runsOf(hc), func(s v1alpha1.HostConfigRun) bool { return s.JobName == run.JobName }))
+	for i := range hc.Status.Hosts {
+		if h := &hc.Status.Hosts[i]; slices.Contains(run.Hosts, h.Name) {
+			h.State = v1alpha1.HostPending
+		}
+	}
+	return false, nil
+}
+
+// createRun creates a run's bootstrap token, files and Job.
+func (r *HostConfigReconciler) createRun(ctx context.Context, hc *v1alpha1.HostConfig, in *inputs, run v1alpha1.HostConfigRun) error {
 	spec := ansible.Run{
 		User:       hc.Spec.SSH.User,
 		KnownHosts: hc.Spec.SSH.KnownHosts,
@@ -717,7 +781,7 @@ func (r *HostConfigReconciler) createRun(ctx context.Context, hc *v1alpha1.HostC
 		timeout = hc.Spec.Timeout.Duration
 	}
 	if joinsCluster(hc) {
-		join, err := r.join(ctx, hc, in, timeout)
+		join, err := r.join(ctx, hc, in, run, timeout)
 		if err != nil {
 			return err
 		}
@@ -731,15 +795,15 @@ func (r *HostConfigReconciler) createRun(ctx context.Context, hc *v1alpha1.HostC
 	if err := r.replace(ctx, files); err != nil {
 		return err
 	}
-	job := r.job(hc, timeout)
+	job := r.job(hc, run, timeout)
 	if err := r.Create(ctx, job); apierrors.IsAlreadyExists(err) {
-		if _, err := r.runJob(ctx, hc); err != nil {
+		if _, err := r.runJob(ctx, hc, run); err != nil {
 			return err
 		}
 	} else if err != nil {
 		return fmt.Errorf("creating Job %s: %w", job.Name, err)
 	}
-	r.event(ctx, hc, normal, "RunStarted", "Job %s configures %s", job.Name, list(run.Hosts, ", "))
+	r.event(withJob(ctx, run), hc, normal, "RunStarted", "Job %s configures %s", job.Name, list(run.Hosts, ", "))
 	return nil
 }
 
@@ -769,10 +833,10 @@ func (r *HostConfigReconciler) replace(ctx context.Context, s *corev1.Secret) er
 	return nil
 }
 
-// job is the Job of the current run. Its pod meets the restricted Pod Security
+// job is the Job of a run. Its pod meets the restricted Pod Security
 // Standard and has no access to the Kubernetes API.
-func (r *HostConfigReconciler) job(hc *v1alpha1.HostConfig, timeout time.Duration) *batchv1.Job {
-	m := r.runMeta(hc, r.Namespace, hc.Status.CurrentRun.JobName)
+func (r *HostConfigReconciler) job(hc *v1alpha1.HostConfig, run v1alpha1.HostConfigRun, timeout time.Duration) *batchv1.Job {
+	m := r.runMeta(hc, r.Namespace, run.JobName)
 	secret := func(name string, items ...corev1.KeyToPath) corev1.VolumeSource {
 		return corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: name, Items: items, DefaultMode: ptrTo(int32(0o440))}}
 	}
@@ -818,7 +882,7 @@ func (r *HostConfigReconciler) job(hc *v1alpha1.HostConfig, timeout time.Duratio
 					RestartPolicy:                corev1.RestartPolicyNever,
 					AutomountServiceAccountToken: ptrTo(false),
 					EnableServiceLinks:           ptrTo(false),
-					Affinity:                     avoidNodes(hc.Status.CurrentRun.Hosts),
+					Affinity:                     avoidNodes(run.Hosts),
 					NodeSelector:                 r.Scheduling.NodeSelector,
 					Tolerations:                  r.Scheduling.Tolerations,
 					ImagePullSecrets:             r.JobPod.ImagePullSecrets,
@@ -867,12 +931,12 @@ func avoidNodes(names []string) *corev1.Affinity {
 	}}
 }
 
-// runJob returns the current run's Job, nil when there is none. A Job of an earlier
+// runJob returns a run's Job, nil when there is none. A Job of an earlier
 // HostConfig of the same name says nothing about this one: it's deleted, and the run waits
 // until it and its pods are gone.
-func (r *HostConfigReconciler) runJob(ctx context.Context, hc *v1alpha1.HostConfig) (*batchv1.Job, error) {
+func (r *HostConfigReconciler) runJob(ctx context.Context, hc *v1alpha1.HostConfig, run v1alpha1.HostConfigRun) (*batchv1.Job, error) {
 	var job batchv1.Job
-	name := hc.Status.CurrentRun.JobName
+	name := run.JobName
 	if err := r.Reader.Get(ctx, types.NamespacedName{Namespace: r.Namespace, Name: name}, &job); err != nil {
 		return nil, client.IgnoreNotFound(err)
 	}
@@ -888,11 +952,24 @@ func (r *HostConfigReconciler) runJob(ctx context.Context, hc *v1alpha1.HostConf
 	return nil, problemf(v1alpha1.ReasonRunning, "waiting until Job %s of an earlier HostConfig with this name is deleted", name)
 }
 
-// follow looks at the current run's Job and records its result once it has finished.
+// followRuns looks at the Jobs of all runs. It returns the runs without one. A run that can't be
+// looked at doesn't keep the others from being recorded.
+func (r *HostConfigReconciler) followRuns(ctx context.Context, hc *v1alpha1.HostConfig) (lost []v1alpha1.HostConfigRun, first error) {
+	for _, run := range runsOf(hc) {
+		exists, err := r.follow(ctx, hc, run)
+		if err != nil {
+			first = cmp.Or(first, err)
+		} else if !exists {
+			lost = append(lost, run)
+		}
+	}
+	return lost, first
+}
+
+// follow looks at a run's Job and records its result once it has finished.
 // It reports whether the Job exists.
-func (r *HostConfigReconciler) follow(ctx context.Context, hc *v1alpha1.HostConfig) (bool, error) {
-	run := hc.Status.CurrentRun
-	job, err := r.runJob(ctx, hc)
+func (r *HostConfigReconciler) follow(ctx context.Context, hc *v1alpha1.HostConfig, run v1alpha1.HostConfigRun) (bool, error) {
+	job, err := r.runJob(ctx, hc, run)
 	if err != nil || job == nil {
 		return false, err
 	}
@@ -905,6 +982,7 @@ func (r *HostConfigReconciler) follow(ctx context.Context, hc *v1alpha1.HostConf
 		return true, err
 	}
 	now := metav1.NewTime(r.now())
+	ctx = withJob(ctx, run)
 	var failed []string
 	for i := range hc.Status.Hosts {
 		h := &hc.Status.Hosts[i]
@@ -934,19 +1012,18 @@ func (r *HostConfigReconciler) follow(ctx context.Context, hc *v1alpha1.HostConf
 		}
 		h.Message += fmt.Sprintf("; see: kubectl -n %s logs job/%s", r.Namespace, run.JobName)
 		failed = append(failed, h.Name)
-		ctrl.LoggerFrom(ctx).Info("host failed: "+h.Message, "host", h.Name, "address", h.Address, "job", run.JobName)
+		ctrl.LoggerFrom(ctx).Info("host failed: "+h.Message, "host", h.Name, "address", h.Address)
 	}
 	if len(failed) > 0 {
 		r.event(ctx, hc, warning, "RunFailed", "Job %s failed on %s", run.JobName, list(failed, ", "))
 	} else {
 		r.event(ctx, hc, normal, "RunSucceeded", "Job %s configured %s", run.JobName, list(run.Hosts, ", "))
 	}
-	return true, r.endRun(ctx, hc)
+	return true, r.endRun(ctx, hc, run)
 }
 
 // endRun deletes the run's Secrets; the Job and its logs stay for a day.
-func (r *HostConfigReconciler) endRun(ctx context.Context, hc *v1alpha1.HostConfig) error {
-	run := hc.Status.CurrentRun
+func (r *HostConfigReconciler) endRun(ctx context.Context, hc *v1alpha1.HostConfig, run v1alpha1.HostConfigRun) error {
 	stale := []types.NamespacedName{{Namespace: r.Namespace, Name: run.JobName}}
 	if run.BootstrapTokenID != "" {
 		stale = append(stale, types.NamespacedName{Namespace: metav1.NamespaceSystem, Name: tokenSecretName(run.BootstrapTokenID)})
@@ -957,7 +1034,7 @@ func (r *HostConfigReconciler) endRun(ctx context.Context, hc *v1alpha1.HostConf
 			return fmt.Errorf("deleting Secret %s: %w", key, err)
 		}
 	}
-	hc.Status.CurrentRun = nil
+	setRuns(hc, slices.DeleteFunc(runsOf(hc), func(s v1alpha1.HostConfigRun) bool { return s.JobName == run.JobName }))
 	return nil
 }
 
@@ -1021,18 +1098,25 @@ func (r *HostConfigReconciler) summarize(ctx context.Context, hc *v1alpha1.HostC
 			}
 		}
 	}
-	run := hc.Status.CurrentRun
+	runs := runsOf(hc)
 	switch {
-	case run != nil:
-		waiting, err := r.waiting(ctx, run.JobName)
-		if err != nil {
-			return 0, metav1.Condition{}, err
+	case len(runs) > 0:
+		// The Jobs are watched; this only covers a missed event.
+		again := time.Minute
+		var texts []string
+		for _, run := range runs {
+			waiting, err := r.waiting(ctx, run.JobName)
+			if err != nil {
+				return 0, metav1.Condition{}, err
+			}
+			if waiting != "" {
+				again = podRequeue
+				texts = append(texts, fmt.Sprintf("Job %s hasn't started yet: %s", run.JobName, waiting))
+				continue
+			}
+			texts = append(texts, fmt.Sprintf("Job %s is configuring %s", run.JobName, list(run.Hosts, ", ")))
 		}
-		if waiting != "" {
-			return podRequeue, notReady(v1alpha1.ReasonRunning, "Job %s hasn't started yet: %s", run.JobName, waiting), nil
-		}
-		// The Job is watched; this only covers a missed event.
-		return time.Minute, notReady(v1alpha1.ReasonRunning, "Job %s is configuring %s", run.JobName, list(run.Hosts, ", ")), nil
+		return again, notReady(v1alpha1.ReasonRunning, "%s", strings.Join(texts, "; ")), nil
 	case len(failed) > 0:
 		message := list(failed, "; ")
 		if waits > 0 {
@@ -1103,13 +1187,14 @@ func (r *HostConfigReconciler) now() time.Time {
 
 // event records an event of a run on the HostConfig, and logs it.
 func (r *HostConfigReconciler) event(ctx context.Context, hc *v1alpha1.HostConfig, eventType, reason, format string, args ...any) {
-	log := ctrl.LoggerFrom(ctx)
-	if run := hc.Status.CurrentRun; run != nil {
-		log = log.WithValues("job", run.JobName)
-	}
 	text := fmt.Sprintf(format, args...)
-	log.Info(text, "reason", reason)
+	ctrl.LoggerFrom(ctx).Info(text, "reason", reason)
 	record(r.Recorder, hc, eventType, reason, text)
+}
+
+// withJob names the run's Job in what is logged.
+func withJob(ctx context.Context, run v1alpha1.HostConfigRun) context.Context {
+	return ctrl.LoggerInto(ctx, ctrl.LoggerFrom(ctx).WithValues("job", run.JobName))
 }
 
 // forNodePool maps a VMNodePool to the HostConfigs that configure its VMs.

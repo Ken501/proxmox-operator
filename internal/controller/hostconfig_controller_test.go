@@ -423,7 +423,7 @@ func TestHostConfigJobIsRestricted(t *testing.T) {
 	})
 	hc.UID = "uid"
 	hc.Status.CurrentRun = &v1alpha1.HostConfigRun{JobName: "psa", Hosts: []string{"a", "b"}}
-	job := r.job(hc, time.Minute)
+	job := r.job(hc, *hc.Status.CurrentRun, time.Minute)
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: "psa"}, Spec: job.Spec.Template.Spec}
 	if err := k8sClient.Create(ctx, pod); err != nil {
 		t.Fatalf("the pod was refused: %v", err)
