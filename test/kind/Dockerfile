@@ -17,6 +17,7 @@ RUN if command -v apt-get; then \
       systemctl enable sshd && \
       printf '[old]\nname=old\nbaseurl=http://127.0.0.1:9/\n' > /etc/zypp/repos.d/kubernetes.repo; \
     else \
+      printf 'minrate=50k\ntimeout=15\n' >> /etc/dnf/dnf.conf && \
       dnf install -y dbus-daemon iproute kmod openssh-server procps-ng python3 sudo systemd systemd-udev && \
       dnf clean all && \
       systemctl enable sshd && \
