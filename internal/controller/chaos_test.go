@@ -50,8 +50,26 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 	rnd := rand.New(rand.NewPCG(seed, 1))
 	pve := newFakeProxmox()
 	now := time.Now()
+	var did []string
+	note := func(format string, args ...any) {
+		did = append(did, now.Format("15:04:05 ")+fmt.Sprintf(format, args...))
+	}
+	apiTrouble := 0 // the share of calls to the API server that fail, in percent
+	flaky := flakyClient{k8sClient, func(what string, obj any) (error, error) {
+		if rnd.IntN(100) >= apiTrouble {
+			return nil, nil
+		}
+		err := fmt.Errorf("no answer to %s %T", what, obj)
+		if rnd.IntN(2) == 0 {
+			note("%v", err)
+			return err, nil
+		}
+		note("%v, but it's done", err)
+		return nil, err
+	}}
 	restart := func() *VMNodePoolReconciler {
 		r := newNodePoolReconciler(pve)
+		r.Client, r.Reader = flaky, flaky
 		r.Now, r.DrainTimeout, r.ScaleForPods = func() time.Time { return now }, 10*time.Minute, scaling
 		return r
 	}
@@ -71,10 +89,6 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 		create(t, np)
 	}
 
-	var did []string
-	note := func(format string, args ...any) {
-		did = append(did, now.Format("15:04:05 ")+fmt.Sprintf(format, args...))
-	}
 	fatal := func(format string, args ...any) {
 		t.Helper()
 		var conds []string
@@ -220,7 +234,7 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 	}
 
 	for range 60 {
-		switch rnd.IntN(16) {
+		switch rnd.IntN(18) {
 		case 0:
 			if scaling {
 				otherPod()
@@ -298,6 +312,9 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 			if scaling {
 				otherPod()
 			}
+		case 15, 16:
+			apiTrouble = []int{0, 5, 20, 100}[rnd.IntN(4)]
+			note("%d %% of the calls to the API server fail", apiTrouble)
 		}
 		if rnd.IntN(3) > 0 {
 			pve.completeClones()
@@ -309,7 +326,7 @@ func chaos(t *testing.T, seed uint64, scaling bool) {
 	}
 
 	// Everything works again.
-	trouble, badStarts, pve.slow, pve.agentDown = 0, false, false, false
+	trouble, apiTrouble, badStarts, pve.slow, pve.agentDown = 0, 0, false, false, false
 	locked(func() {
 		for i := range pve.nodes {
 			pve.nodes[i].Status = "online"

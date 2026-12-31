@@ -3,6 +3,7 @@ package controller
 import (
 	"bytes"
 	"context"
+	"errors"
 	"maps"
 	"strings"
 	"testing"
@@ -212,5 +213,39 @@ func TestOriginWithoutKey(t *testing.T) {
 	got := originOf(pve.vms[int(vms[0].VMID)].cfg["description"])
 	if got[v1alpha1.ConfigHashAnnotation] != "" || got[v1alpha1.TemplateAnnotation] == "" {
 		t.Errorf("origin = %v, want a template and no hash", got)
+	}
+}
+
+// A VM without a hash would never be outdated, so none is created while the key can't be read.
+func TestOriginKeyUnread(t *testing.T) {
+	const name = "origin-unread"
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	broken := true
+	flaky := flakyClient{k8sClient, func(what string, obj any) (error, error) {
+		if _, ok := obj.(*corev1.Secret); ok && broken {
+			return errors.New("no answer"), nil
+		}
+		return nil, nil
+	}}
+	r.Client, r.Reader = flaky, flaky
+	nodePool := validVMNodePool(name, readyConfig(t, pve, name+"-config", nil).Name)
+	nodePool.Spec.Replicas = ptr(int32(1))
+	create(t, nodePool)
+	if err := reconcileOnce(t, r, name); err == nil || !strings.Contains(err.Error(), "no answer") {
+		t.Errorf("the first pass returned %v", err)
+	}
+	if vms := getNodePool(t, name).Status.VMs; len(vms) != 0 {
+		t.Fatalf("status.vms = %+v, want none", vms)
+	}
+	broken = false
+	mustReconcile(t, r, name)
+	vms := getNodePool(t, name).Status.VMs
+	if len(vms) != 1 {
+		t.Fatalf("status.vms = %+v, want one VM", vms)
+	}
+	if got := originOf(pve.vms[int(vms[0].VMID)].cfg["description"]); got[v1alpha1.ConfigHashAnnotation] == "" {
+		t.Errorf("origin = %v, want a hash", got)
 	}
 }
