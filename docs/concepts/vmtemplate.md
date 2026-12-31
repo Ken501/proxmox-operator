@@ -26,6 +26,8 @@ selects it like any other:
     name: ubuntu-24.04
 ```
 
+You can create both at once: the CloudInitConfig becomes Ready as soon as the template is.
+
 ## Turn it on
 
 It is off by default, since the Proxmox token needs more rights for it. Run this as `root` on a

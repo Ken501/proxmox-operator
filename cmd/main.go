@@ -211,9 +211,10 @@ func main() {
 	}
 
 	if err := (&controller.CloudInitConfigReconciler{
-		Client:       mgr.GetClient(),
-		Proxmox:      pve,
-		ResyncPeriod: resyncPeriod,
+		Client:         mgr.GetClient(),
+		Proxmox:        pve,
+		ResyncPeriod:   resyncPeriod,
+		BuildTemplates: buildTemplates,
 	}).SetupWithManager(mgr); err != nil {
 		log.Error(err, "unable to set up the controller", "controller", "CloudInitConfig")
 		os.Exit(1)
