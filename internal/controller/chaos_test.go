@@ -19,34 +19,53 @@ import (
 // TestChaos does random things to a node pool and its Proxmox, and then leaves them alone. The pool
 // must never have too many VMs or touch those of others, and end up as its spec says, with nothing
 // left behind. CHAOS_SEEDS=from-to runs other seeds than the few of every run.
-func TestChaos(t *testing.T) {
-	from, to := 1, 8
+func TestChaos(t *testing.T) { chaosSeeds(t, 8, false) }
+
+// TestChaosScaling does the same to a node pool that scales with the pods. In the end every pod must
+// run and no VM be left without one.
+func TestChaosScaling(t *testing.T) { chaosSeeds(t, 2, true) }
+
+func chaosSeeds(t *testing.T, to int, scaling bool) {
+	from := 1
 	if s := os.Getenv("CHAOS_SEEDS"); s != "" {
 		if _, err := fmt.Sscanf(s, "%d-%d", &from, &to); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for seed := from; seed <= to; seed++ {
-		t.Run(strconv.Itoa(seed), func(t *testing.T) { chaos(t, uint64(seed)) })
+		t.Run(strconv.Itoa(seed), func(t *testing.T) { chaos(t, uint64(seed), scaling) })
 	}
 }
 
-func chaos(t *testing.T, seed uint64) {
+func chaos(t *testing.T, seed uint64, scaling bool) {
 	const most = 4
 	name := fmt.Sprintf("chaos-%d", seed)
+	if scaling {
+		name = fmt.Sprintf("chaospods-%d", seed)
+	}
 	rnd := rand.New(rand.NewPCG(seed, 1))
 	pve := newFakeProxmox()
 	now := time.Now()
 	restart := func() *VMNodePoolReconciler {
 		r := newNodePoolReconciler(pve)
-		r.Now, r.DrainTimeout = func() time.Time { return now }, 10*time.Minute
+		r.Now, r.DrainTimeout, r.ScaleForPods = func() time.Time { return now }, 10*time.Minute, scaling
 		return r
 	}
 	r := restart()
-	np := validVMNodePool(name, readyConfig(t, pve, name+"-config", nil).Name)
-	np.Spec.Replicas = ptr(int32(2))
-	np.Spec.Disruption = v1alpha1.Disruption{Outdated: v1alpha1.OutdatedReplace}
-	create(t, np)
+	if scaling {
+		scalingPool(t, pve, name, func(s *v1alpha1.VMNodePoolSpec) {
+			s.Replicas = ptr(int32(0))
+			s.Disruption = v1alpha1.Disruption{Outdated: v1alpha1.OutdatedReplace, ConsolidateAfter: "2m"}
+			if seed%2 == 0 {
+				s.Disruption.ConsolidationPolicy = v1alpha1.WhenEmptyOrUnderutilized
+			}
+		})
+	} else {
+		np := validVMNodePool(name, readyConfig(t, pve, name+"-config", nil).Name)
+		np.Spec.Replicas = ptr(int32(2))
+		np.Spec.Disruption = v1alpha1.Disruption{Outdated: v1alpha1.OutdatedReplace}
+		create(t, np)
+	}
 
 	var did []string
 	note := func(format string, args ...any) {
@@ -108,6 +127,26 @@ func chaos(t *testing.T, seed uint64) {
 			fatal("update: %v", err)
 		}
 	}
+	pods := &chaosPods{t: t, pool: name, now: func() time.Time { return now }, cpu: map[string]string{}, note: note, cordoned: map[string]bool{}, running: func(vm string) (up bool) {
+		locked(func() {
+			up = slices.ContainsFunc(ours(), func(v *fakeVM) bool {
+				return v.running && v.cfg["name"] == vm && slices.ContainsFunc(pve.nodes, func(n proxmox.Resource) bool { return n.Node == v.node && n.Status == "online" })
+			})
+		})
+		return up
+	}}
+	// otherPod adds or removes a pod. There are few enough for one VM each and one that is replaced.
+	otherPod := func() {
+		app := fmt.Sprintf("%s-%d", name, rnd.IntN(most-1))
+		if pods.cpu[app] != "" {
+			note("pod %s goes", app)
+			pods.remove(app)
+			return
+		}
+		cpu := []string{"500m", "1", "1500m"}[rnd.IntN(3)]
+		note("pod %s needs %s CPUs", app, cpu)
+		pods.add(app, cpu)
+	}
 	trouble := 0 // the share of calls that fail, in percent
 	pve.before = func(call string) {
 		if !strings.HasPrefix(call, "Resources") && !strings.HasPrefix(call, "VMConfig") && !strings.HasPrefix(call, "Guest") && !strings.HasPrefix(call, "Storages") {
@@ -139,10 +178,14 @@ func chaos(t *testing.T, seed uint64) {
 		return "OK"
 	}
 	cores, gone := int32(2), false
+	phases := map[string]v1alpha1.VMPhase{}
 	// forgotten is how many VMs the operator may not find again, because they are still being cloned or
 	// their node is offline.
 	forgotten := 0
 	pass := func() {
+		if scaling && !gone {
+			pods.tick()
+		}
 		err := reconcileOnce(t, r, name)
 		if err != nil {
 			note("pass: %v", err)
@@ -159,6 +202,10 @@ func chaos(t *testing.T, seed uint64) {
 			if names[e.Name] {
 				fatal("two VMs are called %s", e.Name)
 			}
+			if phases[e.Name] != e.Phase {
+				note("VM %s is %s: %s", e.Name, e.Phase, e.Message)
+				phases[e.Name] = e.Phase
+			}
 			names[e.Name] = true
 		}
 		locked(func() {
@@ -171,6 +218,10 @@ func chaos(t *testing.T, seed uint64) {
 	for range 60 {
 		switch rnd.IntN(16) {
 		case 0:
+			if scaling {
+				otherPod()
+				break
+			}
 			n := int32(rnd.IntN(most + 1))
 			note("scale to %d", n)
 			change(func(np *v1alpha1.VMNodePool) { np.Spec.Replicas = &n })
@@ -183,13 +234,16 @@ func chaos(t *testing.T, seed uint64) {
 			forgive()
 		case 3:
 			known := getNodePool(t, name).Status.VMs
+			unknown := ""
 			one(func(v *fakeVM) {
 				note("VM %d is deleted by hand", v.vmid)
 				delete(pve.vms, v.vmid)
 				if !has(known, v.cfg["name"]) {
+					unknown = v.cfg["name"]
 					forgiven[v.node+"/local:iso/"+isoFile(v.cfg["name"])] = true
 				}
 			})
+			pods.forget(unknown)
 		case 4:
 			one(func(v *fakeVM) { note("VM %d stops", v.vmid); v.running = false })
 		case 5:
@@ -202,8 +256,13 @@ func chaos(t *testing.T, seed uint64) {
 		case 7:
 			note("the status is lost")
 			got := getNodePool(t, name)
-			got.Status.VMs = nil
+			got.Status = v1alpha1.VMNodePoolStatus{}
 			forgotten = len(ours())
+			for _, n := range pods.nodes() { // the VM may be about to be deleted
+				if !pods.running(n.Name) {
+					pods.forget(n.Name)
+				}
+			}
 			if err := k8sClient.Status().Update(context.Background(), &got); err != nil {
 				fatal("status: %v", err)
 			}
@@ -230,6 +289,10 @@ func chaos(t *testing.T, seed uint64) {
 				change(func(np *v1alpha1.VMNodePool) {
 					np.Annotations = map[string]string{"pvekit.dev/replace": which}
 				})
+			}
+		case 13, 14:
+			if scaling {
+				otherPod()
 			}
 		}
 		if rnd.IntN(3) > 0 {
@@ -262,6 +325,12 @@ func chaos(t *testing.T, seed uint64) {
 			pass()
 		}
 		st := getNodePool(t, name).Status
+		if scaling {
+			if what := pods.wrong(st.VMs); what != "" {
+				fatal("%s", what)
+			}
+			want = len(st.VMs)
+		}
 		vms := ours()
 		if len(st.VMs) != want || len(vms) != want {
 			fatal("%d VMs in the status and %d in Proxmox, want %d", len(st.VMs), len(vms), want)
@@ -277,7 +346,11 @@ func chaos(t *testing.T, seed uint64) {
 		}
 	}
 	settle(int(*getNodePool(t, name).Spec.Replicas))
+	note("nothing is needed any more")
 	change(func(np *v1alpha1.VMNodePool) { np.Spec.Replicas = ptr(int32(0)) })
+	for app := range pods.cpu {
+		pods.remove(app)
+	}
 	settle(0)
 
 	// The next sequence is faster without it.

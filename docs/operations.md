@@ -385,6 +385,8 @@ rebuild them:
 - **VMs** are found again in Proxmox by their description, and adopted. This only works in
   the *same* cluster, identified by the UID of its `kube-system` namespace. A rebuilt
   cluster has a new UID, so it leaves the old VMs alone and creates new ones.
+- **VMNodePools** restored without their status find their VMs in Proxmox again. A node that was cordoned
+  because its VM was about to be deleted or replaced is uncordoned, and the pool decides anew.
 - **HostConfigs** restored without their status run once more on every host. Hosts that
   joined are left alone, and your playbooks run again.
 - **Secrets** (the Proxmox token, SSH keys) need your own backup. Include

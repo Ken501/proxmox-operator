@@ -75,6 +75,9 @@ func (p *pass) drain(ctx context.Context, e *v1alpha1.VMStatus) bool {
 	return false
 }
 
+// deletingAnnotation is since when a node has been cordoned because its VM is being deleted.
+const deletingAnnotation = "pvekit.dev/deleting-since"
+
 // evictPods cordons a node and evicts its pods. It returns how many are still there, and
 // those a PodDisruptionBudget protects.
 func (p *pass) evictPods(ctx context.Context, node *corev1.Node) (left int, blocked []string, err error) {
@@ -83,11 +86,59 @@ func (p *pass) evictPods(ctx context.Context, node *corev1.Node) (left int, bloc
 		base := node.DeepCopy()
 		node.Spec.Unschedulable = true
 		delete(node.Annotations, drainedForAnnotation)
+		metav1.SetMetaDataAnnotation(&node.ObjectMeta, deletingAnnotation, p.now().UTC().Format(time.RFC3339))
 		if err := p.Patch(ctx, node, client.MergeFrom(base)); err != nil {
 			return 0, nil, err
 		}
 	}
 	return evictFrom(ctx, p.Client, p.Reader, node, func(*corev1.Pod) bool { return false })
+}
+
+// reopenFound lets pods on the nodes of VMs again that this operator found in Proxmox, if it had
+// cordoned them. Why it had is lost with the node pool's status, for example when a backup was restored.
+func (p *pass) reopenFound(ctx context.Context) {
+	for i := range p.nodePool.Status.VMs {
+		e := &p.nodePool.Status.VMs[i]
+		p.mu.Lock()
+		found := p.found[e.Name]
+		p.mu.Unlock()
+		if !found {
+			continue
+		}
+		if e.Phase != v1alpha1.VMPhaseDeleting {
+			if err := p.reopen(ctx, e); err != nil {
+				vmLog(ctx, e).Info("couldn't uncordon node "+e.Name+"; trying again", "error", err.Error())
+				p.recheckIn(removingPause)
+				continue
+			}
+		}
+		p.mu.Lock()
+		delete(p.found, e.Name)
+		p.mu.Unlock()
+	}
+}
+
+func (p *pass) reopen(ctx context.Context, e *v1alpha1.VMStatus) error {
+	node, err := p.kubeNode(ctx, e.Name)
+	if err != nil || node == nil {
+		return err
+	}
+	base := node.DeepCopy()
+	for _, mark := range []string{deletingAnnotation, removingAnnotation, replacingAnnotation} {
+		if node.Annotations[mark] != "" {
+			_, node.Spec.Unschedulable = node.Annotations[cordonedAnnotation]
+			delete(node.Annotations, mark)
+		}
+	}
+	if len(node.Annotations) == len(base.Annotations) {
+		return nil
+	}
+	delete(node.Annotations, cordonedAnnotation)
+	if err := p.Patch(ctx, node, client.MergeFrom(base)); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	vmLog(ctx, e).Info("uncordoned node " + node.Name + ": the node pool's status doesn't say any more why its VM was to go")
+	return nil
 }
 
 // evictFrom evicts the pods on a node, except those that stay.
