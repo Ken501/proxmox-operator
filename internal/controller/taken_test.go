@@ -132,7 +132,10 @@ func TestTakenBy(t *testing.T) {
 
 type silentReader struct{ client.Reader }
 
-func (silentReader) List(context.Context, client.ObjectList, ...client.ListOption) error {
+func (r silentReader) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*v1alpha1.VMNodePoolList); ok { // needed to create a VM at all
+		return r.Reader.List(ctx, list, opts...)
+	}
 	return errors.New("no answer")
 }
 

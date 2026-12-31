@@ -389,7 +389,11 @@ func TestVMNodePoolAvoidsFailingNode(t *testing.T) {
 func TestVMNodePoolLeftoverDisk(t *testing.T) {
 	pve := newFakeProxmox()
 	pve.instantClone = true
-	next, err := allocateVMID(context.Background(), pve, nil, map[int]bool{101: true}, nil) // 101 is a container
+	others := map[int]bool{101: true}                                             // a container
+	if err := takenByPools(context.Background(), k8sClient, others); err != nil { // those of other tests
+		t.Fatal(err)
+	}
+	next, err := allocateVMID(context.Background(), pve, nil, others, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

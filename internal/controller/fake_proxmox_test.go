@@ -169,6 +169,11 @@ func (f *fakeProxmox) completeTasks(exit string) {
 	for upid, ts := range f.tasks {
 		if !ts.Done() {
 			f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: exit}
+			for id, v := range f.vms {
+				if v.cloneTask == upid && v.cfg["lock"] == "clone" && exit != "OK" {
+					delete(f.vms, id) // Proxmox removes what it has cloned so far
+				}
+			}
 		}
 	}
 }

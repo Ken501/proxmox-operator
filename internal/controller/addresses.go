@@ -280,6 +280,39 @@ func (p *pass) addressesInUse(ctx context.Context) (map[netip.Addr]bool, error) 
 	return used, nil
 }
 
+// sharesAddress returns the VM that has a static address of a new VM too, and keeps it. That happens
+// when a pool's status is lost while a VM is cloned: nobody can see the VM and its address until the
+// clone is done.
+func (p *pass) sharesAddress(ctx context.Context, e *v1alpha1.VMStatus) (string, error) {
+	mine := e.ExtraAddresses
+	if e.AssignedAddress != "" {
+		mine = append(slices.Clone(mine), e.AssignedAddress)
+	}
+	if len(mine) == 0 {
+		return "", nil
+	}
+	var pools v1alpha1.VMNodePoolList
+	if err := p.Reader.List(ctx, &pools); err != nil {
+		return "", fmt.Errorf("listing VMNodePools: %w", err)
+	}
+	vms := slices.Clone(p.nodePool.Status.VMs)
+	for _, np := range pools.Items {
+		if np.Name != p.nodePool.Name {
+			vms = append(vms, np.Status.VMs...)
+		}
+	}
+	for _, o := range vms {
+		// Of two new ones, the one with the lower VMID keeps it.
+		if o.VMID == e.VMID || o.Phase == v1alpha1.VMPhaseCreating && o.VMID > e.VMID {
+			continue
+		}
+		if slices.Contains(mine, o.AssignedAddress) || slices.ContainsFunc(o.ExtraAddresses, func(a string) bool { return slices.Contains(mine, a) }) {
+			return o.Name, nil
+		}
+	}
+	return "", nil
+}
+
 // addressLines are the lines of a VM's description with its static addresses.
 func addressLines(address string, extra []string) string {
 	lines := ""
