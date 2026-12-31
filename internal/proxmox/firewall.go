@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 )
 
 // ClusterFirewall is the path of the cluster's firewall. All firewalls are read in the same way;
@@ -29,10 +30,15 @@ type FirewallOptions struct {
 	Enable    *Int   `json:"enable"`
 	PolicyIn  string `json:"policy_in"`
 	PolicyOut string `json:"policy_out"`
+	// DHCP and NDP let a guest get addresses, whatever its rules say.
+	DHCP *Int `json:"dhcp"`
+	NDP  *Int `json:"ndp"`
 }
 
 // FirewallRule is a rule of a firewall. The first one that fits decides.
 type FirewallRule struct {
+	Pos      Int    `json:"pos"`
+	Digest   string `json:"digest"` // of all rules, when it was read
 	Type     string `json:"type"`   // in, out, forward, group
 	Action   string `json:"action"` // ACCEPT, DROP, REJECT, or the name of a security group
 	Enable   Int    `json:"enable"`
@@ -122,4 +128,34 @@ func (c *Client) GuestConfig(ctx context.Context, node, typ string, vmid int64) 
 	var cfg VMConfig
 	err := c.do(ctx, http.MethodGet, guestPath(node, typ, vmid)+"/config", nil, &cfg)
 	return cfg, err
+}
+
+// SetFirewallOptions changes the settings of a firewall that aren't empty. For a VM it needs
+// VM.Config.Network, like the rules.
+func (c *Client) SetFirewallOptions(ctx context.Context, firewall string, o FirewallOptions) error {
+	params := url.Values{}
+	setIf(params, "policy_in", o.PolicyIn)
+	setIf(params, "policy_out", o.PolicyOut)
+	for name, v := range map[string]*Int{"enable": o.Enable, "dhcp": o.DHCP, "ndp": o.NDP} {
+		if v != nil {
+			params.Set(name, strconv.FormatInt(int64(*v), 10))
+		}
+	}
+	return c.do(ctx, http.MethodPut, firewall+"/options", params, nil)
+}
+
+// AddFirewallRule adds a rule before all others.
+func (c *Client) AddFirewallRule(ctx context.Context, firewall string, r FirewallRule) error {
+	params := url.Values{"type": {r.Type}, "action": {r.Action}, "enable": {strconv.FormatInt(int64(r.Enable), 10)}}
+	setIf(params, "proto", r.Proto)
+	setIf(params, "source", r.Source)
+	setIf(params, "dest", r.Dest)
+	setIf(params, "dport", r.Dport)
+	setIf(params, "comment", r.Comment)
+	return c.do(ctx, http.MethodPost, firewall+"/rules", params, nil)
+}
+
+// DeleteFirewallRule deletes a rule that was read, unless the rules have changed since.
+func (c *Client) DeleteFirewallRule(ctx context.Context, firewall string, r FirewallRule) error {
+	return c.do(ctx, http.MethodDelete, fmt.Sprintf("%s/rules/%d", firewall, r.Pos), url.Values{"digest": {r.Digest}}, nil)
 }

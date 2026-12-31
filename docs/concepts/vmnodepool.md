@@ -1049,6 +1049,8 @@ This is a safety net, not a replacement for a correct DHCP range:
 | `CreateFailed` | Warning | a clone failed; the message has Proxmox's error |
 | `VMDisappeared` | Warning | a VM was deleted outside the operator |
 | `VMFailed` | Warning | a VM became `Failed`; the message says why |
+| `FirewallUpdated` | Normal | a running VM got new [firewall rules](cloudinitconfig.md#firewall), or ones that were changed in Proxmox were put back |
+| `FirewallFailed` | Warning | the rules couldn't be set. The operator tries again every minute |
 | `NoCPUType` | Warning | a new VM has Proxmox's basic CPU model; set a [CPU type](#cpu-type) |
 | `ProxmoxError`, `ProxmoxNodeOffline` | Warning | Proxmox, or the node of some VMs, can't be reached |
 | `VMOutsidePool` | Warning | a VM being deleted was moved out of the pool; delete it by hand |

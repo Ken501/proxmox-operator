@@ -73,6 +73,10 @@ func (r *CloudInitConfigReconciler) check(ctx context.Context, cic *v1alpha1.Clo
 		return notReady(v1alpha1.ReasonInvalidSpec, "%v", err), nil, nil
 	}
 
+	if _, err := firewallRules(spec.Firewall); err != nil {
+		return notReady(v1alpha1.ReasonInvalidSpec, "%v", err), nil, nil
+	}
+
 	vms, err := r.Proxmox.Resources(ctx, proxmox.ResourceVM)
 	if err != nil {
 		return unknown(v1alpha1.ReasonProxmoxError, "listing VMs: %v", err), nil, err
@@ -115,10 +119,18 @@ func (r *CloudInitConfigReconciler) check(ctx context.Context, cic *v1alpha1.Clo
 		}
 	}
 
+	off := ""
+	if spec.Firewall != nil {
+		// The token may only read this with Sys.Audit on /, which it doesn't need otherwise.
+		if o, err := r.Proxmox.FirewallOptions(ctx, proxmox.ClusterFirewall); err == nil && (o.Enable == nil || *o.Enable == 0) {
+			off = "; the firewall is off for the whole Proxmox cluster, so the rules don't filter anything"
+		}
+	}
+
 	return metav1.Condition{
 		Status:  metav1.ConditionTrue,
 		Reason:  v1alpha1.ReasonReady,
-		Message: fmt.Sprintf("template %s found on %d node(s); storages are usable", describeTemplate(spec.Template), len(templates)),
+		Message: fmt.Sprintf("template %s found on %d node(s); storages are usable%s", describeTemplate(spec.Template), len(templates), off),
 	}, templates, nil
 }
 

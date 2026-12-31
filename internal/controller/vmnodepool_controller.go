@@ -125,6 +125,7 @@ type VMNodePoolReconciler struct {
 	tried       map[types.UID]try  // pending pod → the VMs added for it
 	failedVMIDs map[int]time.Time  // VMID → when creating a VM with it last failed
 	unseen      map[int]unseenDisks
+	firewalls   map[int]firewallCheck // VMID → the last look at its firewall
 	emptyChecks map[string]emptyCheck // node pool → the last look for empty nodes
 	moves       map[string]try        // VM → how often its node was being emptied
 }
@@ -182,6 +183,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		r.failedNodes = map[string]map[string]time.Time{}
 		r.failedVMIDs = map[int]time.Time{}
 		r.unseen = map[int]unseenDisks{}
+		r.firewalls = map[int]firewallCheck{}
 		r.destroys = map[int]destroy{}
 	}
 	r.mu.Unlock()
