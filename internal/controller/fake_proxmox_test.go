@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 // operator depends on it: clones run until completeClones, a clone joins its pool
 // only when it finishes, and VMs outside a pool are invisible to the token.
 type fakeProxmox struct {
+	disks     int  // disks made by UpdateVMConfig
 	baseInUse bool // deleting a template fails: it has linked clones
 	mu        sync.Mutex
 	// before runs before each call is answered, with mu held.
@@ -110,20 +112,25 @@ func newFakeProxmox() *fakeProxmox {
 		extra: []proxmox.Resource{{ID: "lxc/101", Type: "lxc", Node: "pve3", VMID: 101, Name: "other"}},
 	}
 	for vmid, node := range map[int]string{9000: "pve1", 9001: "pve2"} {
-		f.vms[vmid] = &fakeVM{vmid: vmid, node: node, template: true, cfg: proxmox.VMConfig{
-			"name":     "ubuntu-24.04",
-			"template": "1",
-			"cores":    "1",
-			"memory":   "1024",
-			"scsi0":    fmt.Sprintf("local-lvm:base-%d-disk-0,size=3584M", vmid),
-			"ide2":     fmt.Sprintf("local-lvm:vm-%d-cloudinit,media=cdrom", vmid),
-			"boot":     "order=scsi0;ide2;net0",
-			"net0":     "virtio=BC:24:11:00:00:01,bridge=vmbr0,tag=70",
-			"agent":    "enabled=1",
-		}}
+		f.vms[vmid] = f.template(vmid, node)
 	}
 	f.vms[100] = &fakeVM{vmid: 100, node: "pve1", pool: "other", cfg: proxmox.VMConfig{"name": "ubuntu-24.04"}}
 	return f
+}
+
+// template returns a template called ubuntu-24.04.
+func (*fakeProxmox) template(vmid int, node string) *fakeVM {
+	return &fakeVM{vmid: vmid, node: node, template: true, cfg: proxmox.VMConfig{
+		"name":     "ubuntu-24.04",
+		"template": "1",
+		"cores":    "1",
+		"memory":   "1024",
+		"scsi0":    fmt.Sprintf("local-lvm:base-%d-disk-0,size=3584M", vmid),
+		"ide2":     fmt.Sprintf("local-lvm:vm-%d-cloudinit,media=cdrom", vmid),
+		"boot":     "order=scsi0;ide2;net0",
+		"net0":     "virtio=BC:24:11:00:00:01,bridge=vmbr0,tag=70",
+		"agent":    "enabled=1",
+	}}
 }
 
 func (f *fakeProxmox) call(format string, args ...any) error {
@@ -282,6 +289,8 @@ func (f *fakeProxmox) VMStatus(_ context.Context, node string, vmid int) (proxmo
 	return proxmox.VMStatus{Status: "stopped"}, nil
 }
 
+var newDisk = regexp.MustCompile(`^([^:,]+):([0-9]+)(,.*)?$`)
+
 func (f *fakeProxmox) UpdateVMConfig(_ context.Context, node string, vmid int, params url.Values) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -301,6 +310,11 @@ func (f *fakeProxmox) UpdateVMConfig(_ context.Context, node string, vmid int, p
 		if strings.HasPrefix(k, "net") && !strings.Contains(strings.SplitN(val, ",", 2)[0], "=") {
 			model, rest, _ := strings.Cut(val, ",")
 			val = fmt.Sprintf("%s=BC:24:11:00:%02X:%02X,%s", model, vmid/256%256, vmid%256, rest)
+		}
+		// Like Proxmox, make a new disk for "storage:size", every time.
+		if m := newDisk.FindStringSubmatch(val); m != nil && isDiskKey(k) {
+			f.disks++
+			val = fmt.Sprintf("%s:vm-%d-disk-%d%s,size=%sG", m[1], vmid, f.disks, m[3], m[2])
 		}
 		v.cfg[k] = val
 	}

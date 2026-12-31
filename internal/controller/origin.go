@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -70,6 +71,14 @@ func configHash(key []byte, nodePool *v1alpha1.VMNodePool, size vmSize, cic *v1a
 			extra[i].IPv4.Addresses = nil
 		}
 		_ = json.NewEncoder(mac).Encode(extra)
+	}
+	if len(vm.ExtraDisks) > 0 {
+		var extra [][]any
+		for _, d := range vm.ExtraDisks {
+			extra = append(extra, []any{d.Name, d.Size.Value(), cmp.Or(d.Storage, c.Storage), d.SSD, d.Discard == nil || *d.Discard})
+		}
+		slices.SortFunc(extra, func(a, b []any) int { return cmp.Compare(a[0].(string), b[0].(string)) })
+		_ = json.NewEncoder(mac).Encode(map[string]any{"extraDisks": extra})
 	}
 	return hex.EncodeToString(mac.Sum(nil))[:12]
 }

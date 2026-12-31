@@ -97,6 +97,33 @@ type CloudInitConfigReference struct {
 	Name string `json:"name"`
 }
 
+// ExtraDisk is an empty disk that each VM gets besides its boot disk.
+type ExtraDisk struct {
+	// Name is the disk's serial number, by which the VM finds it, for example as
+	// `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<name>`.
+	// +kubebuilder:validation:MaxLength=20
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`
+	Name string `json:"name"`
+
+	// Size is a whole number of GiB, for example `200Gi`.
+	Size resource.Quantity `json:"size"`
+
+	// Storage in Proxmox. When unset, it's that of the CloudInitConfig.
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	Storage string `json:"storage,omitempty"`
+
+	// SSD tells the VM that the disk is an SSD.
+	// +optional
+	SSD bool `json:"ssd,omitempty"`
+
+	// Discard passes on which blocks the VM doesn't need any more, so that the storage can
+	// free them.
+	// +kubebuilder:default=true
+	// +optional
+	Discard *bool `json:"discard,omitempty"`
+}
+
 // Limits cap the total size of a pool. Unset fields have no limit.
 type Limits struct {
 	// MaxVMs is the most VMs the pool may have.
@@ -168,6 +195,13 @@ type VMSpec struct {
 	// when unset or smaller than the template's disk, the disk keeps its size.
 	// +optional
 	DiskSize *resource.Quantity `json:"diskSize,omitempty"`
+
+	// ExtraDisks are more, empty disks for each VM. They are deleted with it.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	ExtraDisks []ExtraDisk `json:"extraDisks,omitempty"`
 
 	// CPUType is the Proxmox CPU type, for example `host` or `x86-64-v2-AES`. When
 	// unset, the template's CPU type is kept. If that has none either, Proxmox uses

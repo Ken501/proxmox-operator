@@ -439,6 +439,51 @@ spec:
                       when unset or smaller than the template's disk, the disk keeps its size.
                     pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                     x-kubernetes-int-or-string: true
+                  extraDisks:
+                    description: ExtraDisks are more, empty disks for each VM. They
+                      are deleted with it.
+                    items:
+                      description: ExtraDisk is an empty disk that each VM gets besides
+                        its boot disk.
+                      properties:
+                        discard:
+                          default: true
+                          description: |-
+                            Discard passes on which blocks the VM doesn't need any more, so that the storage can
+                            free them.
+                          type: boolean
+                        name:
+                          description: |-
+                            Name is the disk's serial number, by which the VM finds it, for example as
+                            `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<name>`.
+                          maxLength: 20
+                          pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+                          type: string
+                        size:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: Size is a whole number of GiB, for example
+                            `200Gi`.
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        ssd:
+                          description: SSD tells the VM that the disk is an SSD.
+                          type: boolean
+                        storage:
+                          description: Storage in Proxmox. When unset, it's that of
+                            the CloudInitConfig.
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      - size
+                      type: object
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
                   memory:
                     anyOf:
                     - type: integer

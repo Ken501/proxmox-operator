@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -68,6 +69,18 @@ func (p *pass) noRoom(node proxmox.Resource, s surroundings, size vmSize) string
 	for _, id := range []string{p.cic.Spec.Storage, p.cic.Spec.ISOStorage} {
 		if i := slices.IndexFunc(s.storages, func(st proxmox.Storage) bool { return st.Storage == id }); i >= 0 && !s.storages[i].AvailableOn(node.Node) {
 			return fmt.Sprintf("storage %s isn't available there", id)
+		}
+	}
+	for _, d := range p.nodePool.Spec.VM.ExtraDisks {
+		id := cmp.Or(d.Storage, p.cic.Spec.Storage)
+		i := slices.IndexFunc(s.storages, func(st proxmox.Storage) bool { return st.Storage == id })
+		switch {
+		case i < 0:
+			return fmt.Sprintf("the storage %s of the extra disk %s doesn't exist, or the token has no grant on it", id, d.Name)
+		case !s.storages[i].Allows("images"):
+			return fmt.Sprintf("the storage %s of the extra disk %s doesn't allow the content type images", id, d.Name)
+		case !s.storages[i].AvailableOn(node.Node):
+			return fmt.Sprintf("the storage %s of the extra disk %s isn't available there", id, d.Name)
 		}
 	}
 	if most := p.nodePool.Spec.Placement.MaxVMsPerNode; most != nil {

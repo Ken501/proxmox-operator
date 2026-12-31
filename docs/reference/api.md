@@ -237,6 +237,26 @@ _Appears in:_
 | `Outdated` | DisruptionOutdated is the replacement of outdated VMs.<br /> |
 
 
+#### ExtraDisk
+
+
+
+ExtraDisk is an empty disk that each VM gets besides its boot disk.
+
+
+
+_Appears in:_
+- [VMSpec](#vmspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `name` _string_ | Name is the disk's serial number, by which the VM finds it, for example as<br />`/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<name>`. |  | MaxLength: 20 <br />Pattern: `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` <br /> |
+| `size` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Size is a whole number of GiB, for example `200Gi`. |  |  |
+| `storage` _string_ | Storage in Proxmox. When unset, it's that of the CloudInitConfig. |  | MinLength: 1 <br />Optional: \{\} <br /> |
+| `ssd` _boolean_ | SSD tells the VM that the disk is an SSD. |  | Optional: \{\} <br /> |
+| `discard` _boolean_ | Discard passes on which blocks the VM doesn't need any more, so that the storage can<br />free them. | true | Optional: \{\} <br /> |
+
+
 #### ExtraIPv4Spec
 
 
@@ -1321,6 +1341,7 @@ _Appears in:_
 | `cores` _integer_ | Cores is the number of CPU cores. | 2 | Maximum: 512 <br />Minimum: 1 <br />Optional: \{\} <br /> |
 | `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory is the VM's memory, a whole number of MiB (for example `4Gi` or<br />`3072Mi`). |  |  |
 | `diskSize` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | DiskSize grows the template's boot disk to this size. Disks are never shrunk;<br />when unset or smaller than the template's disk, the disk keeps its size. |  | Optional: \{\} <br /> |
+| `extraDisks` _[ExtraDisk](#extradisk) array_ | ExtraDisks are more, empty disks for each VM. They are deleted with it. |  | MaxItems: 8 <br />Optional: \{\} <br /> |
 | `cpuType` _string_ | CPUType is the Proxmox CPU type, for example `host` or `x86-64-v2-AES`. When<br />unset, the template's CPU type is kept. If that has none either, Proxmox uses<br />a basic model that much of today's software doesn't run on. |  | MinLength: 1 <br />Optional: \{\} <br /> |
 | `startOnBoot` _boolean_ | StartOnBoot starts the VM when its Proxmox node boots. | true | Optional: \{\} <br /> |
 | `tags` _string array_ | Tags are added to the VMs in Proxmox, next to the operator's own tags and those of<br />the CloudInitConfig. A change only reaches VMs that are created afterwards. |  | items:Pattern: `^[a-z0-9_][a-z0-9_.+-]*$` <br />Optional: \{\} <br /> |
