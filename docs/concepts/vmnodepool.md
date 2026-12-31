@@ -835,7 +835,7 @@ Pending pods also go to the next pool that fits when the VMs of the first one do
 
 When somebody deletes the Kubernetes node of a VM that had joined, for example with `kubectl delete node`, pending pods get
 another VM after five minutes. The kubelet doesn't register again by itself: restart the VM to use it again, or
-[replace it](#replacing-one-vm).
+[replace it](#replacing-one-vm). With [`repair`](#unhealthy-vms), the operator does this for you.
 
 `ScalingForPendingPods` then has the reason `VMsFail` and says what happened. Pods that fit no other pool stay,
 and the operator keeps trying to create VMs for them, at most every 10 minutes.
@@ -993,7 +993,8 @@ spec:
     maxUnhealthy: 40%
 ```
 
-A VM is unhealthy while its Kubernetes node isn't `Ready`. A VM without a node is unhealthy when it is `Failed`. Then:
+A VM is unhealthy while its Kubernetes node isn't `Ready`. A VM without a node is unhealthy when it is `Failed`, or when
+its [HostConfig](hostconfig.md) joined it and somebody deleted the node. Then:
 
 1. After 10 minutes, the VM is restarted. The guest gets a minute to shut down, then it is powered off.
 2. When it is still unhealthy 10 minutes after that, it is deleted and the pool creates a new one. The same goes

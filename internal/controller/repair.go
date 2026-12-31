@@ -67,6 +67,12 @@ func (p *pass) repairNext(ctx context.Context) metav1.Condition {
 		p.recheckIn(time.Minute)
 		return unknown(v1alpha1.ReasonReadError, "listing nodes: %v", err)
 	}
+	var configs v1alpha1.HostConfigList
+	if err := p.List(ctx, &configs); err != nil {
+		p.recheckIn(time.Minute)
+		return unknown(v1alpha1.ReasonReadError, "listing HostConfigs: %v", err)
+	}
+	join := joinOf(np, configs.Items)
 	vms := np.Status.VMs
 	active := activeVMs(vms)
 	unhealthy := 0
@@ -88,6 +94,8 @@ func (p *pass) repairNext(ctx context.Context) metav1.Condition {
 			why, left = offline, offline
 		case e.TakenAddress != "":
 			why, left = "its address is taken", "it is replaced because its address is taken"
+		case node == nil && e.Phase == v1alpha1.VMPhaseReady && join != nil && joinedBefore(join, e, p.now()):
+			why = "its Kubernetes node was deleted" // a restart lets the kubelet register again
 		case node != nil && isNodeReady(node), node == nil && e.Phase == v1alpha1.VMPhaseReady:
 			// It is well.
 		case node != nil:

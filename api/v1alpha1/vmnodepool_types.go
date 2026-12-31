@@ -79,8 +79,8 @@ type VMNodePoolSpec struct {
 	Disruption Disruption `json:"disruption,omitempty"`
 
 	// Repair restarts VMs that stay unhealthy, and replaces them when that doesn't help. A VM is
-	// unhealthy while its Kubernetes node isn't Ready, or when it failed and has no node. Without
-	// this field, the operator only reports them.
+	// unhealthy while its Kubernetes node isn't Ready, when it failed and has no node, or when it had
+	// joined and its node was deleted. Without this field, the operator only reports them.
 	// +optional
 	Repair *Repair `json:"repair,omitempty"`
 
