@@ -9,10 +9,14 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/cloudinit"
@@ -27,6 +31,8 @@ type CloudInitConfigReconciler struct {
 	// ResyncPeriod is how often a config is checked again when nothing changed in
 	// Kubernetes, since Proxmox changes aren't watched.
 	ResyncPeriod time.Duration
+	// BuildTemplates also checks a config when the VMTemplate it names has built a template.
+	BuildTemplates bool
 }
 
 // Reconcile checks one CloudInitConfig and records the result in its status.
@@ -168,14 +174,56 @@ func unknown(reason, format string, args ...any) metav1.Condition {
 
 // SetupWithManager registers the reconciler.
 func (r *CloudInitConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		// Status updates don't change the generation, so they don't trigger a check.
 		For(&v1alpha1.CloudInitConfig{}, builder.WithPredicates(predicate.Or[client.Object](
 			predicate.GenerationChangedPredicate{},
 			predicate.AnnotationChangedPredicate{}, // PausedAnnotation
 		))).
-		Named("cloudinitconfig").
-		Complete(quietShutdown(r))
+		Named("cloudinitconfig")
+	if r.BuildTemplates {
+		b = b.Watches(&v1alpha1.VMTemplate{}, handler.EnqueueRequestsFromMapFunc(r.configsOfTemplate), builder.WithPredicates(templatesBuilt))
+	}
+	return b.Complete(quietShutdown(r))
+}
+
+// configsOfTemplate returns the CloudInitConfigs that select the templates of a VMTemplate.
+func (r *CloudInitConfigReconciler) configsOfTemplate(ctx context.Context, obj client.Object) []reconcile.Request {
+	var configs v1alpha1.CloudInitConfigList
+	if err := r.List(ctx, &configs); err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, "listing the CloudInitConfigs of a VMTemplate", "vmTemplate", obj.GetName())
+		return nil
+	}
+	var reqs []reconcile.Request
+	for _, c := range configs.Items {
+		if c.Spec.Template.Name == obj.GetName() {
+			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Name: c.Name}})
+		}
+	}
+	return reqs
+}
+
+// templatesBuilt lets the events of a VMTemplate through after which CloudInitConfigs find other
+// templates in Proxmox. When the operator starts, it checks every config anyway.
+var templatesBuilt = predicate.Funcs{
+	CreateFunc:  func(event.CreateEvent) bool { return false },
+	DeleteFunc:  func(event.DeleteEvent) bool { return true },
+	GenericFunc: func(event.GenericEvent) bool { return false },
+	UpdateFunc: func(e event.UpdateEvent) bool {
+		return !slices.Equal(readyTemplates(e.ObjectOld.(*v1alpha1.VMTemplate)), readyTemplates(e.ObjectNew.(*v1alpha1.VMTemplate)))
+	},
+}
+
+// readyTemplates returns the sorted VMIDs of the templates that VMs can be cloned from.
+func readyTemplates(t *v1alpha1.VMTemplate) []int32 {
+	var vmids []int32
+	for _, b := range t.Status.Templates {
+		if b.Phase == v1alpha1.TemplatePhaseReady {
+			vmids = append(vmids, b.VMID)
+		}
+	}
+	slices.Sort(vmids)
+	return vmids
 }
 
 // noLinkedClones are the types of storage on which Proxmox can't make linked clones.
