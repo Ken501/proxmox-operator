@@ -1004,6 +1004,9 @@ It never repairs a VM
 - on a Proxmox node that is offline or doesn't answer. See [Proxmox nodes that fail](#proxmox-nodes-that-fail);
 - that runs but never joined Kubernetes. Its [HostConfig](hostconfig.md) says what is wrong.
 
+The operator looks at healthy VMs after a quarter of `after` at the latest, and at least a minute: with `10m`, a VM is restarted
+10 to 12.5 minutes after its node broke.
+
 `disruption.budgets` don't apply, as the VM is already gone for its pods. What is only on the VM's own disk, such as `emptyDir`
 volumes, is lost when it is replaced.
 

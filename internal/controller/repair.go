@@ -61,6 +61,7 @@ func (p *pass) repairNext(ctx context.Context) metav1.Condition {
 	if err != nil {
 		return waiting("repair.after: %v", err)
 	}
+	p.recheckIn(noticeWithin(after))
 	var nodes corev1.NodeList
 	if err := p.Reader.List(ctx, &nodes, client.MatchingLabels{nodePoolLabel: np.Name}); err != nil {
 		p.recheckIn(time.Minute)
@@ -192,6 +193,10 @@ func (p *pass) repairVM(ctx context.Context, s sick) metav1.Condition {
 	e.Phase, e.Message, e.EmptySince, e.UnderusedSince = v1alpha1.VMPhaseDeleting, "it was unhealthy", nil, nil
 	return working("replacing VM %s: %s", e.Name, s.why)
 }
+
+// noticeWithin returns how long the next look at healthy VMs may take, so that something that is to
+// last for after before it counts isn't noticed much later.
+func noticeWithin(after time.Duration) time.Duration { return max(time.Minute, after/4) }
 
 // repairAfter returns how long a VM must be unhealthy before it is repaired.
 func repairAfter(np *v1alpha1.VMNodePool) (time.Duration, error) {
