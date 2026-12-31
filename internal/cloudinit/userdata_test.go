@@ -119,6 +119,7 @@ func TestUserDataErrors(t *testing.T) {
 		{"user set twice", Input{User: "ops", UserData: "#cloud-config\nusers: [default]\n"}, "set the user in one place"},
 		{"not YAML", Input{UserData: "#cloud-config\npackages: [nginx\n"}, "not valid YAML"},
 		{"not a mapping", Input{UserData: "#cloud-config\n- a\n"}, "must be a YAML mapping"},
+		{"bootcmd not a list", Input{UserData: "#cloud-config\nbootcmd: echo\n", BootCmdFirst: []string{"x"}}, "bootcmd must be a list"},
 		{"runcmd not a list", Input{UserData: "#cloud-config\nruncmd: echo\n", RunCmd: []string{"x"}}, "runcmd must be a list"},
 	}
 	for _, tt := range tests {
@@ -127,7 +128,7 @@ func TestUserDataErrors(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("UserData error = %v, want %q", err, tt.wantErr)
 			}
-			if verr := ValidateUserData(tt.in.UserData, tt.in.User); tt.name != "runcmd not a list" && verr == nil {
+			if verr := ValidateUserData(tt.in.UserData, tt.in.User); !strings.HasSuffix(tt.name, "not a list") && verr == nil {
 				t.Errorf("ValidateUserData accepted what UserData rejects")
 			}
 		})
@@ -137,5 +138,30 @@ func TestUserDataErrors(t *testing.T) {
 func TestMetaData(t *testing.T) {
 	if got, want := string(MetaData("id-1", "vm-1")), "instance-id: id-1\nlocal-hostname: vm-1\n"; got != want {
 		t.Errorf("MetaData = %q, want %q", got, want)
+	}
+}
+
+// The rules themselves were tested with the official images of six distributions.
+func TestNameDisks(t *testing.T) {
+	got, err := UserData(Input{Hostname: "vm-1", UserData: "bootcmd: [echo first]", BootCmdFirst: []string{NameDisks([]string{"data", "logs"}), "b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		BootCmd []string `yaml:"bootcmd"`
+	}
+	if err := yaml.Unmarshal(got, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.BootCmd) != 3 || doc.BootCmd[1] != "b" || doc.BootCmd[2] != "echo first" {
+		t.Fatalf("bootcmd = %q", doc.BootCmd)
+	}
+	for _, want := range []string{
+		`RESULT=="SQEMU_QEMU_HARDDISK_data", ENV{PVEKIT_DISK}="data", SYMLINK+="disk/by-id/pvekit-data"` + "\n",
+		`RESULT=="SQEMU_QEMU_HARDDISK_logs", ENV{PVEKIT_DISK}="logs", SYMLINK+="disk/by-id/pvekit-logs"` + "\n",
+	} {
+		if !strings.Contains(doc.BootCmd[0], want) {
+			t.Errorf("want %s in:\n%s", want, doc.BootCmd[0])
+		}
 	}
 }

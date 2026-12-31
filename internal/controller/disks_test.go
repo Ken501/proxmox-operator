@@ -83,6 +83,13 @@ func TestExtraDisks(t *testing.T) {
 		!strings.HasPrefix(cfg["scsi2"], "slow:") || !strings.Contains(cfg["scsi2"], "serial=logs") {
 		t.Fatalf("VM %+v, %d disks, config %v", vm, pve.disks, cfg)
 	}
+	named := false
+	for _, iso := range pve.isos {
+		named = named || strings.Contains(string(iso), "pvekit-data") && strings.Contains(string(iso), "pvekit-logs")
+	}
+	if !named {
+		t.Error("the VM doesn't name its disks")
+	}
 	// A disk that is added later is for new VMs, also when this one was only powered off.
 	np := nodePoolNow(t, "disks")
 	np.Spec.VM.ExtraDisks = append(np.Spec.VM.ExtraDisks, extraDisk("more", ""))

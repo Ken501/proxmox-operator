@@ -224,17 +224,19 @@ spec:
 **The disks are deleted with their VM,** and all that is on them. The operator deletes VMs on its own, for example to
 scale down or to replace a broken one. Keep only data on them that can be lost, or that is also elsewhere.
 
-They are there before the VM first starts, so cloud-init can format and mount them. Always use the name with the
-serial number. Names like `/dev/sdb` can change with every start, and even the boot disk isn't always `/dev/sda`.
+They are there before the VM first starts, so cloud-init can format and mount them. In the VM, each one is
+`/dev/disk/by-id/pvekit-<name>`, and its partitions have `-part1` and so on after that: the operator adds a udev rule for it
+to the `bootcmd` of cloud-init. Always use this name. Names like `/dev/sdb` can change with every start, and even the boot
+disk isn't always `/dev/sda`.
 In the [CloudInitConfig](cloudinitconfig.md)'s `userData`:
 
 ```yaml
 fs_setup:
-  - device: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_data
+  - device: /dev/disk/by-id/pvekit-data
     partition: none
     filesystem: ext4
 mounts:
-  - [/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_data, /var/lib/data, ext4, "defaults,nofail"]
+  - [/dev/disk/by-id/pvekit-data, /var/lib/data, ext4, "defaults,nofail"]
 ```
 
 This was tested with Ubuntu 24.04, Debian 13, Rocky Linux 9 and 10, Fedora 45 and openSUSE Leap 16.1.

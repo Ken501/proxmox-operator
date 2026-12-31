@@ -454,8 +454,8 @@ spec:
                           type: boolean
                         name:
                           description: |-
-                            Name is the disk's serial number, by which the VM finds it, for example as
-                            `/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_<name>`.
+                            Name is the disk's serial number, by which the VM finds it as
+                            `/dev/disk/by-id/pvekit-<name>`.
                           maxLength: 20
                           pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
                           type: string
