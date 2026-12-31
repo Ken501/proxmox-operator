@@ -61,8 +61,8 @@ in 4 groups side by side, each with an API server of its own; `TEST_GROUPS=8 mak
 (`fakeProxmox` in `internal/controller/fake_proxmox_test.go`); the client itself is tested
 against an `httptest` server.
 
-`TestChaos` does random things to a node pool and its simulated Proxmox, such as failing calls, offline nodes, restarts and
-VMs deleted by hand, and then checks that everything is as the spec says and nothing is left. A few sequences run each
+`TestChaos` and `TestChaosScaling` do random things to a node pool and its simulated Proxmox, such as failing calls, offline nodes, restarts and
+VMs deleted by hand, and then check that everything is as the spec says and nothing is left. A few sequences run each
 time. After a change to how VMs are created or deleted, run more of them, for example `CHAOS_SEEDS=100-300 go test
 ./internal/controller -run TestChaos` with `KUBEBUILDER_ASSETS` set as in the Makefile. A failure lists what was done before.
 

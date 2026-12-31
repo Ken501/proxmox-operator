@@ -59,26 +59,32 @@ func joinNodes(t *testing.T, name string, age time.Duration) {
 	t.Helper()
 	np := getNodePool(t, name)
 	for _, e := range np.Status.VMs {
-		var there corev1.Node
-		if k8sClient.Get(context.Background(), types.NamespacedName{Name: e.Name}, &there) == nil {
-			continue
-		}
-		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: e.Name, Labels: vmLabels(&np, e, sizeOf(&np, &e))}}
-		node.Labels[corev1.LabelHostname] = e.Name
-		create(t, node)
-		node.Spec.Taints = nil // new nodes get not-ready, which a controller removes in a real cluster
-		if err := k8sClient.Update(context.Background(), node); err != nil {
-			t.Fatal(err)
-		}
-		node.Status.Allocatable = corev1.ResourceList{
-			corev1.ResourceCPU:    *resource.NewQuantity(int64(np.Spec.VM.Cores), resource.DecimalSI),
-			corev1.ResourceMemory: resource.MustParse("1900Mi"), corev1.ResourcePods: resource.MustParse("110"),
-		}
-		node.Status.Capacity = node.Status.Allocatable
-		node.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(time.Now().Add(-age))}}
-		if err := k8sClient.Status().Update(context.Background(), node); err != nil {
-			t.Fatal(err)
-		}
+		joinNode(t, &np, e, age)
+	}
+}
+
+// joinNode creates the Kubernetes node of a VM if it has none, Ready since age.
+func joinNode(t *testing.T, np *v1alpha1.VMNodePool, e v1alpha1.VMStatus, age time.Duration) {
+	t.Helper()
+	var there corev1.Node
+	if k8sClient.Get(context.Background(), types.NamespacedName{Name: e.Name}, &there) == nil {
+		return
+	}
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: e.Name, Labels: vmLabels(np, e, sizeOf(np, &e))}}
+	node.Labels[corev1.LabelHostname] = e.Name
+	create(t, node)
+	node.Spec.Taints = nil // new nodes get not-ready, which a controller removes in a real cluster
+	if err := k8sClient.Update(context.Background(), node); err != nil {
+		t.Fatal(err)
+	}
+	node.Status.Allocatable = corev1.ResourceList{
+		corev1.ResourceCPU:    *resource.NewQuantity(int64(np.Spec.VM.Cores), resource.DecimalSI),
+		corev1.ResourceMemory: resource.MustParse("1900Mi"), corev1.ResourcePods: resource.MustParse("110"),
+	}
+	node.Status.Capacity = node.Status.Allocatable
+	node.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(time.Now().Add(-age))}}
+	if err := k8sClient.Status().Update(context.Background(), node); err != nil {
+		t.Fatal(err)
 	}
 }
 

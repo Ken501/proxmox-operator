@@ -118,6 +118,7 @@ type VMNodePoolReconciler struct {
 	mu       sync.Mutex
 	tasks    map[int]vmTask     // VMID → its last task, until it is known to be done
 	isos     map[int]string     // VMID → cloud-init ISO volume, read before deletion
+	found    map[string]bool    // VMs found in Proxmox whose nodes may still be cordoned
 	leftISOs map[string]leftISO // Proxmox node and volume → an ISO that is still to be deleted
 	destroys map[int]destroy    // VMID → its destruction, until the VM is gone
 	labelled map[int]labelled   // VMID → the last check of its node's labels and annotations
@@ -194,6 +195,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 		r.failedVMIDs = map[int]time.Time{}
 		r.unfinished = map[int]unfinished{}
 		r.leftISOs = map[string]leftISO{}
+		r.found = map[string]bool{}
 		r.unseen = map[int]unseenDisks{}
 		r.firewalls = map[int]firewallCheck{}
 		r.destroys = map[int]destroy{}
@@ -238,6 +240,7 @@ func (r *VMNodePoolReconciler) reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	p.sync(ctx)
 	p.deleteLeftISOs(ctx)
+	p.reopenFound(ctx)
 	p.failover(ctx)     // before anything counts the VMs
 	p.markOutdated(ctx) // before anything is decided by it
 	p.demand(ctx)

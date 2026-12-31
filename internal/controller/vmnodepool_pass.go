@@ -305,6 +305,9 @@ func (p *pass) sync(ctx context.Context) {
 				e.StartedAt = e.CreatedAt // the ISO is attached right before the first start: it may have run
 			}
 			kept = append(kept, e)
+			p.mu.Lock()
+			p.found[e.Name] = true
+			p.mu.Unlock()
 			p.event(ctx, &e, normal, "Adopted", "found VM %s (VMID %d) in Proxmox", e.Name, vmid)
 		}
 	}
@@ -1371,14 +1374,21 @@ func (p *pass) finishDelete(ctx context.Context, e v1alpha1.VMStatus) {
 // ISO.
 func (p *pass) cleanUp(ctx context.Context, e *v1alpha1.VMStatus) {
 	p.deleteNode(ctx, e)
-	vmid := int(e.VMID)
+	p.deleteISO(ctx, e)
+	p.forget(int(e.VMID))
+}
+
+// forget drops what is remembered of a VM that is gone. Proxmox gives its VMID to another one.
+func (p *pass) forget(vmid int) {
 	p.mu.Lock()
+	defer p.mu.Unlock()
 	delete(p.tasks, vmid)
+	delete(p.isos, vmid)
 	delete(p.destroys, vmid)
 	delete(p.labelled, vmid)
 	delete(p.firewalls, vmid)
-	p.mu.Unlock()
-	p.deleteISO(ctx, e)
+	delete(p.unseen, vmid)
+	delete(p.unfinished, vmid)
 }
 
 // fail records a VM that couldn't be created; it is dropped from the status, and
@@ -1471,6 +1481,7 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 			failed = true
 			continue
 		}
+		p.forget(int(e.VMID)) // an earlier VM may have gone unnoticed
 		p.mu.Lock()
 		p.tasks[int(e.VMID)] = vmTask{upid: upid, step: "cloning the template"}
 		p.mu.Unlock()
