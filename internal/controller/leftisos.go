@@ -2,11 +2,13 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
@@ -32,23 +34,31 @@ const (
 )
 
 // deleteISO deletes the cloud-init ISO of a VM that is gone. If that fails, later passes try again.
-func (p *pass) deleteISO(ctx context.Context, e *v1alpha1.VMStatus) {
+// An error means that it can't tell yet where the ISO is.
+func (p *pass) deleteISO(ctx context.Context, e *v1alpha1.VMStatus) error {
 	p.mu.Lock()
 	vol := p.isos[int(e.VMID)]
-	delete(p.isos, int(e.VMID))
 	p.mu.Unlock()
 	if vol == "" {
 		// The config names the storage, whether it's Ready or not.
 		var cic v1alpha1.CloudInitConfig
-		if err := p.Get(ctx, types.NamespacedName{Name: p.nodePool.Spec.CloudInitConfigRef.Name}, &cic); err == nil {
+		err := p.Get(ctx, types.NamespacedName{Name: p.nodePool.Spec.CloudInitConfigRef.Name}, &cic)
+		if client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("reading its CloudInitConfig, to delete its cloud-init ISO: %w", err)
+		}
+		if err == nil {
 			vol = isoVolume(cic.Spec.ISOStorage, initialName(*e))
 		}
 	}
 	if vol == "" {
 		vmLog(ctx, e).Info("can't tell where a cloud-init ISO is without its CloudInitConfig; delete it by hand", "file", isoFile(initialName(*e)), "proxmoxNode", e.Node)
-		return
+		return nil
 	}
+	p.mu.Lock()
+	delete(p.isos, int(e.VMID))
+	p.mu.Unlock()
 	p.tryISO(ctx, leftISO{volume: vol, pool: p.nodePool.Name, vm: *e, since: p.now()})
+	return nil
 }
 
 // tryISO deletes an ISO, or remembers it for a later pass.
