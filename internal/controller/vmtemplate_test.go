@@ -264,7 +264,7 @@ func TestTemplateNewImage(t *testing.T) {
 
 // Whenever the operator stops, the next one goes on: nothing is built twice or left behind.
 func TestTemplateInterrupted(t *testing.T) {
-	for _, call := range []string{"DownloadImage", "CreateVMFromImage", "ConvertToTemplate", "DeleteVolume"} {
+	for _, call := range []string{"DownloadImage", "CreateVMFromImage", "UpdateVMConfig", "ConvertToTemplate", "DeleteVolume"} {
 		for _, after := range []bool{false, true} {
 			name := "tpl-stop-" + strings.ToLower(call)
 			if after {
@@ -362,6 +362,9 @@ func TestTemplateProblems(t *testing.T) {
 		"no-import":  {nil, func(s *v1alpha1.VMTemplateSpec) { s.ImageStorage = "local" }, v1alpha1.ReasonStorageContentMissing},
 		"no-node":    {nil, func(s *v1alpha1.VMTemplateSpec) { s.Nodes = []string{"pve9"} }, v1alpha1.ReasonNodeNotFound},
 		"offline":    {func(tt *templateTest) { tt.pve.nodes[0].Status = "offline" }, nil, v1alpha1.ReasonProxmoxNodeOffline},
+		"name-pool": {func(tt *templateTest) {
+			tt.pve.vms[9000].cfg["name"], tt.pve.vms[9000].pool = tt.name, testPool
+		}, nil, v1alpha1.ReasonNameTaken},
 		"name-taken": {func(tt *templateTest) { tt.pve.vms[9000].cfg["name"] = tt.name }, nil, v1alpha1.ReasonNameTaken},
 		"forbidden": {func(tt *templateTest) {
 			tt.pve.downloadErr = &proxmox.APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed (/nodes/pve1, Sys.AccessNetwork)"}
