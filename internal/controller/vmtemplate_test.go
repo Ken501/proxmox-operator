@@ -477,9 +477,9 @@ func TestTemplateBuiltOnce(t *testing.T) {
 		}
 		tt.pve.vms[v.vmid] = &v
 	}
-	vmt := tt.pass(20)
+	tt.pass(20)
 	tt.now = tt.now.Add(supersededFor)
-	vmt = tt.pass(20)
+	vmt := tt.pass(20)
 	tt.want(vmt, v1alpha1.ReasonReady)
 	if len(vmt.Status.Templates) != 1 || vmt.Status.Templates[0].VMID != first || len(tt.pve.vms) != before+1 {
 		t.Errorf("templates = %+v, %d VMs; want only the first", vmt.Status.Templates, len(tt.pve.vms))
