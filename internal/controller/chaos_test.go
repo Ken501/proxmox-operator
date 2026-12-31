@@ -172,11 +172,14 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	}
 	// hung are VMs that run, but whose kubelet doesn't, until they are started again.
 	hung := map[int]bool{}
-	// apart are VMs whose node was deleted, and whose kubelet registers again when it is started.
-	apart := map[int]bool{}
+	// firstName is the name that a VM was created with, which its ISO keeps.
+	firstName := func(v *fakeVM) string { return cmp.Or(nameFromISO(v.cfg["ide2"]), v.cfg["name"]) }
+	// apart are the first names of VMs whose node was deleted, and whose kubelet registers again when
+	// it is started.
+	apart := map[string]bool{}
 	isApart := func(vm string) (is bool) {
 		locked(func() {
-			is = slices.ContainsFunc(ours(), func(v *fakeVM) bool { return apart[v.vmid] && v.cfg["name"] == vm })
+			is = slices.ContainsFunc(ours(), func(v *fakeVM) bool { return apart[firstName(v)] && v.cfg["name"] == vm })
 		})
 		return is
 	}
@@ -186,8 +189,6 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		})
 		return is
 	}
-	// firstName is the name that a VM was created with, which its ISO keeps.
-	firstName := func(v *fakeVM) string { return cmp.Or(nameFromISO(v.cfg["ide2"]), v.cfg["name"]) }
 	// orphans are ISOs without a VM. The operator can't know of those that it forgot in a restart or
 	// with the status.
 	forgiven := map[string]bool{}
@@ -268,7 +269,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	pve.startExit = func(vmid int) string {
 		delete(hung, vmid)
 		if !k3s {
-			delete(apart, vmid)
+			delete(apart, firstName(pve.vms[vmid]))
 		}
 		if badStarts && rnd.IntN(2) == 0 {
 			pve.vms[vmid].running = false
@@ -321,6 +322,25 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 				fatal("a VM of others is gone")
 			}
 		})
+	}
+
+	deleteNode := func() {
+		nodes := pods.nodes()
+		if len(nodes) == 0 {
+			return
+		}
+		node := nodes[rnd.IntN(len(nodes))].Name
+		locked(func() {
+			for _, v := range ours() {
+				if v.cfg["name"] == node {
+					note("the node of VM %d is deleted", v.vmid)
+					apart[firstName(v)] = true
+				}
+			}
+		})
+		if isApart(node) {
+			pods.forget(node)
+		}
 	}
 
 	for range 60 {
@@ -416,19 +436,8 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 				})
 			}
 		case 20, 21:
-			if nodes := pods.nodes(); scaling && len(nodes) > 0 {
-				node := nodes[rnd.IntN(len(nodes))].Name
-				locked(func() {
-					for _, v := range ours() {
-						if v.cfg["name"] == node {
-							note("the node of VM %d is deleted", v.vmid)
-							apart[v.vmid] = true
-						}
-					}
-				})
-				if isApart(node) {
-					pods.forget(node)
-				}
+			if scaling {
+				deleteNode()
 			}
 		}
 		if rnd.IntN(3) > 0 {
@@ -466,7 +475,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		}
 		st := getNodePool(t, name).Status
 		if scaling {
-			if what := pods.wrong(st.VMs); what != "" {
+			// Without repair, a VM whose node was deleted stays, but the pods get another one.
+			used := slices.DeleteFunc(slices.Clone(st.VMs), func(e v1alpha1.VMStatus) bool { return spec.Repair == nil && isApart(e.Name) })
+			if what := pods.wrong(used); what != "" {
 				fatal("%s", what)
 			}
 			want = len(st.VMs)
@@ -478,7 +489,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		for i, v := range vms {
 			e := st.VMs[slices.IndexFunc(st.VMs, func(e v1alpha1.VMStatus) bool { return int(e.VMID) == v.vmid })]
 			sized := v.cfg["cores"] == fmt.Sprint(cores) || spec.Scaling != nil && slices.ContainsFunc(spec.Scaling.Sizes, func(s v1alpha1.VMSize) bool { return v.cfg["cores"] == fmt.Sprint(s.Cores) })
-			if e.Phase != v1alpha1.VMPhaseReady || len(e.Outdated) > 0 || !v.running || !sized || v.cfg["name"] != e.Name || strings.Contains(e.Name, "vm") {
+			if e.Phase != v1alpha1.VMPhaseReady || len(e.Outdated) > 0 || !v.running || !sized || v.cfg["name"] != e.Name || strings.HasPrefix(e.Name, "vm") {
 				fatal("VM %d is %+v, with %v", i, e, v.cfg)
 			}
 		}
@@ -487,6 +498,11 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		}
 	}
 	settle(int(*getNodePool(t, name).Spec.Replicas))
+	if options && scaling {
+		deleteNode()
+		settle(0)
+		clear(apart)
+	}
 	note("nothing is needed any more")
 	change(func(np *v1alpha1.VMNodePool) { np.Spec.Replicas = ptr(int32(0)) })
 	for app := range pods.cpu {
