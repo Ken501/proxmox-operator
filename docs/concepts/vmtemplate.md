@@ -68,6 +68,7 @@ VMTemplates, apply the chart's CRDs first: `helm upgrade` doesn't add them.
 | `storage` | storage for the template's disk. It can't be changed: create another VMTemplate |
 | `imageStorage` | storage for the download, with the content type `import` |
 | `cpuType` | the CPU type of VMs from this template, unless their VMNodePool sets another. Set it here or there, see [CPU type](vmnodepool.md#cpu-type). It counts for templates built from now on |
+| `prepare` | what cloud-init does in the VM before it becomes a template, see [below](#install-packages-first) |
 | `nodes` | the Proxmox nodes that get a template. By default one node if `storage` is shared, and otherwise every node that has it |
 
 Use a URL that names a release. Behind a URL such as `.../current/...` the image changes, and then
@@ -79,14 +80,66 @@ For one node after the other, the operator
 
 1. lets the node download the image, and Proxmox check it;
 2. makes a VM of it in its resource pool, with a serial console and the guest agent turned on;
-3. turns the VM into a template, and deletes the download if it may.
+3. with `prepare`, starts the VM and waits until cloud-init is done, as [below](#install-packages-first);
+4. turns the VM into a template, and deletes the download if it may.
 
 `Ready` is true once every node has its template. A build that fails is tried again after 15
 minutes, or at once when you change the VMTemplate. If it failed only because another task held a lock in
 Proxmox for too long, the next try is after about a minute. If the operator restarts, it goes on where it was.
 
-The image is used as it is. Cloud images usually don't have the QEMU guest agent, so leave
+Without `prepare`, the image is used as it is. Cloud images usually don't have the QEMU guest agent, so leave
 [`installGuestAgent`](cloudinitconfig.md#installguestagent) on.
+
+## Install packages first
+
+A VM that becomes a Kubernetes node installs the guest agent, containerd, kubeadm and kubelet on its first
+boot, which takes a good part of the time until the node is there and needs the package servers each time.
+With `prepare`, that happens once, in the template:
+
+```yaml
+spec:
+  prepare:
+    isoStorage: local          # allows ISO images
+    network:
+      bridge: vmbr0            # with DHCP, and a way to the package servers
+    diskSize: 8Gi              # these packages nearly fill Ubuntu's image
+    userData: |
+      #cloud-config
+      packages: [ca-certificates, curl, containerd]
+      runcmd:
+        - curl -fsSL -o /etc/apt/keyrings/kubernetes-apt-keyring.asc https://pkgs.k8s.io/core:/stable:/v1.36/deb/Release.key
+        - echo "deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.asc] https://pkgs.k8s.io/core:/stable:/v1.36/deb/ /" > /etc/apt/sources.list.d/kubernetes.list
+        - apt-get update
+        - apt-get install -y kubeadm kubelet
+        - apt-mark hold kubeadm kubelet
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `userData` | required | a cloud-config, as in a [CloudInitConfig](cloudinitconfig.md#userdata). The operator adds the guest agent |
+| `isoStorage` | required | storage for the ISO with it, which is deleted afterwards |
+| `network` | `vmbr0` | bridge, VLAN and model of the VM's network card, as in a [CloudInitConfig](cloudinitconfig.md#network) |
+| `cores`, `memory` | `2`, `2Gi` | what the VM has meanwhile |
+| `diskSize` | the image's | grows the disk first. VMs can't have a smaller one than their template |
+| `timeout` | `30m` | how long it may take |
+
+- **HostConfigs stay the same.** With [`versions`](hostconfig.md#versions), they install those if the template has
+  others, so an older template still works and only takes longer. Without, a node keeps the versions in the
+  template, also when there is a newer patch version.
+- **The guest agent is in the template too.** Set
+  [`installGuestAgent: false`](cloudinitconfig.md#installguestagent) in the CloudInitConfigs that use it.
+- **A command that fails stops the build,** and so does a package that can't be installed. The message has the
+  end of the errors, where the guest agent may read files; otherwise look at the VM's console in Proxmox. The VM
+  stays until the next try. For a command that may fail, write `my-command || true`.
+- **Each VM still gets its own identity.** Before the VM becomes a template, the operator's script removes the SSH
+  host keys, the machine ID, cloud-init's memory, network settings, leases and logs. The image's default user
+  isn't made either, unless `userData` has `users`.
+- **No secrets in `userData`,** nor in what it installs: they would be in every VM.
+- **A change to `userData` or `diskSize` builds a new template,** which replaces the old one as with
+  [a newer image](#use-a-newer-image). For newer packages from the same `userData`, change something in it, such
+  as a comment with the date.
+
+It was tested with Ubuntu 24.04, Debian 13, Rocky Linux 9 and 10, Fedora 45 and openSUSE Leap 16.1.
 
 ## Use a newer image
 
@@ -106,6 +159,7 @@ operator only ever deletes templates whose description says that they belong to 
 | `Ready` | every node has its template |
 | `Building` | the message says which nodes are still to do; `status.templates` has the step of each |
 | `BuildFailed` | the message has Proxmox's error, such as a checksum that doesn't match or a missing right |
+| `InvalidSpec`, `InvalidUserData` | `prepare` has a mistake, which the message names |
 | `NotAllowed` | the Helm value `buildTemplates` is off |
 | `NameTaken` | another template has this name, for example one made by hand |
 | `StorageNotFound`, `StorageContentMissing` | a storage doesn't exist on a node, isn't visible to the token, or doesn't allow the content type |

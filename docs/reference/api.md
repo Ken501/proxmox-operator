@@ -33,7 +33,8 @@ _Appears in:_
 | `node` _string_ | Node is the Proxmox node. |  |  |
 | `vmid` _integer_ | VMID of the template, once it has one. |  | Optional: \{\} <br /> |
 | `checksum` _string_ | Checksum of the image it's built from. |  |  |
-| `phase` _[TemplatePhase](#templatephase)_ | Phase says how far it is. |  | Enum: [Downloading Importing Converting Ready Failed Deleting] <br /> |
+| `preparation` _string_ | Preparation identifies the `prepare` it's built with, when there is one. |  | Optional: \{\} <br /> |
+| `phase` _[TemplatePhase](#templatephase)_ | Phase says how far it is. |  | Enum: [Downloading Importing Preparing Converting Ready Failed Deleting] <br /> |
 | `task` _string_ | Task is the Proxmox task that is running for it. |  | Optional: \{\} <br /> |
 | `message` _string_ | Message explains the phase, for example why the build failed. |  | Optional: \{\} <br /> |
 | `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | Since is when the phase began. |  | Optional: \{\} <br /> |
@@ -602,6 +603,7 @@ NetworkSpec configures a VM network interface.
 
 _Appears in:_
 - [CloudInitConfigSpec](#cloudinitconfigspec)
+- [TemplatePreparation](#templatepreparation)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -997,7 +999,7 @@ _Underlying type:_ _string_
 TemplatePhase says how far the template on one node is.
 
 _Validation:_
-- Enum: [Downloading Importing Converting Ready Failed Deleting]
+- Enum: [Downloading Importing Preparing Converting Ready Failed Deleting]
 
 _Appears in:_
 - [BuiltTemplate](#builttemplate)
@@ -1006,10 +1008,33 @@ _Appears in:_
 | --- | --- |
 | `Downloading` |  |
 | `Importing` |  |
+| `Preparing` |  |
 | `Converting` |  |
 | `Ready` |  |
 | `Failed` |  |
 | `Deleting` |  |
+
+
+#### TemplatePreparation
+
+
+
+TemplatePreparation is what happens in a VM before it becomes a template.
+
+
+
+_Appears in:_
+- [VMTemplateSpec](#vmtemplatespec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `userData` _string_ | UserData is a cloud-config document (it must start with `#cloud-config`). The operator adds<br />the QEMU guest agent. When a command in `runcmd` fails, so does the build. Don't put<br />secrets in it. |  | MaxLength: 65536 <br />MinLength: 1 <br /> |
+| `isoStorage` _string_ | ISOStorage is the Proxmox storage for the ISO with UserData, which is deleted afterwards. It<br />must allow the `iso` content type. |  | MaxLength: 100 <br />Pattern: `^[a-zA-Z][a-zA-Z0-9_.-]*[a-zA-Z0-9]$` <br /> |
+| `network` _[NetworkSpec](#networkspec)_ | Network is where the VM gets its address, from DHCP, and downloads packages. | \{  \} | Optional: \{\} <br /> |
+| `cores` _integer_ | Cores is the number of CPU cores that the VM has while it's prepared. | 2 | Maximum: 512 <br />Minimum: 1 <br />Optional: \{\} <br /> |
+| `memory` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | Memory that the VM has while it's prepared, a whole number of MiB. | 2Gi | Optional: \{\} <br /> |
+| `diskSize` _[Quantity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#quantity-resource-api)_ | DiskSize grows the disk first, when the image's is smaller. VMs can't have a smaller disk than<br />the template. A whole number of MiB. |  | Optional: \{\} <br /> |
+| `timeout` _[Duration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#duration-v1-meta)_ | Timeout is how long it may take, from the VM's start. | 30m | Optional: \{\} <br /> |
 
 
 #### TemplateRef
@@ -1277,6 +1302,7 @@ _Appears in:_
 | `imageStorage` _string_ | ImageStorage is the Proxmox storage that nodes download the image to. It must allow<br />the `import` content type. The image is deleted once the templates are built, if the<br />token may delete on the storage. |  | MaxLength: 100 <br />Pattern: `^[a-zA-Z][a-zA-Z0-9_.-]*[a-zA-Z0-9]$` <br /> |
 | `cpuType` _string_ | CPUType is the Proxmox CPU type of the template, for example `x86-64-v2-AES` or `host`. VMs get<br />it unless their VMNodePool sets another. It counts for templates built from now on. When<br />unset, Proxmox uses a basic model that much of today's software doesn't run on. |  | MaxLength: 100 <br />MinLength: 1 <br />Optional: \{\} <br /> |
 | `nodes` _string array_ | Nodes are the Proxmox nodes that get a template. When unset, one node does if Storage is<br />shared, and every node that has Storage does if it isn't. |  | MaxItems: 64 <br />MinItems: 1 <br />items:MaxLength: 63 <br />items:MinLength: 1 <br />Optional: \{\} <br /> |
+| `prepare` _[TemplatePreparation](#templatepreparation)_ | Prepare, when set, starts the new VM once and lets cloud-init change it, for example to<br />install packages, before it becomes a template. A change builds a new template, which<br />replaces the old one once it's done. |  | Optional: \{\} <br /> |
 
 
 #### VMTemplateStatus

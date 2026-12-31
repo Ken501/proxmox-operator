@@ -21,6 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/cloudinit"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
 
@@ -226,7 +227,7 @@ func (p *templatePass) observe(ctx context.Context) error {
 			continue
 		}
 		// The status was lost, for example with a restored object.
-		t := v1alpha1.BuiltTemplate{Node: res.Node, VMID: vmid, Checksum: values[descImage]}
+		t := v1alpha1.BuiltTemplate{Node: res.Node, VMID: vmid, Checksum: values[descImage], Preparation: values[descPreparation]}
 		p.enter(&t, v1alpha1.TemplatePhaseImporting, "")
 		if res.IsTemplate() {
 			p.enter(&t, v1alpha1.TemplatePhaseReady, "")
@@ -273,7 +274,7 @@ func (p *templatePass) targets() []string {
 	}
 	// One is enough. Stay with the node that has it, or builds it.
 	for _, t := range p.vmt.Status.Templates {
-		if t.Checksum == p.vmt.Spec.Image.Checksum && slices.Contains(names, t.Node) && (online(p.nodes, t.Node) || t.Phase == v1alpha1.TemplatePhaseReady) {
+		if t.Checksum == p.vmt.Spec.Image.Checksum && t.Preparation == preparation(p.vmt) && slices.Contains(names, t.Node) && (online(p.nodes, t.Node) || t.Phase == v1alpha1.TemplatePhaseReady) {
 			return []string{t.Node}
 		}
 	}
@@ -292,10 +293,18 @@ func (p *templatePass) check() *metav1.Condition {
 	if p.taken != 0 {
 		return problem(notReady(v1alpha1.ReasonNameTaken, "the template with VMID %d has this name too, so a CloudInitConfig couldn't tell them apart: rename it, or create a VMTemplate with another name", p.taken))
 	}
-	for _, want := range []struct{ field, id, content string }{
-		{"storage", spec.Storage, "images"},
-		{"imageStorage", spec.ImageStorage, "import"},
-	} {
+	type need struct{ field, id, content string }
+	needs := []need{{"storage", spec.Storage, "images"}, {"imageStorage", spec.ImageStorage, "import"}}
+	if pr := spec.Prepare; pr != nil {
+		if msg := checkPreparation(pr); msg != "" {
+			return problem(notReady(v1alpha1.ReasonInvalidSpec, "%s", msg))
+		}
+		if _, err := cloudinit.PrepareUserData(p.vmt.Name, pr.UserData); err != nil {
+			return problem(notReady(v1alpha1.ReasonInvalidUserData, "prepare: %v", err))
+		}
+		needs = append(needs, need{"prepare.isoStorage", pr.ISOStorage, "iso"})
+	}
+	for _, want := range needs {
 		s := p.storage(want.id)
 		if s == nil {
 			return problem(notReady(v1alpha1.ReasonStorageNotFound, "%s %q doesn't exist, is disabled or isn't visible to the operator's API token", want.field, want.id))
@@ -322,7 +331,7 @@ func (p *templatePass) check() *metav1.Condition {
 
 // wanted reports whether t is one of the templates that shall exist.
 func (p *templatePass) wanted(t v1alpha1.BuiltTemplate) bool {
-	return t.Checksum == p.vmt.Spec.Image.Checksum && slices.Contains(p.targets(), t.Node) && t.Phase != v1alpha1.TemplatePhaseDeleting
+	return t.Checksum == p.vmt.Spec.Image.Checksum && t.Preparation == preparation(p.vmt) && slices.Contains(p.targets(), t.Node) && t.Phase != v1alpha1.TemplatePhaseDeleting
 }
 
 // build takes the next step of the first template that isn't done.
@@ -333,7 +342,7 @@ func (p *templatePass) build(ctx context.Context) error {
 			if !online(p.nodes, node) {
 				continue
 			}
-			t := v1alpha1.BuiltTemplate{Node: node, Checksum: p.vmt.Spec.Image.Checksum}
+			t := v1alpha1.BuiltTemplate{Node: node, Checksum: p.vmt.Spec.Image.Checksum, Preparation: preparation(p.vmt)}
 			p.enter(&t, v1alpha1.TemplatePhaseDownloading, "")
 			p.vmt.Status.Templates = append(p.vmt.Status.Templates, t)
 			i = len(p.vmt.Status.Templates) - 1
@@ -396,6 +405,9 @@ func (p *templatePass) step(ctx context.Context, t *v1alpha1.BuiltTemplate) erro
 		case there && vm.cfg["scsi0"] == "":
 			p.fail(ctx, t, "the VM has no disk: the import didn't finish")
 			return nil
+		case there && t.Preparation != "":
+			p.enter(t, v1alpha1.TemplatePhasePreparing, "")
+			return p.prepare(ctx, t, vm, there)
 		case there:
 			// The disk is there, so the import was done.
 			p.enter(t, v1alpha1.TemplatePhaseConverting, "")
@@ -415,15 +427,27 @@ func (p *templatePass) step(ctx context.Context, t *v1alpha1.BuiltTemplate) erro
 				p.fail(ctx, t, fmt.Sprintf("VM %d never appeared in pool %q", t.VMID, p.Pool))
 			}
 		}
+	case v1alpha1.TemplatePhasePreparing:
+		return p.prepare(ctx, t, vm, there)
 	case v1alpha1.TemplatePhaseConverting:
 		switch {
 		case there && vm.res.IsTemplate():
 			return p.finish(ctx, t)
 		case p.now().Sub(t.Since.Time) > createTimeout:
 			p.fail(ctx, t, "Proxmox didn't turn the VM into a template")
-		case there && vm.cfg["lock"] == "" && p.now().Sub(t.Since.Time) > cloneGrace:
-			upid, err := p.Proxmox.ConvertToTemplate(ctx, t.Node, int(t.VMID))
+		case there && vm.cfg["lock"] == "" && vm.res.Status == "running":
+			// It was prepared, and Proxmox couldn't shut it down in time.
 			since := t.Since
+			upid, err := p.Proxmox.StopVM(ctx, t.Node, int(t.VMID))
+			err = p.started(ctx, t, "stopping the VM", upid, err)
+			t.Since = since
+			return err
+		case there && vm.cfg["lock"] == "" && (t.Preparation != "" || p.now().Sub(t.Since.Time) > cloneGrace):
+			since := t.Since
+			if err := p.strip(ctx, t, vm.cfg); err != nil {
+				return p.started(ctx, t, "removing the ISO", "", err)
+			}
+			upid, err := p.Proxmox.ConvertToTemplate(ctx, t.Node, int(t.VMID))
 			err = p.started(ctx, t, "converting it to a template", upid, err)
 			t.Since = since
 			return err
@@ -480,10 +504,14 @@ func (p *templatePass) importImage(ctx context.Context, t *v1alpha1.BuiltTemplat
 	if err := p.save(ctx); err != nil {
 		return err
 	}
+	prepared := ""
+	if t.Preparation != "" {
+		prepared = descPreparation + ": " + t.Preparation + "\n"
+	}
 	upid, err := p.Proxmox.CreateVMFromImage(ctx, t.Node, proxmox.ImageOptions{
 		VMID: vmid, Name: p.vmt.Name, Pool: p.Pool, Tags: templateTag,
-		Description: fmt.Sprintf("Managed by proxmox-operator. Don't edit or delete this template by hand: change or delete the VMTemplate.\n\n%s: %s\n%s: %s\n%s: %s\n",
-			descCluster, p.ClusterID, descVMTemplate, p.vmt.Name, descImage, t.Checksum),
+		Description: fmt.Sprintf("Managed by proxmox-operator. Don't edit or delete this template by hand: change or delete the VMTemplate.\n\n%s: %s\n%s: %s\n%s: %s\n%s",
+			descCluster, p.ClusterID, descVMTemplate, p.vmt.Name, descImage, t.Checksum, prepared),
 		Storage: p.vmt.Spec.Storage, Image: p.vmt.Spec.ImageStorage + ":import/" + p.imageFile(t), CPUType: p.vmt.Spec.CPUType,
 	})
 	return p.started(ctx, t, "importing the image", upid, err)
@@ -575,7 +603,18 @@ func (p *templatePass) discard(ctx context.Context, t *v1alpha1.BuiltTemplate) (
 			t.Message = fmt.Sprintf("waiting for Proxmox lock %q", lock)
 			return false, nil
 		}
+		if vm.res.Status == "running" { // it was being prepared
+			upid, err := p.Proxmox.StopVM(ctx, vm.res.Node, int(t.VMID))
+			if err != nil {
+				return false, fmt.Errorf("stopping VM %d: %w", t.VMID, err)
+			}
+			t.Task = upid
+			return false, nil
+		}
 		upid, err := p.Proxmox.DeleteVM(ctx, vm.res.Node, int(t.VMID))
+		if err == nil {
+			p.deleteISO(ctx, t, volumeOf(vm.cfg["ide2"]))
+		}
 		if err != nil {
 			return false, fmt.Errorf("deleting VM %d: %w", t.VMID, err)
 		}

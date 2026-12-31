@@ -166,7 +166,8 @@ VM's addresses from the agent, and a VM is only
 VM booted and ran cloud-init.
 
 Set it to `false` when the template's image already runs the agent: the VM skips the
-package install and comes up faster. The image must then start the agent itself.
+package install and comes up faster. The image must then start the agent itself. A VMTemplate can
+[install it](vmtemplate.md#install-packages-first).
 
 ### `kubernetes`
 

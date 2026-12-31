@@ -27,6 +27,8 @@ type Input struct {
 	Hostname string
 	// User renames the image's default user when set.
 	User string
+	// NoUsers makes no users, not even the image's default user, unless UserData names some.
+	NoUsers bool
 	// SSHAuthorizedKeys are added to the default user.
 	SSHAuthorizedKeys []string
 	// UserData is the user's cloud-config document, or "".
@@ -58,6 +60,9 @@ func UserData(in Input) ([]byte, error) {
 	setKey(root, "preserve_hostname", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"})
 	if in.User != "" {
 		setKey(root, "user", mapping("name", scalar(in.User)))
+	}
+	if in.NoUsers && !hasKey(root, "user") && !hasKey(root, "users") {
+		setKey(root, "users", &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Style: yaml.FlowStyle})
 	}
 	for _, k := range in.SSHAuthorizedKeys {
 		if err := appendTo(root, "ssh_authorized_keys", scalar(k)); err != nil {
