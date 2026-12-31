@@ -50,6 +50,7 @@ func (p *pass) failoverNext(ctx context.Context) metav1.Condition {
 	if err != nil {
 		return waiting("failover.after: %v", err)
 	}
+	p.recheckIn(noticeWithin(after))
 	down := map[string]bool{} // offline Proxmox nodes that have VMs of the pool
 	var there []*v1alpha1.VMStatus
 	for i := range np.Status.VMs {

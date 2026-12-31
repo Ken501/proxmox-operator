@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
@@ -301,4 +302,47 @@ func TestRepairBusy(t *testing.T) {
 		t.Fatalf("VM = %+v, want it restarted; condition %q", e, s.repairs())
 	}
 	s.expect("after two attempts without an answer", 3, 0)
+}
+
+// nextCheck reconciles once, and returns when the next time is.
+func (s *replacing) nextCheck() time.Duration {
+	s.t.Helper()
+	res, err := s.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: s.name}})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return res.RequeueAfter
+}
+
+// A pool that has nothing else to do still notices a broken VM soon, and not only when its next
+// regular check comes.
+func TestRepairAndFailoverLookSoon(t *testing.T) {
+	for name, tt := range map[string]struct {
+		repair, failover string
+		want             time.Duration
+	}{
+		"neither":  {"", "", 5 * time.Minute},
+		"default":  {"10m", "", 150 * time.Second},
+		"short":    {"1m", "", time.Minute},
+		"long":     {"2h", "", 5 * time.Minute},
+		"failover": {"", "8m", 2 * time.Minute},
+		"both":     {"1h", "6m", 90 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := startRepairing(t, "look-soon-"+name, 1, func(spec *v1alpha1.VMNodePoolSpec) {
+				spec.Repair = nil
+				if tt.repair != "" {
+					spec.Repair = &v1alpha1.Repair{After: tt.repair}
+				}
+				if tt.failover != "" {
+					spec.Failover = &v1alpha1.Failover{After: tt.failover}
+				}
+			})
+			s.r.ResyncPeriod = 5 * time.Minute
+			s.passes(3)
+			if got := s.nextCheck(); got < tt.want*9/10 || got > tt.want*11/10 {
+				t.Errorf("the next check is in %s, want about %s", got, tt.want)
+			}
+		})
+	}
 }
