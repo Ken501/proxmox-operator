@@ -19,13 +19,17 @@ import (
 // TestChaos does random things to a node pool and its Proxmox, and then leaves them alone. The pool
 // must never have too many VMs or touch those of others, and end up as its spec says, with nothing
 // left behind. CHAOS_SEEDS=from-to runs other seeds than the few of every run.
-func TestChaos(t *testing.T) { chaosSeeds(t, 8, false) }
+func TestChaos(t *testing.T) {
+	chaosSeeds(t, 8, func(t *testing.T, seed uint64) { chaos(t, seed, false) })
+}
 
 // TestChaosScaling does the same to a node pool that scales with the pods. In the end every pod must
 // run and no VM be left without one.
-func TestChaosScaling(t *testing.T) { chaosSeeds(t, 2, true) }
+func TestChaosScaling(t *testing.T) {
+	chaosSeeds(t, 2, func(t *testing.T, seed uint64) { chaos(t, seed, true) })
+}
 
-func chaosSeeds(t *testing.T, to int, scaling bool) {
+func chaosSeeds(t *testing.T, to int, run func(*testing.T, uint64)) {
 	from := 1
 	if s := os.Getenv("CHAOS_SEEDS"); s != "" {
 		if _, err := fmt.Sscanf(s, "%d-%d", &from, &to); err != nil {
@@ -33,7 +37,7 @@ func chaosSeeds(t *testing.T, to int, scaling bool) {
 		}
 	}
 	for seed := from; seed <= to; seed++ {
-		t.Run(strconv.Itoa(seed), func(t *testing.T) { chaos(t, uint64(seed), scaling) })
+		t.Run(strconv.Itoa(seed), func(t *testing.T) { run(t, uint64(seed)) })
 	}
 }
 

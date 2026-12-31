@@ -93,3 +93,7 @@ func create(t *testing.T, obj client.Object) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func requestFor(name string) ctrl.Request {
+	return ctrl.Request{NamespacedName: types.NamespacedName{Name: name}}
+}
