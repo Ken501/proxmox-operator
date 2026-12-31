@@ -470,7 +470,8 @@ func TestTemplateBuiltOnce(t *testing.T) {
 	first := tt.get().Status.Templates[0].VMID
 	for i, ready := range []bool{false, true} {
 		v := *tt.pve.vms[int(first)]
-		v.vmid, v.cfg, v.template = 200+i, maps.Clone(v.cfg), ready
+		// Higher than the first, which has a high one itself when other tests left many pools.
+		v.vmid, v.cfg, v.template = int(first)+1+i, maps.Clone(v.cfg), ready
 		if !ready {
 			delete(v.cfg, "tags")
 			delete(v.cfg, "template")
