@@ -29,8 +29,9 @@ const (
 
 // sick is an unhealthy VM, and why it counts as one.
 type sick struct {
-	vm  *v1alpha1.VMStatus
-	why string
+	vm      *v1alpha1.VMStatus
+	why     string
+	replace bool // because a restart wouldn't help
 }
 
 // repair takes the repair of unhealthy VMs one step further, and says in the condition
@@ -67,6 +68,12 @@ func (p *pass) repairNext(ctx context.Context) metav1.Condition {
 		p.recheckIn(time.Minute)
 		return unknown(v1alpha1.ReasonReadError, "listing nodes: %v", err)
 	}
+	var configs v1alpha1.HostConfigList
+	if err := p.List(ctx, &configs); err != nil {
+		p.recheckIn(time.Minute)
+		return unknown(v1alpha1.ReasonReadError, "listing HostConfigs: %v", err)
+	}
+	join := joinOf(np, configs.Items)
 	vms := np.Status.VMs
 	active := activeVMs(vms)
 	unhealthy := 0
@@ -82,12 +89,17 @@ func (p *pass) repairNext(ctx context.Context) metav1.Condition {
 		if at := slices.IndexFunc(nodes.Items, func(n corev1.Node) bool { return n.Name == e.Name }); at >= 0 {
 			node = &nodes.Items[at]
 		}
-		why, left := "", ""
+		why, left, replace := "", "", false
 		switch offline, isOffline := p.offline[int(e.VMID)]; {
 		case isOffline:
 			why, left = offline, offline
 		case e.TakenAddress != "":
 			why, left = "its address is taken", "it is replaced because its address is taken"
+		case node == nil && e.Phase == v1alpha1.VMPhaseReady && join != nil && joinedBefore(join, e, p.now()):
+			why = "its Kubernetes node was deleted"
+			// A kubelet registers again when it starts. The agent of k3s and RKE2 doesn't: a server
+			// refuses the certificate of a node that is gone, and the join's token has expired.
+			replace = agentOf(join) != nil
 		case node != nil && isNodeReady(node), node == nil && e.Phase == v1alpha1.VMPhaseReady:
 			// It is well.
 		case node != nil:
@@ -131,7 +143,7 @@ func (p *pass) repairNext(ctx context.Context) metav1.Condition {
 			continue
 		}
 		p.recheckIn(time.Minute)
-		may = append(may, sick{e, why})
+		may = append(may, sick{e, why, replace})
 	}
 	if n := p.leavingVMs(); n > 0 {
 		underway = fmt.Sprintf("%d VM(s) are being deleted", n)
@@ -167,7 +179,7 @@ func (p *pass) repairVM(ctx context.Context, s sick) metav1.Condition {
 	if obs == nil {
 		return notReady(v1alpha1.ReasonWaiting, "%s isn't in Proxmox now", e.Name)
 	}
-	if cameUp && e.RestartedAt == nil && obs.res.Status == "running" { // one that is off can't be started
+	if cameUp && !s.replace && e.RestartedAt == nil && obs.res.Status == "running" { // one that is off can't be started
 		// A guest that still works, but not for Kubernetes, can write its data to the disk.
 		p.busy = true
 		upid, err := p.Proxmox.ShutdownVM(ctx, obs.res.Node, int(e.VMID), shutdownTimeout)
