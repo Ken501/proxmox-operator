@@ -78,6 +78,7 @@ type fakeProxmox struct {
 
 type fakeVM struct {
 	nameless int // how often it is still listed without its name
+	unlisted int // how often it is still listed as a VM instead of a template
 	vmid     int
 	node     string
 	pool     string
@@ -219,7 +220,9 @@ func (f *fakeProxmox) Resources(_ context.Context, typ proxmox.ResourceType) ([]
 				status = "running"
 			}
 			tpl := proxmox.Int(0)
-			if v.template {
+			if v.unlisted > 0 { // as Proxmox lists new templates
+				v.unlisted--
+			} else if v.template {
 				tpl = 1
 			}
 			name := v.cfg["name"]
@@ -675,7 +678,10 @@ func (f *fakeProxmox) ConvertToTemplate(_ context.Context, node string, vmid int
 	if err != nil {
 		return "", err
 	}
-	v.template, v.cfg["template"] = true, "1"
+	if v.template {
+		return "", &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "you can't convert a template to a template"}
+	}
+	v.template, v.cfg["template"], v.unlisted = true, "1", 3
 	return f.task("qmtemplate", node), nil
 }
 
