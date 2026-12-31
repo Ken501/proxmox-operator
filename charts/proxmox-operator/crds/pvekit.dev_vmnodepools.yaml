@@ -210,6 +210,24 @@ spec:
                   Kubernetes sets the labels and taints of the nodes the VMs register as. It
                   only applies when the CloudInitConfig joins VMs to Kubernetes.
                 properties:
+                  extendedResources:
+                    additionalProperties:
+                      description: ResourceCount is how many of an extended resource
+                        a node offers.
+                      format: int32
+                      minimum: 1
+                      type: integer
+                    description: |-
+                      ExtendedResources are what every node will offer to pods once a device plugin runs on it, for
+                      example `nvidia.com/gpu: 1`. With it, a pool grows for pods that ask for one before it has a
+                      node, and a new node isn't counted as ready for pods before it offers them. The operator
+                      only counts on them: offering them is up to the device plugin.
+                    maxProperties: 8
+                    type: object
+                    x-kubernetes-validations:
+                    - message: must be names of extended resources, such as nvidia.com/gpu
+                      rule: self.all(n, n.size() <= 253 && n.matches('^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$')
+                        && !n.split('/')[0].endsWith('kubernetes.io'))
                   labels:
                     additionalProperties:
                       type: string

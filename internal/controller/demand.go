@@ -13,6 +13,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/workqueue"
@@ -78,9 +79,11 @@ type candidate struct {
 	// full is set when no Proxmox node has been able to take another VM for a while, or when
 	// the pool's VMs fail.
 	full bool
-	// stuck are VMs that should have joined long ago.
+	// stuck are VMs that should have joined long ago, and have no node.
 	stuck []string
-	room  int // how many more VMs the limits allow, with one size
+	// lacking are VMs whose node should have offered something long ago, and what.
+	lacking []string
+	room    int // how many more VMs the limits allow, with one size
 	// may reports whether the limits allow these VMs, by their number of each kind, besides
 	// those that exist and the replicas.
 	may func(add []int) bool
@@ -170,7 +173,7 @@ func (p *pass) addForPods(ctx context.Context) (metav1.Condition, error) {
 	}
 	for _, c := range pools {
 		if c.pool.Name == np.Name {
-			p.stuck = c.stuck
+			p.stuck, p.lacking = c.stuck, c.lacking
 		}
 	}
 	var own *candidate
@@ -384,6 +387,7 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 		if k := np.Spec.Kubernetes; k != nil {
 			maps.Copy(shape.Labels, k.Labels)
 			shape.Taints = k.Taints
+			shape.Extended = extendedOf(np)
 		}
 		maps.Copy(shape.Labels, joinLabels(hc))
 		maps.Copy(shape.Labels, vmLabels(np, v1alpha1.VMStatus{}, size))
@@ -393,6 +397,7 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 		c.kinds = append(c.kinds, kind{size: size, offer: fit.Offer{Shape: shape, Node: shape.Node()}})
 	}
 	lost := 0
+	missing := map[string]corev1.ResourceName{}                             // by VM, what its node should offer for long
 	var old []v1alpha1.VMStatus                                             // without a node, for too long
 	arriving, stuck := make([]int, len(c.kinds)), make([]int, len(c.kinds)) // by kind
 	var joined time.Time                                                    // when the newest VM with a working node was created
@@ -416,6 +421,14 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 			}
 			continue
 		}
+		if name := lacks(np, node); name != "" {
+			if e := np.Status.VMs[i]; p.now().Sub(createdAt(e, p.now())) >= p.joinPatience() {
+				old = append(old, e)
+				missing[e.Name] = name
+			}
+			arriving[c.kindOf(sizeOf(np, &np.Status.VMs[i]))]++
+			continue
+		}
 		if p.now().Sub(readySince(node)) >= nodeSettle {
 			c.ready = append(c.ready, node)
 			if at := createdAt(np.Status.VMs[i], p.now()); at.After(joined) {
@@ -430,17 +443,47 @@ func (p *pass) candidate(np *v1alpha1.VMNodePool, hc *v1alpha1.HostConfig, nodes
 			lost++ // only this one failed: a later one works
 			arriving[c.kindOf(sizeOf(np, &e))]--
 		} else {
-			c.stuck = append(c.stuck, e.Name)
+			if name := missing[e.Name]; name != "" {
+				c.lacking = append(c.lacking, fmt.Sprintf("%s (%s)", e.Name, name))
+			} else {
+				c.stuck = append(c.stuck, e.Name)
+			}
 			stuck[c.kindOf(sizeOf(np, &e))]++
 		}
 	}
 	c.coming = max(0, target(np)-len(c.ready)-lost)
-	c.begun = min(c.coming, max(0, len(activeVMs(np.Status.VMs))-len(c.ready)-lost-len(c.stuck)))
-	c.full = p.outOfRoom(np) || p.failing(np) || len(c.stuck) > 0
+	c.begun = min(c.coming, max(0, len(activeVMs(np.Status.VMs))-len(c.ready)-lost-len(c.stuck)-len(c.lacking)))
+	c.full = p.outOfRoom(np) || p.failing(np) || c.broken()
 	c.room = room(np, p.nodes)
 	c.may = func(add []int) bool { return allowed(np, p.nodes, c.kinds, add) }
 	c.divide(arriving, stuck)
 	return c
+}
+
+// broken reports whether VMs of the pool don't become usable, and more of them wouldn't either.
+func (c *candidate) broken() bool { return len(c.stuck)+len(c.lacking) > 0 }
+
+// extendedOf returns the extended resources that the pool's nodes will offer.
+func extendedOf(np *v1alpha1.VMNodePool) corev1.ResourceList {
+	list := corev1.ResourceList{}
+	if k := np.Spec.Kubernetes; k != nil {
+		for name, n := range k.ExtendedResources {
+			list[name] = *resource.NewQuantity(int64(n), resource.DecimalSI)
+		}
+	}
+	return list
+}
+
+// lacks returns an extended resource that a node of the pool should offer and doesn't, or "". A
+// device plugin offers them some time after the node is Ready.
+func lacks(np *v1alpha1.VMNodePool, node *corev1.Node) corev1.ResourceName {
+	want := extendedOf(np)
+	for _, name := range slices.Sorted(maps.Keys(want)) {
+		if has := node.Status.Allocatable[name]; has.Cmp(want[name]) < 0 {
+			return name
+		}
+	}
+	return ""
 }
 
 // readySince returns since when a node has been Ready, or hasn't.

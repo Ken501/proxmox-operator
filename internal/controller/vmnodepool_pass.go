@@ -67,6 +67,7 @@ type pass struct {
 	tryPods  []*corev1.Pod // pods that VMs are added for in this pass
 	tryAgain bool          // the VMs added for them earlier have all arrived
 	stuck    []string      // VMs that should have joined long ago
+	lacking  []string      // VMs whose node should have offered something long ago, and what
 	outside  []*candidate  // the pools that pods go to because this one is out of room
 	retryAt  time.Time     // when VMs may be created again after a failure; zero when not waiting
 	recheck  time.Duration // when to look at pods again; zero when there is no need

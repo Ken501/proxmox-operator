@@ -291,6 +291,10 @@ const (
 // +kubebuilder:validation:Maximum=100
 type NodeWeight int32
 
+// ResourceCount is how many of an extended resource a node offers.
+// +kubebuilder:validation:Minimum=1
+type ResourceCount int32
+
 // KubernetesNode sets the labels and taints of the nodes VMs register as.
 type KubernetesNode struct {
 	// Role is the nodes' role, which `kubectl get nodes` shows: `gpu` gives them the
@@ -310,6 +314,15 @@ type KubernetesNode struct {
 	// Taints are added to every node.
 	// +optional
 	Taints []corev1.Taint `json:"taints,omitempty"`
+
+	// ExtendedResources are what every node will offer to pods once a device plugin runs on it, for
+	// example `nvidia.com/gpu: 1`. With it, a pool grows for pods that ask for one before it has a
+	// node, and a new node isn't counted as ready for pods before it offers them. The operator
+	// only counts on them: offering them is up to the device plugin.
+	// +kubebuilder:validation:MaxProperties=8
+	// +kubebuilder:validation:XValidation:rule="self.all(n, n.size() <= 253 && n.matches('^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$') && !n.split('/')[0].endsWith('kubernetes.io'))",message="must be names of extended resources, such as nvidia.com/gpu"
+	// +optional
+	ExtendedResources map[corev1.ResourceName]ResourceCount `json:"extendedResources,omitempty"`
 }
 
 // Repair says when unhealthy VMs are repaired.

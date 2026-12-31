@@ -712,6 +712,7 @@ _Appears in:_
 | `role` _string_ | Role is the nodes' role, which `kubectl get nodes` shows: `gpu` gives them the<br />label `node-role.kubernetes.io/gpu`. Defaults to `worker`; `""` gives them none.<br />Changing it changes the role of the nodes the pool has. `control-plane` and<br />`master` aren't allowed: they attract pods meant for control plane nodes. |  | MaxLength: 63 <br />Pattern: `^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$` <br />Optional: \{\} <br /> |
 | `labels` _object (keys:string, values:string)_ | Labels are added to every node. |  | Optional: \{\} <br /> |
 | `taints` _[Taint](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#taint-v1-core) array_ | Taints are added to every node. |  | Optional: \{\} <br /> |
+| `extendedResources` _object (keys:[ResourceName](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#resourcename-v1-core), values:[ResourceCount](#resourcecount))_ | ExtendedResources are what every node will offer to pods once a device plugin runs on it, for<br />example `nvidia.com/gpu: 1`. With it, a pool grows for pods that ask for one before it has a<br />node, and a new node isn't counted as ready for pods before it offers them. The operator<br />only counts on them: offering them is up to the device plugin. |  | MaxProperties: 8 <br />Optional: \{\} <br /> |
 
 
 #### KubernetesPackages
@@ -1096,6 +1097,20 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `after` _string_ | After is how long a VM must be unhealthy before it is restarted, and how long that may<br />take to help before the VM is replaced. At least `1m`. | 10m | MaxLength: 20 <br />Pattern: `^([0-9]\{1,6\}(s\|m\|h))+$` <br />Optional: \{\} <br /> |
 | `maxUnhealthy` _string_ | MaxUnhealthy is how many VMs may be unhealthy at the same time for one to be repaired: a<br />number, or a percentage of the pool's VMs, rounded up. With more, the cause is probably<br />something else, such as the network, and the operator repairs none. | 40% | Pattern: `^([0-9]\{1,5\}\|[0-9]\{1,2\}%\|100%)$` <br />Optional: \{\} <br /> |
+
+
+#### ResourceCount
+
+_Underlying type:_ _integer_
+
+ResourceCount is how many of an extended resource a node offers.
+
+_Validation:_
+- Minimum: 1
+
+_Appears in:_
+- [KubernetesNode](#kubernetesnode)
+
 
 
 #### Rollout
