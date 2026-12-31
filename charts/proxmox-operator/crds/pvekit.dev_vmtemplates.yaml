@@ -117,6 +117,93 @@ spec:
                 minItems: 1
                 type: array
                 x-kubernetes-list-type: set
+              prepare:
+                description: |-
+                  Prepare, when set, starts the new VM once and lets cloud-init change it, for example to
+                  install packages, before it becomes a template. A change builds a new template, which
+                  replaces the old one once it's done.
+                properties:
+                  cores:
+                    default: 2
+                    description: Cores is the number of CPU cores that the VM has
+                      while it's prepared.
+                    format: int32
+                    maximum: 512
+                    minimum: 1
+                    type: integer
+                  diskSize:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      DiskSize grows the disk first, when the image's is smaller. VMs can't have a smaller disk than
+                      the template. A whole number of MiB.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  isoStorage:
+                    description: |-
+                      ISOStorage is the Proxmox storage for the ISO with UserData, which is deleted afterwards. It
+                      must allow the `iso` content type.
+                    maxLength: 100
+                    pattern: ^[a-zA-Z][a-zA-Z0-9_.-]*[a-zA-Z0-9]$
+                    type: string
+                  memory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    default: 2Gi
+                    description: Memory that the VM has while it's prepared, a whole
+                      number of MiB.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  network:
+                    default: {}
+                    description: Network is where the VM gets its address, from DHCP,
+                      and downloads packages.
+                    properties:
+                      bridge:
+                        default: vmbr0
+                        description: Bridge is the Proxmox bridge the interface is
+                          attached to.
+                        pattern: ^[a-zA-Z][a-zA-Z0-9_.-]*$
+                        type: string
+                      model:
+                        default: virtio
+                        description: Model is the emulated network card.
+                        enum:
+                        - virtio
+                        - e1000
+                        - e1000e
+                        - rtl8139
+                        - vmxnet3
+                        type: string
+                      vlan:
+                        description: VLAN is the VLAN tag of the interface. Unset
+                          means untagged.
+                        format: int32
+                        maximum: 4094
+                        minimum: 1
+                        type: integer
+                    type: object
+                  timeout:
+                    default: 30m
+                    description: Timeout is how long it may take, from the VM's start.
+                    type: string
+                  userData:
+                    description: |-
+                      UserData is a cloud-config document (it must start with `#cloud-config`). The operator adds
+                      the QEMU guest agent. When a command in `runcmd` fails, so does the build. Don't put
+                      secrets in it.
+                    maxLength: 65536
+                    minLength: 1
+                    type: string
+                    x-kubernetes-validations:
+                    - message: 'userData must start with #cloud-config'
+                      rule: self.startsWith('#cloud-config')
+                required:
+                - isoStorage
+                - userData
+                type: object
               storage:
                 description: |-
                   Storage is the Proxmox storage for the template's disk. It must allow the `images`
@@ -224,10 +311,15 @@ spec:
                       enum:
                       - Downloading
                       - Importing
+                      - Preparing
                       - Converting
                       - Ready
                       - Failed
                       - Deleting
+                      type: string
+                    preparation:
+                      description: Preparation identifies the `prepare` it's built
+                        with, when there is one.
                       type: string
                     since:
                       description: Since is when the phase began.

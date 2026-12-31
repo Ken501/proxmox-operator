@@ -1,6 +1,7 @@
 package v1alpha1
 
 import (
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -42,6 +43,56 @@ type VMTemplateSpec struct {
 	// +listType=set
 	// +optional
 	Nodes []string `json:"nodes,omitempty"`
+
+	// Prepare, when set, starts the new VM once and lets cloud-init change it, for example to
+	// install packages, before it becomes a template. A change builds a new template, which
+	// replaces the old one once it's done.
+	// +optional
+	Prepare *TemplatePreparation `json:"prepare,omitempty"`
+}
+
+// TemplatePreparation is what happens in a VM before it becomes a template.
+type TemplatePreparation struct {
+	// UserData is a cloud-config document (it must start with `#cloud-config`). The operator adds
+	// the QEMU guest agent. When a command in `runcmd` fails, so does the build. Don't put
+	// secrets in it.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=65536
+	// +kubebuilder:validation:XValidation:rule="self.startsWith('#cloud-config')",message="userData must start with #cloud-config"
+	UserData string `json:"userData"`
+
+	// ISOStorage is the Proxmox storage for the ISO with UserData, which is deleted afterwards. It
+	// must allow the `iso` content type.
+	// +kubebuilder:validation:Pattern=`^[a-zA-Z][a-zA-Z0-9_.-]*[a-zA-Z0-9]$`
+	// +kubebuilder:validation:MaxLength=100
+	ISOStorage string `json:"isoStorage"`
+
+	// Network is where the VM gets its address, from DHCP, and downloads packages.
+	// +kubebuilder:default={}
+	// +optional
+	Network NetworkSpec `json:"network,omitempty"`
+
+	// Cores is the number of CPU cores that the VM has while it's prepared.
+	// +kubebuilder:default=2
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=512
+	// +optional
+	Cores int32 `json:"cores,omitempty"`
+
+	// Memory that the VM has while it's prepared, a whole number of MiB.
+	// +kubebuilder:default="2Gi"
+	// +optional
+	Memory *resource.Quantity `json:"memory,omitempty"`
+
+	// DiskSize grows the disk first, when the image's is smaller. VMs can't have a smaller disk than
+	// the template. A whole number of MiB.
+	// +optional
+	DiskSize *resource.Quantity `json:"diskSize,omitempty"`
+
+	// Timeout is how long it may take, from the VM's start.
+	// +kubebuilder:default="30m"
+	// +optional
+	Timeout *metav1.Duration `json:"timeout,omitempty"`
 }
 
 // TemplateImage is a disk image on a web server.
@@ -64,13 +115,14 @@ type TemplateImage struct {
 }
 
 // TemplatePhase says how far the template on one node is.
-// +kubebuilder:validation:Enum=Downloading;Importing;Converting;Ready;Failed;Deleting
+// +kubebuilder:validation:Enum=Downloading;Importing;Preparing;Converting;Ready;Failed;Deleting
 type TemplatePhase string
 
 // The phases of a template.
 const (
 	TemplatePhaseDownloading TemplatePhase = "Downloading"
 	TemplatePhaseImporting   TemplatePhase = "Importing"
+	TemplatePhasePreparing   TemplatePhase = "Preparing"
 	TemplatePhaseConverting  TemplatePhase = "Converting"
 	TemplatePhaseReady       TemplatePhase = "Ready"
 	TemplatePhaseFailed      TemplatePhase = "Failed"
@@ -88,6 +140,10 @@ type BuiltTemplate struct {
 
 	// Checksum of the image it's built from.
 	Checksum string `json:"checksum"`
+
+	// Preparation identifies the `prepare` it's built with, when there is one.
+	// +optional
+	Preparation string `json:"preparation,omitempty"`
 
 	// Phase says how far it is.
 	Phase TemplatePhase `json:"phase"`

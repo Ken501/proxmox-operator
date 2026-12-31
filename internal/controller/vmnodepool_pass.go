@@ -1012,16 +1012,21 @@ func (p *pass) hardware(e *v1alpha1.VMStatus, cfg proxmox.VMConfig) url.Values {
 	if vm.CPUType != "" {
 		params.Set("cpu", vm.CPUType)
 	}
-	nic := fmt.Sprintf("%s,bridge=%s", net.Model, net.Bridge)
-	if net.VLAN != nil {
-		nic += fmt.Sprintf(",tag=%d", *net.VLAN)
-	}
-	params.Set("net0", nic)
+	params.Set("net0", netDevice(net))
 	if drives := cloudInitDrives(cfg); len(drives) > 0 {
 		slices.Sort(drives)
 		params.Set("delete", strings.Join(drives, ","))
 	}
 	return params
+}
+
+// netDevice is a network device of a VM, which Proxmox gives a new MAC address.
+func netDevice(net v1alpha1.NetworkSpec) string {
+	nic := fmt.Sprintf("%s,bridge=%s", net.Model, net.Bridge)
+	if net.VLAN != nil {
+		nic += fmt.Sprintf(",tag=%d", *net.VLAN)
+	}
+	return nic
 }
 
 // uploadISO builds the VM's cloud-init ISO and uploads it to the config's ISO storage
