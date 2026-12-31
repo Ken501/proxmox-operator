@@ -804,6 +804,12 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 			}
 		}
 	}
+	if params := missingDisks(p.nodePool.Spec.VM.ExtraDisks, cfg, p.cic.Spec.Storage); len(params) > 0 && !hasRun {
+		upid, err := p.Proxmox.UpdateVMConfig(ctx, node, vmid, params)
+		if !run("adding the extra disks", upid, err) {
+			return
+		}
+	}
 
 	iso := isoVolume(p.cic.Spec.ISOStorage, initialName(*e))
 	if volumeOf(cfg["ide2"]) != iso && !hasRun {

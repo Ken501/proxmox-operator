@@ -84,6 +84,7 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | Static addresses from a range, instead of DHCP | Done |
 | Several network interfaces per VM, and their MTU | Done |
 | Linked clones, which take almost no time and less space | Done |
+| Extra disks for VMs | Done |
 | HostConfig: configures hosts over SSH with Ansible, in Jobs | Done |
 | HostConfig: copies files, such as certificates, from Secrets and ConfigMaps | Done |
 | HostConfig: joins hosts and a VMNodePool's VMs to the cluster with kubeadm | Done |

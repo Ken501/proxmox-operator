@@ -192,11 +192,55 @@ smallest number of VMs, and `status.desiredReplicas` the current one.
 | `cores` | `2` | CPU cores, 1–512 |
 | `memory` | required | memory, a whole number of MiB (`4Gi`, `3072Mi`), at least `16Mi` |
 | `diskSize` | template's size | grow the boot disk to this size (whole MiB); disks are never shrunk |
+| `extraDisks` | none | up to 8 more disks for each VM, see [Extra disks](#extra-disks) |
 | `cpuType` | template's type | Proxmox CPU type, see [CPU type](#cpu-type) |
 | `startOnBoot` | `true` | start the VM when its Proxmox node boots |
 | `tags` | none | Proxmox tags for this pool's VMs, besides `pvekit`, the pool's name and the [CloudInitConfig's tags](cloudinitconfig.md#tags). Lower-case letters, digits and `_ . + -`. A change only reaches new VMs |
 
 `replicas` always have this size. VMs for pending pods can also have [others](#several-sizes).
+
+#### Extra disks
+
+Empty disks for each VM, for example for container images, a database, or storage software:
+
+```yaml
+spec:
+  vm:
+    memory: 8Gi
+    extraDisks:
+      - name: data
+        size: 200Gi
+        storage: fast-disks
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `name` | required | the disk's serial number, by which the VM finds it: up to 20 lower-case letters, digits and `-` |
+| `size` | required | a whole number of GiB |
+| `storage` | the CloudInitConfig's | the storage in Proxmox. The token needs [a grant on it](../getting-started/installation.md#adding-templates-storages-or-vlans-later). VMs only go to Proxmox nodes that have it |
+| `ssd` | `false` | tells the VM that the disk is an SSD |
+| `discard` | `true` | lets the storage free what the VM deletes |
+
+**The disks are deleted with their VM,** and all that is on them. The operator deletes VMs on its own, for example to
+scale down or to replace a broken one. Keep only data on them that can be lost, or that is also elsewhere.
+
+They are there before the VM first starts, so cloud-init can format and mount them. Always use the name with the
+serial number. Names like `/dev/sdb` can change with every start, and even the boot disk isn't always `/dev/sda`.
+In the [CloudInitConfig](cloudinitconfig.md)'s `userData`:
+
+```yaml
+fs_setup:
+  - device: /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_data
+    partition: none
+    filesystem: ext4
+mounts:
+  - [/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_data, /var/lib/data, ext4, "defaults,nofail"]
+```
+
+This was tested with Ubuntu 24.04, Debian 13, Rocky Linux 9 and 10, Fedora 45 and openSUSE Leap 16.1.
+
+Changes are for new VMs, and make the existing ones [outdated](#disruption). The disks don't count in `limits`, and the
+node's `ephemeral-storage` in Kubernetes is still only that of the disk with `/var/lib/kubelet`.
 
 #### CPU type
 
@@ -785,7 +829,7 @@ To add a VM the operator:
    operator's pool, with a description naming its owner;
 3. sets cores, memory, CPU type, start-at-boot, `net0` and tags, and removes the
    template's cloud-init drive;
-4. grows the boot disk to `vm.diskSize`;
+4. grows the boot disk to `vm.diskSize`, and adds `vm.extraDisks`;
 5. uploads the VM's cloud-init ISO and attaches it;
 6. starts the VM, which is `Starting` until its QEMU guest agent answers;
 7. reads the VM's addresses from the agent: the VM is `Ready` once the agent reports
@@ -1071,7 +1115,7 @@ the pool's totals, which `limits` are checked against.
 | `CloudInitConfigReady` | False | `CloudInitConfigNotReady` | it isn't Ready; the message repeats its reason |
 | `Ready` | True | `Ready` | every VM is Ready and the pool has all the VMs it should have |
 | `Ready` | False | `CloudInitConfigNotFound`, `CloudInitConfigNotReady` | as above |
-| `Ready` | False | `InvalidSpec` | `vm.memory` or `vm.diskSize` isn't a whole number of MiB, or memory is below 16Mi |
+| `Ready` | False | `InvalidSpec` | `vm.memory` or `vm.diskSize` isn't a whole number of MiB, the size of an extra disk isn't a whole number of GiB, or memory is below 16Mi |
 | `Ready` | False | `ProxmoxNodeOffline` | VMs are on a Proxmox node that is offline or doesn't answer. They wait for it, keep their phase and aren't replaced, unless [`failover`](#proxmox-nodes-that-fail) is set; the other VMs go on |
 | `Ready` | False | `NodeNotFound` | a node in `placement.nodes` or `placement.weights` doesn't exist or the token can't see it |
 | `Ready` | False | `Provisioning` | VMs are being created or deleted; the message counts the ready ones |

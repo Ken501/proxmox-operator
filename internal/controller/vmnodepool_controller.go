@@ -404,6 +404,11 @@ func validateVMSpec(vm v1alpha1.VMSpec) string {
 	if vm.DiskSize != nil && vm.DiskSize.Value()%(1<<20) != 0 {
 		return fmt.Sprintf("vm.diskSize %s is not a whole number of MiB", vm.DiskSize.String())
 	}
+	for i, d := range vm.ExtraDisks {
+		if d.Size.Value() <= 0 || d.Size.Value()%(1<<30) != 0 {
+			return fmt.Sprintf("vm.extraDisks[%d].size %s is not a whole number of GiB", i, d.Size.String())
+		}
+	}
 	return ""
 }
 
