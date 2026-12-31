@@ -585,8 +585,28 @@ func (p *pass) place(around surroundings, size vmSize) (node string, tpl v1alpha
 	if node, err = pickNode(nodes, p.nodePool.Spec.Placement, p.nodePool.Status.VMs, p.recentlyFailed(), p.left(nodes, around)); err != nil {
 		return "", tpl, err
 	}
-	tpl, err = pickTemplate(p.cic.Status.Templates, p.nodes, node)
+	tpl, err = pickTemplate(p.templates(), p.nodes, node)
 	return node, tpl, err
+}
+
+// templates returns the templates that new VMs can be cloned from: those that the CloudInitConfig's
+// last check found and that it still selects. If there are none, for example because a VMTemplate
+// has just replaced them, it is those that it selects now.
+func (p *pass) templates() []v1alpha1.TemplateRef {
+	checked := p.cic.Status.Templates
+	now := matchTemplates(p.guests, p.cic.Spec.Template)
+	if len(now) == 0 {
+		return checked // such as while their nodes are offline
+	}
+	both := slices.DeleteFunc(slices.Clone(now), func(t v1alpha1.TemplateRef) bool { return !slices.Contains(checked, t) })
+	if len(both) > 0 {
+		return both
+	}
+	return slices.DeleteFunc(now, func(t v1alpha1.TemplateRef) bool {
+		return slices.ContainsFunc(p.guests, func(g proxmox.Resource) bool {
+			return int64(g.VMID) == int64(t.VMID) && slices.Contains(tagsOf(g.Tags), managedTag) // the check refuses it
+		})
+	})
 }
 
 // deletionRank orders VMs to delete when scaling down: failed first, then those not
