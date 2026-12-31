@@ -836,7 +836,8 @@ spec:
                 - type
                 x-kubernetes-list-type: map
               currentRun:
-                description: CurrentRun is the run in progress.
+                description: CurrentRun is the run in progress, the oldest one if
+                  there are several.
                 properties:
                   bootstrapTokenID:
                     description: BootstrapTokenID is the ID (not the secret) of the
@@ -945,6 +946,36 @@ spec:
                       type: object
                     type: array
                 type: object
+              moreRuns:
+                description: MoreRuns are other runs in progress, for hosts that were
+                  new while CurrentRun was going on.
+                items:
+                  description: HostConfigRun is a run in progress.
+                  properties:
+                    bootstrapTokenID:
+                      description: BootstrapTokenID is the ID (not the secret) of
+                        the run's kubeadm bootstrap token.
+                      type: string
+                    configHash:
+                      description: ConfigHash identifies the configuration the run
+                        applies.
+                      type: string
+                    hosts:
+                      description: Hosts are the names of the hosts the run configures.
+                      items:
+                        type: string
+                      type: array
+                    jobName:
+                      description: JobName is the Job that runs Ansible, in the operator's
+                        namespace.
+                      type: string
+                  required:
+                  - configHash
+                  - hosts
+                  - jobName
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               observedGeneration:
                 description: ObservedGeneration is the generation the status was computed
                   for.

@@ -636,8 +636,8 @@ The operator can't tell whether a StorageClass has space left on a new node, or 
 driver runs there: when the driver is a DaemonSet, it must tolerate the pool's taints.
 
 How long it takes depends on your storage and on the HostConfig: a VM is cloned, boots, is
-configured and joins. A HostConfig has one run at a time, so VMs that boot during a run join
-with the next one.
+configured and joins. VMs that come up while a HostConfig configures others get
+[a run of their own](hostconfig.md#timeout).
 
 ### Several sizes
 

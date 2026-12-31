@@ -588,9 +588,14 @@ type HostConfigStatus struct {
 	// +optional
 	Runs int64 `json:"runs,omitempty"`
 
-	// CurrentRun is the run in progress.
+	// CurrentRun is the run in progress, the oldest one if there are several.
 	// +optional
 	CurrentRun *HostConfigRun `json:"currentRun,omitempty"`
+
+	// MoreRuns are other runs in progress, for hosts that were new while CurrentRun was going on.
+	// +listType=atomic
+	// +optional
+	MoreRuns []HostConfigRun `json:"moreRuns,omitempty"`
 
 	// KubernetesVersions has the version that `versions.kubernetes: Latest` stands for.
 	// +optional

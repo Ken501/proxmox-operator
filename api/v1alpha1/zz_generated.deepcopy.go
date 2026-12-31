@@ -435,6 +435,13 @@ func (in *HostConfigStatus) DeepCopyInto(out *HostConfigStatus) {
 		*out = new(HostConfigRun)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.MoreRuns != nil {
+		in, out := &in.MoreRuns, &out.MoreRuns
+		*out = make([]HostConfigRun, len(*in))
+		for i := range *in {
+			(*in)[i].DeepCopyInto(&(*out)[i])
+		}
+	}
 	if in.KubernetesVersions != nil {
 		in, out := &in.KubernetesVersions, &out.KubernetesVersions
 		*out = new(KubernetesVersions)

@@ -46,7 +46,7 @@ func agentOf(hc *v1alpha1.HostConfig) *agent {
 }
 
 // joinAgent creates the run's bootstrap token and returns how its hosts join the cluster.
-func (r *HostConfigReconciler) joinAgent(ctx context.Context, hc *v1alpha1.HostConfig, a *agent, in *inputs, timeout time.Duration) (*ansible.Join, error) {
+func (r *HostConfigReconciler) joinAgent(ctx context.Context, hc *v1alpha1.HostConfig, a *agent, in *inputs, run v1alpha1.HostConfigRun, timeout time.Duration) (*ansible.Join, error) {
 	server, err := r.ServerVersion()
 	if err != nil {
 		return nil, fmt.Errorf("reading the API server's version: %w", err)
@@ -71,7 +71,7 @@ func (r *HostConfigReconciler) joinAgent(ctx context.Context, hc *v1alpha1.HostC
 	}
 	sum := sha256.Sum256([]byte(ca))
 	// RKE2 takes the group of k3s too.
-	token, err := r.bootstrapToken(ctx, hc, timeout, "system:bootstrappers:k3s:default-node-token")
+	token, err := r.bootstrapToken(ctx, hc, run, timeout, "system:bootstrappers:k3s:default-node-token")
 	if err != nil {
 		return nil, err
 	}

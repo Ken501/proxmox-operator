@@ -42,7 +42,7 @@ func TestJobPod(t *testing.T) {
 			}
 			r := &HostConfigReconciler{Image: "example.com/ansible:1", Namespace: "default", JobPod: set}
 			hc := &v1alpha1.HostConfig{ObjectMeta: metav1.ObjectMeta{Name: "hosts"}, Status: v1alpha1.HostConfigStatus{CurrentRun: &v1alpha1.HostConfigRun{JobName: "hostconfig-hosts-1"}}}
-			pod := r.job(hc, time.Minute).Spec.Template.Spec
+			pod := r.job(hc, *hc.Status.CurrentRun, time.Minute).Spec.Template.Spec
 			set.AllowedImages = nil // not part of the pod
 			got := JobPod{ImagePullPolicy: pod.Containers[0].ImagePullPolicy, ImagePullSecrets: pod.ImagePullSecrets, Resources: pod.Containers[0].Resources}
 			if !reflect.DeepEqual(got, set) {

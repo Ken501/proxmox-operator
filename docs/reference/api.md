@@ -336,7 +336,8 @@ _Appears in:_
 | `hosts` _[HostStatus](#hoststatus) array_ | Hosts are the hosts and their state. |  | Optional: \{\} <br /> |
 | `summary` _string_ | Summary is the number of configured hosts out of all hosts, for example `2/3`. |  | Optional: \{\} <br /> |
 | `runs` _integer_ | Runs counts the runs started so far; it numbers the Jobs. |  | Optional: \{\} <br /> |
-| `currentRun` _[HostConfigRun](#hostconfigrun)_ | CurrentRun is the run in progress. |  | Optional: \{\} <br /> |
+| `currentRun` _[HostConfigRun](#hostconfigrun)_ | CurrentRun is the run in progress, the oldest one if there are several. |  | Optional: \{\} <br /> |
+| `moreRuns` _[HostConfigRun](#hostconfigrun) array_ | MoreRuns are other runs in progress, for hosts that were new while CurrentRun was going on. |  | Optional: \{\} <br /> |
 | `kubernetesVersions` _[KubernetesVersions](#kubernetesversions)_ | KubernetesVersions has the version that `versions.kubernetes: Latest` stands for. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#condition-v1-meta) array_ | Conditions describe the state. `Ready` is true when every host is configured<br />and, with KubeadmJoin, its node is Ready. |  | Optional: \{\} <br /> |
 | `observedGeneration` _integer_ | ObservedGeneration is the generation the status was computed for. |  | Optional: \{\} <br /> |

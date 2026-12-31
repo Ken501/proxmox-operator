@@ -72,7 +72,7 @@ type KubeNode struct {
 type HostConfig struct {
 	Object
 	Summary string      `json:"summary,omitempty"`
-	Job     string      `json:"job,omitempty"` // of the run in progress
+	Job     string      `json:"job,omitempty"` // of the runs in progress, separated by commas
 	Hosts   []HostState `json:"hosts"`
 }
 
@@ -146,6 +146,9 @@ func buildOperator(pools []v1alpha1.VMNodePool, configs []v1alpha1.HostConfig, n
 		c := HostConfig{Object: object(hc.Name, "HostConfig", hc.DeletionTimestamp, hc.Status.Conditions, events), Summary: hc.Status.Summary, Hosts: []HostState{}}
 		if hc.Status.CurrentRun != nil {
 			c.Job = hc.Status.CurrentRun.JobName
+			for _, run := range hc.Status.MoreRuns {
+				c.Job += ", " + run.JobName
+			}
 		}
 		for _, h := range hc.Status.Hosts {
 			s := hostState(hc.Name, h)
