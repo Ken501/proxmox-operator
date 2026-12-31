@@ -237,7 +237,10 @@ func (r *HostConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	cond.Type = v1alpha1.ConditionReady
 	cond.ObservedGeneration = hc.Generation
 	meta.SetStatusCondition(&hc.Status.Conditions, cond)
-	hc.Status.ObservedGeneration = hc.Generation
+	if err == nil || hc.Status.ObservedGeneration != 0 {
+		// Until the first pass works, the next one looks for leftover cordons again.
+		hc.Status.ObservedGeneration = hc.Generation
+	}
 	configured := 0
 	for _, h := range hc.Status.Hosts {
 		if h.State == v1alpha1.HostConfigured {
