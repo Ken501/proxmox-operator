@@ -1344,6 +1344,7 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 			Description: description(p.ClusterID, p.nodePool.Name, p.origin(ctx, tpl, sizeOf(p.nodePool, &e))) + patternLine(p.patterns[name]) + addressLines(e.AssignedAddress, e.ExtraAddresses),
 			Pool:        p.Pool,
 			Storage:     p.cic.Spec.Storage,
+			Linked:      p.cic.Spec.CloneMode == v1alpha1.CloneLinked,
 			Target:      e.Node,
 		})
 		if err != nil && shuttingDown(ctx) {

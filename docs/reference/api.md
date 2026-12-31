@@ -40,6 +40,24 @@ _Appears in:_
 | `since` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#time-v1-meta)_ | Since is when the phase began. |  | Optional: \{\} <br /> |
 
 
+#### CloneMode
+
+_Underlying type:_ _string_
+
+CloneMode is how a VM's disks are made from its template's.
+
+_Validation:_
+- Enum: [Full Linked]
+
+_Appears in:_
+- [CloudInitConfigSpec](#cloudinitconfigspec)
+
+| Field | Description |
+| --- | --- |
+| `Full` | CloneFull copies the template's disks.<br /> |
+| `Linked` | CloneLinked shares the template's data.<br /> |
+
+
 #### CloudInitConfig
 
 
@@ -93,6 +111,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `template` _[TemplateSelector](#templateselector)_ | Template selects the Proxmox VM template the VMs are cloned from. The template<br />must have cloud-init installed; its own cloud-init drive is replaced by the<br />operator's ISO. |  |  |
 | `storage` _string_ | Storage is the Proxmox storage the cloned disks are written to. It must allow<br />the `images` content type and be available on every node VMs are placed on. |  | MinLength: 1 <br /> |
+| `cloneMode` _[CloneMode](#clonemode)_ | CloneMode is how VMs get their disks. Full copies the template's. Linked only stores what a<br />VM changes: VMs are created at once, but need the template for as long as they exist, and<br />Storage must be the one that the template is on. | Full | Enum: [Full Linked] <br />Optional: \{\} <br /> |
 | `isoStorage` _string_ | ISOStorage is the Proxmox storage the operator uploads each VM's cloud-init ISO<br />to, on the VM's node. It must allow the `iso` content type. Each ISO is a few<br />kilobytes and is deleted with its VM, so a small, dedicated storage is enough. |  | MinLength: 1 <br /> |
 | `network` _[VMNetworkSpec](#vmnetworkspec)_ | Network configures the VM's first network interface, net0, which replaces the<br />template's (with a new MAC address). The interface gets its address from DHCP, or<br />from a range, see IPv4. | \{  \} | Optional: \{\} <br /> |
 | `extraNetworks` _[ExtraNetworkSpec](#extranetworkspec) array_ | ExtraNetworks are more network interfaces, net1 and on, for example for storage. The<br />default route, the VM's address in the status and its Kubernetes node's stay those of<br />Network. |  | MaxItems: 7 <br />Optional: \{\} <br /> |

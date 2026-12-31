@@ -69,8 +69,28 @@ is removed from each clone and replaced by the operator's ISO.
 
 ### `storage` (required)
 
-The storage the clones' disks are written to (a full clone). It must allow the
-`images` content type and exist on every node VMs may be placed on.
+The storage the VMs' disks are written to. It must allow the `images` content type and exist on every
+node VMs may be placed on.
+
+### `cloneMode`
+
+How a VM gets its disk:
+
+| | `Full` (default) | `Linked` |
+|---|---|---|
+| What Proxmox does | copies the template's disk | shares the template's data, and stores only what the VM changes |
+| Creating a VM | takes as long as the copy, minutes on slow storage | almost no time |
+| Space | the image, for each VM | the changes, which grow over time |
+| Storage | any | the template's own, and one that can do it: Ceph RBD, LVM-thin, ZFS, or files, such as a directory or NFS. Not LVM or iSCSI |
+| The template | can go once the VM is there | must stay for as long as the VM exists |
+
+With `Linked`, `storage` must name the storage that every selected template is on. If it doesn't, or can't do linked
+clones, the `Ready` condition says so with `TemplateNotUsable`, and no VMs are created.
+
+- **All these VMs read the same data.** If the template's disk is damaged, so are they.
+- **Templates stay longer.** A [VMTemplate](vmtemplate.md#use-a-newer-image) deletes a replaced template only when no VM
+  uses it any more. [Replacing](vmnodepool.md#replacing-them) the outdated VMs frees it.
+- **A change of `cloneMode`** is for new VMs, and doesn't make existing ones outdated.
 
 ### `isoStorage` (required)
 
@@ -298,7 +318,7 @@ status:
 |---|---|---|---|
 | `Ready` | True | `Ready` | template and storages exist and are usable |
 | `Ready` | False | `TemplateNotFound` | no template matches, or the token has no grant on it |
-| `Ready` | False | `TemplateNotUsable` | the template has the tag `pvekit`, which marks the operator's own VMs. Its clones would start without their settings, so remove the tag from the template |
+| `Ready` | False | `TemplateNotUsable` | the template has the tag `pvekit`, which marks the operator's own VMs. Its clones would start without their settings, so remove the tag from the template. Or `cloneMode` is `Linked`, and the storage can't do it or isn't the template's |
 | `Ready` | False | `StorageNotFound` | a storage doesn't exist, is disabled or the token has no grant on it |
 | `Ready` | False | `StorageContentMissing` | `storage` doesn't allow `images`, or `isoStorage` doesn't allow `iso` |
 | `Ready` | False | `InvalidUserData` | `userData` isn't a valid YAML mapping, or sets the user that `user` also sets |

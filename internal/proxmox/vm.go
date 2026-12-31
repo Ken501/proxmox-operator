@@ -133,20 +133,22 @@ func (c *Client) VMStatus(ctx context.Context, node string, vmid int) (VMStatus,
 	return s, err
 }
 
-// CloneOptions describe a full clone of a template.
+// CloneOptions describe a clone of a template.
 type CloneOptions struct {
 	NewID       int
 	Name        string
 	Description string
 	// Pool the clone is added to.
 	Pool string
-	// Storage for the clone's disks.
+	// Storage for the clone's disks. Linked clones stay on the template's.
 	Storage string
+	// Linked makes a clone that shares the template's data, instead of a full one.
+	Linked bool
 	// Target node; empty means the template's node.
 	Target string
 }
 
-// CloneVM starts a full clone of vmid on node and returns its task.
+// CloneVM starts a clone of vmid on node and returns its task.
 func (c *Client) CloneVM(ctx context.Context, node string, vmid int, opts CloneOptions) (string, error) {
 	params := url.Values{
 		"newid": {strconv.Itoa(opts.NewID)},
@@ -155,7 +157,11 @@ func (c *Client) CloneVM(ctx context.Context, node string, vmid int, opts CloneO
 	}
 	setIf(params, "description", opts.Description)
 	setIf(params, "pool", opts.Pool)
-	setIf(params, "storage", opts.Storage)
+	if opts.Linked {
+		params.Set("full", "0") // Proxmox refuses a storage then
+	} else {
+		setIf(params, "storage", opts.Storage)
+	}
 	if opts.Target != "" && opts.Target != node {
 		params.Set("target", opts.Target)
 	}

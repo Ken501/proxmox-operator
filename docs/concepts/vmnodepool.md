@@ -781,7 +781,7 @@ To add a VM the operator:
 
 1. picks a node and a VMID (the next free one, or the lowest free one in the operator's
    `vmidRange`), and records the VM in `status.vms` as `Creating`;
-2. full-clones the template to the node pool's CloudInitConfig `storage`, into the
+2. clones the template to the node pool's CloudInitConfig `storage`, into the
    operator's pool, with a description naming its owner;
 3. sets cores, memory, CPU type, start-at-boot, `net0` and tags, and removes the
    template's cloud-init drive;

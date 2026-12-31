@@ -1,12 +1,14 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -72,7 +74,8 @@ type templatePass struct {
 	storages []proxmox.Storage
 	// owned are the VMs and templates in Proxmox that belong to vmt.
 	owned map[int32]ownedTemplate
-	guest map[int32]bool // every VMID the token sees
+	guest map[int32]bool     // every VMID the token sees
+	vms   []proxmox.Resource // the VMs in the operator's pool that aren't templates
 	// taken is a template with the VMTemplate's name that isn't its own, or 0.
 	taken int32
 	busy  bool
@@ -198,10 +201,13 @@ func (p *templatePass) observe(ctx context.Context) error {
 	if p.storages, err = p.Proxmox.Storages(ctx); err != nil {
 		return fmt.Errorf("listing storages: %w", err)
 	}
-	p.owned, p.guest = map[int32]ownedTemplate{}, map[int32]bool{}
+	p.owned, p.guest, p.vms = map[int32]ownedTemplate{}, map[int32]bool{}, nil
 	for _, res := range guests {
 		vmid := int32(res.VMID) //nolint:gosec // VMIDs fit
 		p.guest[vmid] = true
+		if res.Type == "qemu" && res.Pool == p.Pool && !res.IsTemplate() {
+			p.vms = append(p.vms, res)
+		}
 		if res.Type != "qemu" || res.Pool != p.Pool || !slices.Contains(tagsOf(res.Tags), templateTag) {
 			if res.IsTemplate() && res.Name == p.vmt.Name {
 				p.taken = vmid
@@ -594,6 +600,9 @@ func (p *templatePass) discard(ctx context.Context, t *v1alpha1.BuiltTemplate) (
 			return false, err
 		} else if err == nil && !ts.Done() {
 			return false, nil
+		} else if err == nil && strings.Contains(ts.ExitStatus, "still in use by linked clone") {
+			p.enter(t, v1alpha1.TemplatePhaseDeleting, linkedElsewhere)
+			return false, nil
 		}
 		t.Task = ""
 	}
@@ -685,6 +694,17 @@ func (p *templatePass) drop(ctx context.Context, t *v1alpha1.BuiltTemplate) (boo
 			t.Message = "waiting until VMNodePool " + creating + " has created its VMs"
 			return false, nil
 		}
+		if strings.HasPrefix(t.Message, linkedElsewhere) && p.now().Sub(t.Since.Time) < supersededFor {
+			return false, nil
+		}
+		clone, err := p.linkedClone(ctx, t.VMID)
+		if err != nil {
+			return false, err
+		}
+		if clone != "" {
+			t.Message = "waiting until no VM is a linked clone of it: " + clone
+			return false, nil
+		}
 	}
 	gone, err := p.discard(ctx, t)
 	if gone {
@@ -695,6 +715,46 @@ func (p *templatePass) drop(ctx context.Context, t *v1alpha1.BuiltTemplate) (boo
 		p.busy = true
 	}
 	return gone, err
+}
+
+// linkedElsewhere is the message of a template that Proxmox didn't delete because of a VM that the
+// operator can't see. It tries again an hour later.
+const linkedElsewhere = "waiting: a VM outside the operator's pool is a linked clone of it"
+
+// linkedClone returns a VM in the operator's pool that is a linked clone of the template, or "".
+// It skips VMs on offline nodes: Proxmox itself refuses to delete a template that is in use.
+func (p *templatePass) linkedClone(ctx context.Context, vmid int32) (string, error) {
+	base := fmt.Sprintf("base-%d-", vmid)
+	var mu sync.Mutex
+	var clones []string
+	var errs []error
+	inParallel(len(p.vms), func(i int) {
+		vm := p.vms[i]
+		if !online(p.nodes, vm.Node) {
+			return
+		}
+		cfg, err := p.Proxmox.VMConfig(ctx, vm.Node, int(vm.VMID))
+		if proxmox.IsNotFound(err) || proxmox.IsForbidden(err) {
+			return // deleted since the listing
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reading VM %d, for linked clones: %w", vm.VMID, err))
+			return
+		}
+		for key, value := range cfg {
+			// storage:base-9000-disk-0/vm-101-disk-0, with directories in between on some
+			if isDiskKey(key) && strings.Contains(volumeOf(value), base) {
+				clones = append(clones, cmp.Or(cfg["name"], vm.Name))
+				return
+			}
+		}
+	})
+	if len(clones) > 0 {
+		return slices.Min(clones), nil
+	}
+	return "", errors.Join(errs...)
 }
 
 // creating returns a VMNodePool that may be cloning the template vmid right now, or "".

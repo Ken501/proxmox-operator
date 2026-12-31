@@ -20,7 +20,8 @@ import (
 // operator depends on it: clones run until completeClones, a clone joins its pool
 // only when it finishes, and VMs outside a pool are invisible to the token.
 type fakeProxmox struct {
-	mu sync.Mutex
+	baseInUse bool // deleting a template fails: it has linked clones
+	mu        sync.Mutex
 	// before runs before each call is answered, with mu held.
 	before   func(call string)
 	nodes    []proxmox.Resource
@@ -341,6 +342,9 @@ func (f *fakeProxmox) CloneVM(_ context.Context, node string, vmid int, opts pro
 	delete(cfg, "template")
 	cfg["name"], cfg["description"], cfg["lock"] = opts.Name, opts.Description, "clone"
 	cfg["scsi0"] = strings.Replace(cfg["scsi0"], fmt.Sprintf("base-%d", vmid), fmt.Sprintf("vm-%d", opts.NewID), 1)
+	if opts.Linked {
+		cfg["scsi0"] = strings.Replace(tpl.cfg["scsi0"], ",", fmt.Sprintf("/vm-%d-disk-0,", opts.NewID), 1)
+	}
 	cfg["ide2"] = fmt.Sprintf("%s:vm-%d-cloudinit,media=cdrom", opts.Storage, opts.NewID)
 	upid := f.task("qmclone", node)
 	f.tasks[upid] = proxmox.TaskStatus{Status: "running"}
@@ -442,6 +446,8 @@ func (f *fakeProxmox) DeleteVM(_ context.Context, node string, vmid int) (string
 	}
 	upid := f.task("qmdestroy", node)
 	switch {
+	case f.baseInUse:
+		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: fmt.Sprintf("base volume 'local-lvm:base-%d-disk-0' is still in use by linked cloned", vmid)}
 	case f.busyDisks || len(f.destroying) > 0:
 		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: "rbd error: rbd: listing images failed: (2) No such file or directory"}
 	case f.slowDisks:
