@@ -887,5 +887,5 @@ func (r *VMTemplateReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			predicate.AnnotationChangedPredicate{}, // PausedAnnotation
 		))).
 		Named("vmtemplate").
-		Complete(quietShutdown(r))
+		WithOptions(options()).Complete(quietShutdown(r))
 }

@@ -498,7 +498,7 @@ func (r *VMNodePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.ScaleForPods {
 		b = b.Watches(&corev1.Pod{}, r.podHandler())
 	}
-	return b.Complete(quietShutdown(r))
+	return b.WithOptions(options()).Complete(quietShutdown(r))
 }
 
 // eventTypes for readability at call sites.
