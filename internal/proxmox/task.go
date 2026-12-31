@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -17,6 +18,8 @@ type TaskStatus struct {
 	// ExitStatus is "OK" for a task that succeeded, otherwise the error. Set once
 	// the task stopped.
 	ExitStatus string `json:"exitstatus"`
+	// Reason is what QEMU said when it didn't start. ExitStatus only has its exit code then.
+	Reason string `json:"-"`
 }
 
 // Done reports whether the task has stopped.
@@ -27,13 +30,18 @@ func (t TaskStatus) Err() error {
 	if !t.Done() || t.ExitStatus == "OK" || strings.HasPrefix(t.ExitStatus, "WARNINGS") {
 		return nil
 	}
-	return &TaskError{ExitStatus: t.ExitStatus}
+	return &TaskError{ExitStatus: t.ExitStatus, Reason: t.Reason}
 }
 
 // TaskError is the error of a task that started and then failed.
-type TaskError struct{ ExitStatus string }
+type TaskError struct{ ExitStatus, Reason string }
 
-func (e *TaskError) Error() string { return "proxmox task failed: " + e.ExitStatus }
+func (e *TaskError) Error() string {
+	if e.Reason != "" {
+		return "proxmox task failed: " + e.ExitStatus + ": " + e.Reason
+	}
+	return "proxmox task failed: " + e.ExitStatus
+}
 
 // IsTaskError reports whether err is the error of a task.
 func IsTaskError(err error) bool {
@@ -49,7 +57,32 @@ func (c *Client) TaskStatus(ctx context.Context, upid string) (TaskStatus, error
 	}
 	var ts TaskStatus
 	err = c.do(ctx, http.MethodGet, fmt.Sprintf("/nodes/%s/tasks/%s/status", url.PathEscape(node), url.PathEscape(upid)), nil, &ts)
+	if err == nil && ts.Err() != nil && strings.Contains(ts.ExitStatus, "QEMU exited with code") {
+		// Users may always read the logs of their own tasks. Without the log, the exit code must do.
+		log, _ := c.TaskLog(ctx, node, upid, 100)
+		ts.Reason = qemuError(log)
+	}
 	return ts, err
+}
+
+// maxReason is how many characters of QEMU's message are kept: it goes into the status and events.
+const maxReason = 300
+
+// qemuError returns the last error that QEMU wrote to the log of a task, or "". Such lines begin
+// with the name of its program.
+func qemuError(log []string) string {
+	for _, line := range slices.Backward(log) {
+		msg, ok := strings.CutPrefix(line, "kvm: ")
+		if !ok || strings.HasPrefix(msg, "warning:") {
+			continue
+		}
+		msg = strings.TrimSpace(strings.ToValidUTF8(msg, ""))
+		if r := []rune(msg); len(r) > maxReason {
+			msg = string(r[:maxReason]) + "…"
+		}
+		return msg
+	}
+	return ""
 }
 
 // WaitTask polls the task until it stops or timeout passes, and returns its error.

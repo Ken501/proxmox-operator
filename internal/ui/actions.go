@@ -191,7 +191,7 @@ func (s *Server) changePower(ctx context.Context, a action) error {
 			case errors.As(err, &failed) && proxmox.IsLocked(err):
 				return refusal{http.StatusConflict, "another task still works on it, such as a restart that it doesn't answer; try again when that is over"}
 			case errors.As(err, &failed):
-				return refusal{http.StatusConflict, "Proxmox couldn't do it: " + short(failed.ExitStatus)}
+				return refusal{http.StatusConflict, "Proxmox couldn't do it: " + short(strings.TrimPrefix(failed.Error(), "proxmox task failed: "))}
 			case err != nil: // it goes on all the same
 				s.log.V(1).Info("Proxmox hasn't finished the task yet", "task", task, "reason", err.Error())
 			}
