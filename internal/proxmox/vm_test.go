@@ -81,6 +81,14 @@ func TestCloneVM(t *testing.T) {
 	if (*reqs)[1].form.Has("target") {
 		t.Error("target sent for a same-node clone")
 	}
+
+	// Proxmox refuses a storage for a linked clone.
+	if _, err := c.CloneVM(context.Background(), "pve1", 9000, CloneOptions{NewID: 2, Name: "a", Storage: "local-lvm", Linked: true}); err != nil {
+		t.Fatal(err)
+	}
+	if f := (*reqs)[2].form; f.Get("full") != "0" || f.Has("storage") {
+		t.Errorf("linked clone = %v, want full=0 and no storage", f)
+	}
 }
 
 func TestVMCalls(t *testing.T) {

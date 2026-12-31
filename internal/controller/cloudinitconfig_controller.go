@@ -105,6 +105,16 @@ func (r *CloudInitConfigReconciler) check(ctx context.Context, cic *v1alpha1.Clo
 		}
 	}
 
+	if spec.CloneMode == v1alpha1.CloneLinked {
+		i := slices.IndexFunc(storages, func(s proxmox.Storage) bool { return s.Storage == spec.Storage })
+		if typ := storages[i].Type; slices.Contains(noLinkedClones, typ) {
+			return notReady(v1alpha1.ReasonTemplateNotUsable, "cloneMode Linked: storage %q of the type %s can't do linked clones", spec.Storage, typ), templates, nil
+		}
+		if why := r.notOnStorage(ctx, templates, spec.Storage); why != "" {
+			return notReady(v1alpha1.ReasonTemplateNotUsable, "cloneMode Linked: %s", why), templates, nil
+		}
+	}
+
 	return metav1.Condition{
 		Status:  metav1.ConditionTrue,
 		Reason:  v1alpha1.ReasonReady,
@@ -154,4 +164,27 @@ func (r *CloudInitConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		))).
 		Named("cloudinitconfig").
 		Complete(quietShutdown(r))
+}
+
+// noLinkedClones are the types of storage on which Proxmox can't make linked clones.
+var noLinkedClones = []string{"lvm", "iscsi", "iscsidirect"}
+
+// notOnStorage says which template has a disk on another storage than the one for VMs, or "". The
+// disks of linked clones stay on the template's.
+func (r *CloudInitConfigReconciler) notOnStorage(ctx context.Context, templates []v1alpha1.TemplateRef, storage string) string {
+	for _, t := range templates {
+		cfg, err := r.Proxmox.VMConfig(ctx, t.Node, int(t.VMID))
+		if err != nil {
+			// Its node may be offline. Proxmox checks it too when a VM is cloned.
+			ctrl.LoggerFrom(ctx).Info("can't check on which storage a template is", "vmid", t.VMID, "node", t.Node, "error", err.Error())
+			continue
+		}
+		for key, value := range cfg {
+			on, _, ok := strings.Cut(volumeOf(value), ":")
+			if ok && isDiskKey(key) && !strings.Contains(value, "media=cdrom") && on != storage {
+				return fmt.Sprintf("the disk %s of template %d is on the storage %q, not on %q", key, t.VMID, on, storage)
+			}
+		}
+	}
+	return ""
 }

@@ -19,6 +19,13 @@ type CloudInitConfigSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	Storage string `json:"storage"`
 
+	// CloneMode is how VMs get their disks. Full copies the template's. Linked only stores what a
+	// VM changes: VMs are created at once, but need the template for as long as they exist, and
+	// Storage must be the one that the template is on.
+	// +kubebuilder:default=Full
+	// +optional
+	CloneMode CloneMode `json:"cloneMode,omitempty"`
+
 	// ISOStorage is the Proxmox storage the operator uploads each VM's cloud-init ISO
 	// to, on the VM's node. It must allow the `iso` content type. Each ISO is a few
 	// kilobytes and is deleted with its VM, so a small, dedicated storage is enough.
@@ -77,6 +84,17 @@ type CloudInitConfigSpec struct {
 	// +optional
 	Tags []string `json:"tags,omitempty"`
 }
+
+// CloneMode is how a VM's disks are made from its template's.
+// +kubebuilder:validation:Enum=Full;Linked
+type CloneMode string
+
+const (
+	// CloneFull copies the template's disks.
+	CloneFull CloneMode = "Full"
+	// CloneLinked shares the template's data.
+	CloneLinked CloneMode = "Linked"
+)
 
 // TemplateSelector selects a Proxmox VM template by name or by VMID.
 // +kubebuilder:validation:XValidation:rule="has(self.name) != has(self.vmid)",message="set exactly one of name or vmid"

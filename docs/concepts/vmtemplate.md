@@ -145,11 +145,14 @@ It was tested with Ubuntu 24.04, Debian 13, Rocky Linux 9 and 10, Fedora 45 and 
 
 Change `url` and `checksum`. The old template stays in use until the new one is built on every node.
 Then the operator renames it to `<name>-replaced`, and deletes it an hour later, but never while a
-VMNodePool is creating VMs. VMs that exist already don't change: they are full copies.
+VMNodePool is creating VMs. VMs that exist already don't change.
+
+With [linked clones](cloudinitconfig.md#clonemode), VMs need the template they were made from. It then stays until the
+last of them is gone, and its `message` in `status.templates` names one that still needs it.
 
 ## Delete
 
-Deleting a VMTemplate deletes its templates in Proxmox, once no CloudInitConfig selects them. The
+Deleting a VMTemplate deletes its templates in Proxmox, once no CloudInitConfig selects them and no VM is a linked clone. The
 operator only ever deletes templates whose description says that they belong to it.
 
 ## Conditions

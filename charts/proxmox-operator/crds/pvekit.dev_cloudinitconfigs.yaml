@@ -61,6 +61,16 @@ spec:
               are cloned from, where their disks and cloud-init data go, their network, and what
               cloud-init does on first boot.
             properties:
+              cloneMode:
+                default: Full
+                description: |-
+                  CloneMode is how VMs get their disks. Full copies the template's. Linked only stores what a
+                  VM changes: VMs are created at once, but need the template for as long as they exist, and
+                  Storage must be the one that the template is on.
+                enum:
+                - Full
+                - Linked
+                type: string
               extraNetworks:
                 description: |-
                   ExtraNetworks are more network interfaces, net1 and on, for example for storage. The

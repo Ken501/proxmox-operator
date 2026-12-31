@@ -42,7 +42,7 @@ func (p *pass) origin(ctx context.Context, tpl v1alpha1.TemplateRef, size vmSize
 }
 
 // configHash is the hash of what a node pool's VMs of a size are built from. It leaves out what
-// makes no other VM: Proxmox tags, the ISO storage, the ranges of static addresses, and where VMs are placed. The key keeps
+// makes no other VM: Proxmox tags, the ISO storage, how the disk is cloned, the ranges of static addresses, and where VMs are placed. The key keeps
 // people who can read nodes from testing guesses of a password in the user data against it.
 //
 // Another hash means that a VM is out of date. So a new field may only be added in a way that
