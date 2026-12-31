@@ -255,9 +255,10 @@ func (p *pass) sync(ctx context.Context) {
 			if keep, blame, msg := p.cloneInFlight(ctx, e, age); keep {
 				p.busy = true
 				kept = append(kept, e)
+			} else if err := p.deleteISO(ctx, &e); err != nil { // someone may have deleted the VM while it was set up
+				kept = append(kept, p.staysFor(e, err))
 			} else {
 				p.fail(ctx, e, blame, msg)
-				p.deleteISO(ctx, &e) // it may have been deleted by someone while it was set up
 			}
 		case v1alpha1.VMPhaseDeleting:
 			// Gone once its VMID is free. A VMID still taken is a clone or a destroy
@@ -272,7 +273,11 @@ func (p *pass) sync(ctx context.Context) {
 				p.errs = append(p.errs, err)
 				kept = append(kept, e)
 			case free:
-				p.finishDelete(ctx, e)
+				if err := p.cleanUp(ctx, &e); err != nil {
+					kept = append(kept, p.staysFor(e, err))
+					continue
+				}
+				p.event(ctx, &e, normal, "Deleted", "deleted VM %s (VMID %d)", e.Name, e.VMID)
 			case working || age < createTimeout:
 				p.busy = true
 				kept = append(kept, e)
@@ -286,11 +291,14 @@ func (p *pass) sync(ctx context.Context) {
 				kept = append(kept, e) // the next pass asks again
 				continue
 			}
-			p.event(ctx, &e, warning, "VMDisappeared", "VM %s (VMID %d) is no longer in Proxmox", e.Name, e.VMID)
 			// A VM someone moved out of the pool may still run.
 			if free {
-				p.cleanUp(ctx, &e)
+				if err := p.cleanUp(ctx, &e); err != nil {
+					kept = append(kept, p.staysFor(e, err))
+					continue
+				}
 			}
+			p.event(ctx, &e, warning, "VMDisappeared", "VM %s (VMID %d) is no longer in Proxmox", e.Name, e.VMID)
 		}
 	}
 	for vmid, obs := range p.vms {
@@ -1376,18 +1384,25 @@ func (p *pass) deleteVM(ctx context.Context, e *v1alpha1.VMStatus, obs *observed
 	run(destroyStep, upid, err)
 }
 
-// finishDelete cleans up after a VM the operator deleted.
-func (p *pass) finishDelete(ctx context.Context, e v1alpha1.VMStatus) {
-	p.cleanUp(ctx, &e)
-	p.event(ctx, &e, normal, "Deleted", "deleted VM %s (VMID %d)", e.Name, e.VMID)
-}
-
 // cleanUp deletes what is left of a VM that is gone: its Kubernetes node and its cloud-init
 // ISO.
-func (p *pass) cleanUp(ctx context.Context, e *v1alpha1.VMStatus) {
-	p.deleteNode(ctx, e)
-	p.deleteISO(ctx, e)
+func (p *pass) cleanUp(ctx context.Context, e *v1alpha1.VMStatus) error {
+	if err := p.deleteNode(ctx, e); err != nil {
+		return err
+	}
+	if err := p.deleteISO(ctx, e); err != nil {
+		return err
+	}
 	p.forget(int(e.VMID))
+	return nil
+}
+
+// staysFor returns the entry of a VM that is gone but stays in the status, because what is left of it
+// couldn't be deleted. The next pass tries again, also after a restart.
+func (p *pass) staysFor(e v1alpha1.VMStatus, err error) v1alpha1.VMStatus {
+	p.errs = append(p.errs, fmt.Errorf("VM %s is gone: %w", e.Name, err))
+	e.Phase, e.Message = v1alpha1.VMPhaseDeleting, fmt.Sprintf("the VM is gone; %v", err) // so that another can take its place
+	return e
 }
 
 // forget drops what is remembered of a VM that is gone. Proxmox gives its VMID to another one.

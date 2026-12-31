@@ -229,23 +229,27 @@ func (p *pass) isProtected(ctx context.Context, name string) (bool, error) {
 	}), nil
 }
 
-// deleteNode deletes the Kubernetes node of a VM that is gone, best effort.
-func (p *pass) deleteNode(ctx context.Context, e *v1alpha1.VMStatus) {
+// deleteNode deletes the Kubernetes node of a VM that is gone.
+func (p *pass) deleteNode(ctx context.Context, e *v1alpha1.VMStatus) error {
 	if p.DrainTimeout <= 0 {
-		return
+		return nil
 	}
 	node, err := p.kubeNode(ctx, e.Name)
 	if err == nil && node == nil {
-		return
+		return nil
 	}
 	if err == nil {
 		err = client.IgnoreNotFound(p.Delete(ctx, node, client.Preconditions{UID: &node.UID}))
 	}
-	if err != nil {
+	if apierrors.IsForbidden(err) {
 		p.event(ctx, e, warning, "NodeNotDeleted", "couldn't delete Kubernetes node %s; delete it by hand: %v", e.Name, err)
-		return
+		return nil // trying again wouldn't help
+	}
+	if err != nil {
+		return fmt.Errorf("deleting its Kubernetes node: %w", err)
 	}
 	p.event(ctx, e, normal, "NodeDeleted", "deleted Kubernetes node %s", e.Name)
+	return nil
 }
 
 func isNodeReady(node *corev1.Node) bool {

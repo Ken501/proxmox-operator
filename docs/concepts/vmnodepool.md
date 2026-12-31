@@ -955,7 +955,7 @@ To remove a VM the operator:
    `NotReady`;
 2. shuts the VM down, so that it gives its address back to the DHCP server, and destroys it
    with its disks. A VM that still runs after a minute is powered off;
-3. deletes its ISO and its Node. If Proxmox can't delete the ISO, the operator tries again for a day, and then its log
+3. deletes its Node and its ISO. The VM stays in `status.vms` until the API server has answered. If Proxmox can't delete the ISO, the operator tries again for a day, and then its log
    names the file to delete by hand. After a restart it no longer knows of the file.
 
 Evicting a pod deletes its `emptyDir` data, as `kubectl drain --delete-emptydir-data` does, and
@@ -1134,7 +1134,7 @@ This is a safety net, not a replacement for a correct DHCP range:
 | `Draining` | Normal | the pods of a VM's Kubernetes node are being evicted |
 | `Deleted` | Normal | a VM is gone |
 | `NodeDeleted` | Normal | the Kubernetes node of a VM that is gone was deleted |
-| `NodeNotDeleted` | Warning | deleting it failed; delete it by hand |
+| `NodeNotDeleted` | Warning | the operator may not delete it; delete it by hand |
 | `Adopted` | Normal | a VM of the node pool was found in Proxmox but not in the status |
 | `CreateFailed` | Warning | a clone failed; the message has Proxmox's error |
 | `VMDisappeared` | Warning | a VM was deleted outside the operator |
