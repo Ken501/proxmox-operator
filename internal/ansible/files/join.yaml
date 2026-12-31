@@ -103,6 +103,10 @@
             # A template may come with a newer version than the one that was chosen
             allow_downgrade: true
             allow_change_held_packages: true
+          register: pvekit_installed
+          until: pvekit_installed is success
+          retries: 3
+          delay: 10
 
         # Most of the Red Hat family don't have containerd
         - name: Install containerd with dnf
@@ -113,6 +117,9 @@
               ansible.builtin.command: dnf -q -y repoquery --qf "%{name}\n" containerd containerd.io
               changed_when: false
               register: pvekit_containerd_found
+              until: pvekit_containerd_found is success
+              retries: 3
+              delay: 10
 
             - name: Add Docker's repository for containerd
               when: pvekit_containerd_found.stdout | trim | length == 0
@@ -128,6 +135,10 @@
               ansible.builtin.dnf:
                 name: "{{ 'containerd' if 'containerd' in pvekit_containerd_found.stdout_lines else 'containerd.io' }}{{ pvekit_containerd_pin }}"
                 allow_downgrade: true
+              register: pvekit_installed
+              until: pvekit_installed is success
+              retries: 3
+              delay: 10
 
         # Not the module for zypper: it isn't part of Ansible itself, so an image of your own may lack it
         - name: Install containerd with zypper
@@ -139,6 +150,9 @@
           register: pvekit_zypper
           # 102 and 103 ask for a restart of the host or of zypper after the installation
           failed_when: pvekit_zypper.rc not in [0, 102, 103]
+          until: pvekit_zypper is success
+          retries: 3
+          delay: 10
 
         - name: Create the containerd configuration directory
           ansible.builtin.file:
@@ -268,6 +282,10 @@
                 dest: /etc/apt/keyrings/kubernetes-apt-keyring.asc
                 mode: "0644"
               environment: "{{ pvekit_proxy_environment }}"
+              register: pvekit_key
+              until: pvekit_key is success
+              retries: 3
+              delay: 10
 
             - name: Add the Kubernetes packages
               ansible.builtin.copy:
@@ -283,6 +301,10 @@
                 # A template may come with a newer version than the one that was chosen
                 allow_downgrade: true
                 allow_change_held_packages: true
+              register: pvekit_installed
+              until: pvekit_installed is success
+              retries: 3
+              delay: 10
 
             - name: Hold their versions
               ansible.builtin.command: apt-mark hold kubeadm kubelet
@@ -317,6 +339,10 @@
                 name: ["kubeadm{{ pvekit_kubernetes_pin }}", "kubelet{{ pvekit_kubernetes_pin }}", kubernetes-cni]
                 disable_excludes: kubernetes
                 allow_downgrade: true
+              register: pvekit_installed
+              until: pvekit_installed is success
+              retries: 3
+              delay: 10
 
         - name: Install Kubernetes with zypper
           when: pvekit_manager == 'zypper'
@@ -333,6 +359,10 @@
             - name: Trust the Kubernetes package key
               ansible.builtin.rpm_key:
                 key: "{{ '/etc/zypp/pvekit-kubernetes.key' if pvekit_packages_key else pvekit_repo ~ '/repodata/repomd.xml.key' }}"
+              register: pvekit_key
+              until: pvekit_key is success
+              retries: 3
+              delay: 10
 
             - name: Add the Kubernetes packages
               ansible.builtin.copy:
@@ -365,6 +395,9 @@
               changed_when: true
               register: pvekit_zypper
               failed_when: pvekit_zypper.rc not in [0, 102, 103]
+              until: pvekit_zypper is success
+              retries: 3
+              delay: 10
 
             - name: Hold their versions
               ansible.builtin.command: zypper --non-interactive addlock kubeadm kubelet kubernetes-cni

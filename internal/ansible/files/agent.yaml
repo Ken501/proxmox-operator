@@ -69,11 +69,19 @@
               when: pvekit_manager == 'dnf'
               ansible.builtin.dnf:
                 name: "{{ pvekit_agent }}-selinux"
+              register: pvekit_installed
+              until: pvekit_installed is success
+              retries: 3
+              delay: 10
 
             - name: Trust the key of the SELinux policy
               when: pvekit_manager == 'zypper'
               ansible.builtin.rpm_key:
                 key: https://rpm.rancher.io/public.key
+              register: pvekit_key
+              until: pvekit_key is success
+              retries: 3
+              delay: 10
 
             - name: Add the package source of the SELinux policy (zypper)
               when: pvekit_manager == 'zypper'
@@ -99,6 +107,10 @@
               loop: [container-selinux, "--force {{ pvekit_agent }}-selinux"]
               environment:
                 ZYPP_LOCK_TIMEOUT: "300"
+              register: pvekit_installed
+              until: pvekit_installed is success
+              retries: 3
+              delay: 10
 
             # The packages don't fail when it couldn't be loaded
             - name: Check that the SELinux policy is active

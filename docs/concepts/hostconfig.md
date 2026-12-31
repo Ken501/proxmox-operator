@@ -571,7 +571,8 @@ sequenceDiagram
 2. It creates a Job named `hostconfig-<name>-<number>` for the pending hosts, up to 40 at a
    time. One Job per HostConfig runs at once; the rest wait for the next one.
 3. The Job waits up to five minutes for each host's SSH, copies the files, runs the playbooks and then the
-   join. It's retried twice when a host fails. The Job avoids running on the nodes it
+   join. Each download of the join is tried three times, and the whole Job is retried twice when a host
+   fails, so a network outage of about a minute does no harm. The Job avoids running on the nodes it
    configures when there are others. It uses the operator's
    [`nodeSelector` and `tolerations`](../reference/configuration.md#running-on-the-control-plane).
 4. The operator records each host's result. A failed host doesn't hold back the others, unless there is

@@ -21,11 +21,18 @@
       ansible.builtin.command: dnf -q -y repoquery kernel-modules-extra-{{ ansible_facts['kernel'] }}
       changed_when: false
       register: pvekit_modules_package
+      until: pvekit_modules_package is success
+      retries: 3
+      delay: 10
 
     - name: Install the modules of the running kernel
       when: pvekit_modules_package.stdout | length > 0
       ansible.builtin.dnf:
         name: kernel-modules-extra-{{ ansible_facts['kernel'] }}
+      register: pvekit_installed
+      until: pvekit_installed is success
+      retries: 3
+      delay: 10
 
     # The package sources only keep the modules of some kernels
     - name: Install the newest kernel with its modules
@@ -33,6 +40,10 @@
       ansible.builtin.dnf:
         name: [kernel, kernel-modules-extra]
         state: latest
+      register: pvekit_installed
+      until: pvekit_installed is success
+      retries: 3
+      delay: 10
 
     - name: Restart the host with the newest kernel
       when: pvekit_modules_package.stdout | length == 0
