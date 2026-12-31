@@ -656,18 +656,28 @@ func (p *templatePass) deleteImage(ctx context.Context, t *v1alpha1.BuiltTemplat
 	return fmt.Errorf("deleting the downloaded image: %w", err)
 }
 
+// taskOver reports whether nothing goes on in Proxmox that keeps a template from being deleted: its
+// last task has ended, and wasn't refused because of a linked clone.
+func (p *templatePass) taskOver(ctx context.Context, t *v1alpha1.BuiltTemplate) (bool, error) {
+	if t.Task == "" {
+		return true, nil
+	}
+	if ts, err := p.Proxmox.TaskStatus(ctx, t.Task); err != nil && !proxmox.IsNotFound(err) {
+		return false, err
+	} else if err == nil && !ts.Done() {
+		return false, nil
+	} else if err == nil && strings.Contains(ts.ExitStatus, "still in use by linked clone") {
+		p.enter(t, v1alpha1.TemplatePhaseDeleting, linkedElsewhere)
+		return false, nil
+	}
+	t.Task = ""
+	return true, nil
+}
+
 // discard removes what a build or a template left in Proxmox, and reports whether it's all gone.
 func (p *templatePass) discard(ctx context.Context, t *v1alpha1.BuiltTemplate) (bool, error) {
-	if t.Task != "" {
-		if ts, err := p.Proxmox.TaskStatus(ctx, t.Task); err != nil && !proxmox.IsNotFound(err) {
-			return false, err
-		} else if err == nil && !ts.Done() {
-			return false, nil
-		} else if err == nil && strings.Contains(ts.ExitStatus, "still in use by linked clone") {
-			p.enter(t, v1alpha1.TemplatePhaseDeleting, linkedElsewhere)
-			return false, nil
-		}
-		t.Task = ""
+	if over, err := p.taskOver(ctx, t); !over {
+		return false, err
 	}
 	// Only VMs whose description says that they are this VMTemplate's.
 	if vm, ok := p.vmOf(t); ok {
@@ -722,15 +732,11 @@ func (p *templatePass) retire(ctx context.Context) error {
 				kept = append(kept, t) // still in use until the new ones are there
 				continue
 			}
-			vm, _ := p.vmOf(&t)
-			if !strings.HasSuffix(vm.cfg["name"], oldSuffix) {
-				if _, err := p.Proxmox.UpdateVMConfig(ctx, vm.res.Node, int(t.VMID), url.Values{"name": {p.vmt.Name + oldSuffix}}); err != nil {
-					errs = append(errs, fmt.Errorf("renaming template %d: %w", t.VMID, err))
-					kept = append(kept, t)
-					continue
-				}
+			if err := p.supersede(ctx, &t); err != nil {
+				errs = append(errs, err)
+				kept = append(kept, t)
+				continue
 			}
-			p.enter(&t, v1alpha1.TemplatePhaseDeleting, "replaced; it stays for an hour, since a VM may still be cloned from it")
 		}
 		if t.Phase == v1alpha1.TemplatePhaseDeleting && p.now().Sub(t.Since.Time) < supersededFor {
 			kept = append(kept, t)
@@ -748,9 +754,29 @@ func (p *templatePass) retire(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// supersede gives a template another name than the one by which CloudInitConfigs find it, so that no
+// VM is cloned from it any more and those that were are outdated. It is deleted later.
+func (p *templatePass) supersede(ctx context.Context, t *v1alpha1.BuiltTemplate) error {
+	if vm, ok := p.vmOf(t); ok && !strings.HasSuffix(vm.cfg["name"], oldSuffix) {
+		if _, err := p.Proxmox.UpdateVMConfig(ctx, vm.res.Node, int(t.VMID), url.Values{"name": {p.vmt.Name + oldSuffix}}); err != nil {
+			return fmt.Errorf("renaming template %d: %w", t.VMID, err)
+		}
+	}
+	p.enter(t, v1alpha1.TemplatePhaseDeleting, "replaced; it stays for an hour, since a VM may still be cloned from it")
+	return nil
+}
+
 // drop deletes a template that nothing uses any more.
 func (p *templatePass) drop(ctx context.Context, t *v1alpha1.BuiltTemplate) (bool, error) {
-	if t.Task == "" && t.VMID != 0 {
+	if over, err := p.taskOver(ctx, t); !over {
+		p.busy = true
+		return false, err
+	}
+	if vm, there := p.vmOf(t); there {
+		if t.Phase != v1alpha1.TemplatePhaseDeleting && vm.cfg["template"] == "1" {
+			// Replaced before it was Ready, but VMs can be cloned from it already.
+			return false, p.supersede(ctx, t)
+		}
 		creating, err := p.creating(ctx, t.VMID)
 		if err != nil {
 			return false, err

@@ -94,15 +94,15 @@ func replaced(t *testing.T, name string) (tt *templateTest, old int) {
 	return tt, old
 }
 
-func addClone(f *fakeProxmox, vmid, of int, pool string) {
+func addClone(f *fakeProxmox, vmid, of int) {
 	disk := strings.ReplaceAll("local-lvm:base-OLD-disk-0/vm-5000-disk-0,size=8G", "OLD", strconv.Itoa(of))
-	f.vms[vmid] = &fakeVM{vmid: vmid, node: "pve1", pool: pool, cfg: proxmox.VMConfig{"name": "clone-" + strconv.Itoa(vmid), "scsi0": disk}}
+	f.vms[vmid] = &fakeVM{vmid: vmid, node: "pve1", pool: testPool, cfg: proxmox.VMConfig{"name": "clone-" + strconv.Itoa(vmid), "scsi0": disk}}
 }
 
 func TestTemplateWithLinkedClones(t *testing.T) {
 	tt, old := replaced(t, "tpl-linked")
-	addClone(tt.pve, 5000, old, testPool)
-	addClone(tt.pve, 5001, old*10, testPool) // of another template, whose ID begins the same
+	addClone(tt.pve, 5000, old)
+	addClone(tt.pve, 5001, old*10) // of another template, whose ID begins the same
 	tt.now = tt.now.Add(supersededFor)
 	vmt := tt.pass(3)
 	tt.want(vmt, v1alpha1.ReasonReady)
@@ -132,10 +132,47 @@ func TestTemplateWithLinkedClones(t *testing.T) {
 	}
 }
 
+// The image changes when a template can be cloned already, but isn't Ready yet. It loses its name, so
+// that its clones are outdated: otherwise it would wait for them for good.
+func TestTemplateReplacedBeforeReady(t *testing.T) {
+	tt := newTemplateTest(t, "tpl-early", nil)
+	for range 12 {
+		if tt.count("ConvertToTemplate") == 0 {
+			tt.pass(1)
+		}
+	}
+	b := tt.get().Status.Templates[0]
+	old := tt.pve.vms[int(b.VMID)]
+	if b.Phase == v1alpha1.TemplatePhaseReady || !old.template || old.cfg["name"] != tt.name {
+		t.Fatalf("the template is %+v, %v", b, old.cfg)
+	}
+	addClone(tt.pve, 5000, old.vmid)
+	tt.update(func(v *v1alpha1.VMTemplate) { v.Spec.Image.Checksum = sumB })
+	tt.pass(2)
+	tt.update(func(v *v1alpha1.VMTemplate) { v.Spec.Image.Checksum = sumA }) // it must not come back
+	vmt := tt.pass(12)
+	tt.want(vmt, v1alpha1.ReasonReady)
+	for _, b := range vmt.Status.Templates {
+		if b.Phase == v1alpha1.TemplatePhaseReady && tt.pve.vms[int(b.VMID)].cfg["name"] != tt.name {
+			t.Errorf("template %d is Ready, but named %s", b.VMID, tt.pve.vms[int(b.VMID)].cfg["name"])
+		}
+	}
+	tt.now = tt.now.Add(supersededFor)
+	tt.pass(2)
+	if name := old.cfg["name"]; name != tt.name+oldSuffix || tt.pve.vms[old.vmid] == nil {
+		t.Errorf("the old template is named %s, and is there: %v", name, tt.pve.vms[old.vmid] != nil)
+	}
+	delete(tt.pve.vms, 5000)
+	tt.pass(4)
+	if tt.pve.vms[old.vmid] != nil {
+		t.Error("the old template stays without clones")
+	}
+}
+
 // A VM on an offline node can't be read, and doesn't keep a template for good.
 func TestTemplateCloneOffline(t *testing.T) {
 	tt, old := replaced(t, "tpl-linked-off")
-	addClone(tt.pve, 5000, old+1000, testPool)
+	addClone(tt.pve, 5000, old+1000)
 	tt.pve.vms[5000].node = "pve3"
 	tt.pve.nodes[2].Status = "offline"
 	tt.pve.before = func(call string) {
