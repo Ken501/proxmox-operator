@@ -108,7 +108,7 @@ func (p *pass) devicesUsed(node, mapping string, s surroundings, without *v1alph
 // another Proxmox node: another VM may have its device, maybe for good. It has never been up, so
 // nothing is lost. When no other node can take it, it stays, and the operator goes on trying.
 func (p *pass) startsElsewhere(ctx context.Context, e *v1alpha1.VMStatus, step string) bool {
-	if step != startStep || len(e.PCIDevices) == 0 || len(e.Addresses) > 0 {
+	if step != firstStart || len(e.PCIDevices) == 0 {
 		return false
 	}
 	around, err := p.lookAround(ctx)
