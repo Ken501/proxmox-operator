@@ -292,7 +292,7 @@ func (p *pass) sync(ctx context.Context) {
 			if name := nameFromISO(obs.cfg["ide2"]); name != "" && name != e.Name {
 				e.InitialName = name
 			}
-			e.AssignedAddress = recordedAddress(obs.cfg)
+			e.AssignedAddress, e.ExtraAddresses = recordedAddresses(obs.cfg)
 			kept = append(kept, e)
 			p.event(ctx, &e, normal, "Adopted", "found VM %s (VMID %d) in Proxmox", e.Name, vmid)
 		}
@@ -518,7 +518,7 @@ func (p *pass) scale(ctx context.Context) {
 			p.limit = err.Error()
 			return
 		}
-		address, err := p.newAddress(ctx)
+		address, extra, err := p.newAddresses(ctx)
 		if none := (*addressError)(nil); errors.As(err, &none) {
 			p.limit, p.roomless = none.text, none.text
 			return
@@ -538,6 +538,7 @@ func (p *pass) scale(ctx context.Context) {
 			Message:   fmt.Sprintf("cloning template %d from %s", tpl.VMID, tpl.Node),
 
 			AssignedAddress: address,
+			ExtraAddresses:  extra,
 		})
 		p.newVMs[name] = tpl
 		if isExtra {
@@ -807,7 +808,7 @@ func (p *pass) advance(ctx context.Context, e *v1alpha1.VMStatus, obs *observedV
 	iso := isoVolume(p.cic.Spec.ISOStorage, initialName(*e))
 	if volumeOf(cfg["ide2"]) != iso && !hasRun {
 		e.Phase = v1alpha1.VMPhaseCreating
-		if _, fits := p.staticAddress(e); !fits && !running {
+		if _, fits := p.interfaces(e, cfg); !fits && !running {
 			vmLog(ctx, e).Info("the addresses in the CloudInitConfig changed before the VM first started; replacing it", "assignedAddress", e.AssignedAddress)
 			e.Phase = v1alpha1.VMPhaseDeleting
 			e.Message = "replaced, because the addresses in its CloudInitConfig have changed"
@@ -1033,6 +1034,9 @@ func (p *pass) hardware(e *v1alpha1.VMStatus, cfg proxmox.VMConfig) url.Values {
 		params.Set("cpu", vm.CPUType)
 	}
 	params.Set("net0", netDevice(net.NetworkSpec))
+	for i, extra := range p.cic.Spec.ExtraNetworks {
+		params.Set(fmt.Sprintf("net%d", i+1), netDevice(extra.NetworkSpec))
+	}
 	if drives := cloudInitDrives(cfg); len(drives) > 0 {
 		slices.Sort(drives)
 		params.Set("delete", strings.Join(drives, ","))
@@ -1045,6 +1049,9 @@ func netDevice(net v1alpha1.NetworkSpec) string {
 	nic := fmt.Sprintf("%s,bridge=%s", net.Model, net.Bridge)
 	if net.VLAN != nil {
 		nic += fmt.Sprintf(",tag=%d", *net.VLAN)
+	}
+	if net.MTU != nil {
+		nic += fmt.Sprintf(",mtu=%d", *net.MTU)
 	}
 	return nic
 }
@@ -1076,8 +1083,8 @@ func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string,
 		"user-data": userData,
 		"meta-data": cloudinit.MetaData(e.Name, e.Name), // HostConfig runs check the instance ID
 	}
-	if address, _ := p.staticAddress(e); address != nil {
-		files["network-config"] = cloudinit.NetworkConfig(macOf(cfg["net0"]), *address)
+	if interfaces, _ := p.interfaces(e, cfg); interfaces != nil {
+		files["network-config"] = cloudinit.NetworkConfig(interfaces)
 	}
 	iso, err := cloudinit.ISO(files)
 	if err != nil {
@@ -1325,8 +1332,7 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 	for name, tpl := range p.newVMs {
 		i := slices.IndexFunc(p.nodePool.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == name })
 		e := p.nodePool.Status.VMs[i]
-		if p.cic.Spec.Network.IPv4 != nil && e.AssignedAddress == "" {
-			// The API server drops what its CRD doesn't have, and nothing would know the address.
+		if !p.keepsAddresses(&e) {
 			p.fail(ctx, e, false, "the CRD of VMNodePools is from an earlier version and can't store static addresses: apply the chart's CRDs")
 			p.nodePool.Status.VMs = slices.Delete(p.nodePool.Status.VMs, i, i+1)
 			failed = true
@@ -1335,7 +1341,7 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 		upid, err := p.Proxmox.CloneVM(ctx, tpl.Node, int(tpl.VMID), proxmox.CloneOptions{
 			NewID:       int(e.VMID),
 			Name:        e.Name,
-			Description: description(p.ClusterID, p.nodePool.Name, p.origin(ctx, tpl, sizeOf(p.nodePool, &e))) + patternLine(p.patterns[name]) + addressLine(e.AssignedAddress),
+			Description: description(p.ClusterID, p.nodePool.Name, p.origin(ctx, tpl, sizeOf(p.nodePool, &e))) + patternLine(p.patterns[name]) + addressLines(e.AssignedAddress, e.ExtraAddresses),
 			Pool:        p.Pool,
 			Storage:     p.cic.Spec.Storage,
 			Target:      e.Node,

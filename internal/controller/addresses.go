@@ -22,13 +22,17 @@ import (
 // CloudInitConfigs whose ranges overlap, and not when a status is lost. VMNodePools are reconciled
 // one after another.
 
-// descAddress is the static address of a VM, in its description.
-const descAddress = "pvekit.dev/address"
+// Static addresses of a VM in its description: of the first interface, and of the others with
+// commas between them.
+const (
+	descAddress        = "pvekit.dev/address"
+	descExtraAddresses = "pvekit.dev/extra-addresses"
+)
 
 // ipRange is a range of addresses, both ends included.
 type ipRange struct{ first, last netip.Addr }
 
-// ipv4Range is a checked IPv4Spec.
+// ipv4Range is a checked IPv4Spec, or an ExtraIPv4Spec, which has no gateway.
 type ipv4Range struct {
 	ranges      []ipRange
 	subnet      netip.Prefix
@@ -61,26 +65,64 @@ func parseIPv4Spec(spec *v1alpha1.IPv4Spec) (*ipv4Range, error) {
 		}
 		out.nameservers = append(out.nameservers, ns)
 	}
-	for _, s := range spec.Addresses {
+	return &out, out.parse(spec.Addresses)
+}
+
+// parseExtraIPv4Spec does so for an extra network, whose first address says which network it is.
+func parseExtraIPv4Spec(spec *v1alpha1.ExtraIPv4Spec) (*ipv4Range, error) {
+	var out ipv4Range
+	first, _, _ := strings.Cut(spec.Addresses[0], "-")
+	ip, err := parseIPv4(first)
+	if err != nil {
+		return nil, fmt.Errorf("addresses: %w", err)
+	}
+	if out.subnet, err = ip.Prefix(int(spec.Prefix)); err != nil {
+		return nil, fmt.Errorf("prefix: %w", err)
+	}
+	return &out, out.parse(spec.Addresses)
+}
+
+// parse reads the ranges, which must be in the subnet.
+func (r *ipv4Range) parse(addresses []string) error {
+	for _, s := range addresses {
 		from, to, isRange := strings.Cut(s, "-")
 		if !isRange {
 			to = from
 		}
-		var r ipRange
-		if r.first, err = parseIPv4(from); err == nil {
-			r.last, err = parseIPv4(to)
+		first, err := parseIPv4(from)
+		last := first
+		if err == nil {
+			last, err = parseIPv4(to)
 		}
 		switch {
 		case err != nil:
-			return nil, fmt.Errorf("addresses: %w", err)
-		case r.last.Less(r.first):
-			return nil, fmt.Errorf("addresses: %s ends before it begins", s)
-		case !out.subnet.Contains(r.first) || !out.subnet.Contains(r.last):
-			return nil, fmt.Errorf("addresses: %s isn't within %s, the network of the gateway", s, out.subnet)
+			return fmt.Errorf("addresses: %w", err)
+		case last.Less(first):
+			return fmt.Errorf("addresses: %s ends before it begins", s)
+		case !r.subnet.Contains(first) || !r.subnet.Contains(last):
+			return fmt.Errorf("addresses: %s isn't within the network %s", s, r.subnet)
 		}
-		out.ranges = append(out.ranges, r)
+		r.ranges = append(r.ranges, ipRange{first, last})
 	}
-	return &out, nil
+	return nil
+}
+
+// networkRanges returns the ranges of a CloudInitConfig: of its first network, nil with DHCP, and
+// of the extra ones.
+func networkRanges(spec *v1alpha1.CloudInitConfigSpec) (first *ipv4Range, extra []*ipv4Range, err error) {
+	if v4 := spec.Network.IPv4; v4 != nil {
+		if first, err = parseIPv4Spec(v4); err != nil {
+			return nil, nil, fmt.Errorf("network.ipv4: %w", err)
+		}
+	}
+	for i := range spec.ExtraNetworks {
+		r, err := parseExtraIPv4Spec(&spec.ExtraNetworks[i].IPv4)
+		if err != nil {
+			return nil, nil, fmt.Errorf("extraNetworks[%d].ipv4: %w", i, err)
+		}
+		extra = append(extra, r)
+	}
+	return first, extra, nil
 }
 
 // contains reports whether an address is in the range.
@@ -107,28 +149,42 @@ type addressError struct{ text string }
 
 func (e *addressError) Error() string { return e.text }
 
-// newAddress returns the static address for another VM, "" with DHCP. A *addressError error means
-// that there is none for now.
-func (p *pass) newAddress(ctx context.Context) (string, error) {
-	spec := p.cic.Spec.Network.IPv4
-	if spec == nil {
-		return "", nil
-	}
-	r, err := parseIPv4Spec(spec)
+// newAddresses returns the static addresses for another VM: of its first interface, "" with DHCP,
+// and of the extra ones. A *addressError means that there is none for now.
+func (p *pass) newAddresses(ctx context.Context) (address string, extra []string, err error) {
+	first, others, err := networkRanges(&p.cic.Spec)
 	if err != nil { // the CloudInitConfig would not be Ready
-		return "", &addressError{"network.ipv4: " + err.Error()}
+		return "", nil, &addressError{err.Error()}
+	}
+	if first == nil && len(others) == 0 {
+		return "", nil, nil
 	}
 	if p.usedAddresses == nil {
 		if p.usedAddresses, err = p.addressesInUse(ctx); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
-	ip, ok := r.free(p.usedAddresses)
-	if !ok {
-		return "", &addressError{fmt.Sprintf("all addresses of CloudInitConfig %s (network.ipv4.addresses) are in use", p.cic.Name)}
+	take := func(r *ipv4Range, field string) (string, error) {
+		ip, ok := r.free(p.usedAddresses)
+		if !ok {
+			return "", &addressError{fmt.Sprintf("all addresses of CloudInitConfig %s (%s.ipv4.addresses) are in use", p.cic.Name, field)}
+		}
+		p.usedAddresses[ip] = true
+		return ip.String(), nil
 	}
-	p.usedAddresses[ip] = true
-	return ip.String(), nil
+	if first != nil {
+		if address, err = take(first, "network"); err != nil {
+			return "", nil, err
+		}
+	}
+	for i, r := range others {
+		ip, err := take(r, fmt.Sprintf("extraNetworks[%d]", i))
+		if err != nil {
+			return "", nil, err
+		}
+		extra = append(extra, ip)
+	}
+	return address, extra, nil
 }
 
 // addressesInUse returns the addresses that a new VM must not get, as far as the operator can know.
@@ -151,6 +207,7 @@ func (p *pass) addressesInUse(ctx context.Context) (map[netip.Addr]bool, error) 
 			recorded[vm{int(e.VMID), e.Name}] = true
 			add(e.AssignedAddress)
 			add(e.Addresses...)
+			add(e.ExtraAddresses...)
 		}
 	}
 	// Not from the cache: another pool may have given an address a moment ago.
@@ -211,7 +268,9 @@ func (p *pass) addressesInUse(ctx context.Context) (map[netip.Addr]bool, error) 
 			errs = append(errs, fmt.Errorf("VM %d on %s: %w", vmid, res.Node, err))
 			return
 		}
-		add(descriptionValues(cfg["description"])[descAddress])
+		address, extra := recordedAddresses(cfg)
+		add(address)
+		add(extra...)
 	})
 	if len(errs) > 0 {
 		// An address given twice would disturb both VMs.
@@ -221,38 +280,68 @@ func (p *pass) addressesInUse(ctx context.Context) (map[netip.Addr]bool, error) 
 	return used, nil
 }
 
-// addressLine is the line of a VM's description with its static address.
-func addressLine(address string) string {
-	if address == "" {
-		return ""
+// addressLines are the lines of a VM's description with its static addresses.
+func addressLines(address string, extra []string) string {
+	lines := ""
+	if address != "" {
+		lines = descAddress + ": " + address + "\n"
 	}
-	return descAddress + ": " + address + "\n"
+	if len(extra) > 0 {
+		lines += descExtraAddresses + ": " + strings.Join(extra, ",") + "\n"
+	}
+	return lines
 }
 
-// recordedAddress returns the static address in a VM's description, or "".
-func recordedAddress(cfg proxmox.VMConfig) string {
-	ip, err := parseIPv4(descriptionValues(cfg["description"])[descAddress])
-	if err != nil {
-		return ""
+// recordedAddresses returns the static addresses in a VM's description, which people can edit.
+func recordedAddresses(cfg proxmox.VMConfig) (address string, extra []string) {
+	values := descriptionValues(cfg["description"])
+	if ip, err := parseIPv4(values[descAddress]); err == nil {
+		address = ip.String()
 	}
-	return ip.String()
+	for text := range strings.SplitSeq(values[descExtraAddresses], ",") {
+		if ip, err := parseIPv4(text); err == nil && len(extra) < maxAddresses {
+			extra = append(extra, ip.String())
+		}
+	}
+	return address, extra
 }
 
-// staticAddress returns the static address that a VM gets with its ISO, nil with DHCP. fits is
-// false when the CloudInitConfig has changed since the address was chosen, so that the VM can't be
-// built with it.
-func (p *pass) staticAddress(e *v1alpha1.VMStatus) (a *cloudinit.StaticAddress, fits bool) {
-	spec := p.cic.Spec.Network.IPv4
-	if spec == nil {
-		return nil, e.AssignedAddress == ""
-	}
-	r, err := parseIPv4Spec(spec)
-	if err != nil {
+// keepsAddresses reports whether the status has a static address for each interface that needs
+// one. The API server drops what its CRD doesn't have, and nothing would know the addresses.
+func (p *pass) keepsAddresses(e *v1alpha1.VMStatus) bool {
+	return (p.cic.Spec.Network.IPv4 == nil || e.AssignedAddress != "") && len(e.ExtraAddresses) == len(p.cic.Spec.ExtraNetworks)
+}
+
+// interfaces returns how the VM sets up its network interfaces, nil when cloud-init's own way will
+// do: one interface with DHCP. fits is false when the CloudInitConfig has changed since the
+// addresses were chosen, so that the VM can't be built with them.
+func (p *pass) interfaces(e *v1alpha1.VMStatus, cfg proxmox.VMConfig) (out []cloudinit.Interface, fits bool) {
+	first, extra, err := networkRanges(&p.cic.Spec)
+	if err != nil || len(extra) != len(e.ExtraAddresses) || (first == nil) != (e.AssignedAddress == "") {
 		return nil, false
 	}
-	ip, err := parseIPv4(e.AssignedAddress)
-	if err != nil || !r.contains(ip) {
-		return nil, false
+	if first == nil && len(extra) == 0 {
+		return nil, true
 	}
-	return &cloudinit.StaticAddress{Address: netip.PrefixFrom(ip, r.subnet.Bits()), Gateway: r.gateway, Nameservers: r.nameservers}, true
+	static := func(r *ipv4Range, address string) *cloudinit.StaticAddress {
+		ip, err := parseIPv4(address)
+		if err != nil || !r.contains(ip) {
+			return nil
+		}
+		return &cloudinit.StaticAddress{Address: netip.PrefixFrom(ip, r.subnet.Bits()), Gateway: r.gateway, Nameservers: r.nameservers}
+	}
+	out = []cloudinit.Interface{{MAC: macOf(cfg["net0"]), MTU: ptrValue(p.cic.Spec.Network.MTU)}}
+	if first != nil {
+		if out[0].Static = static(first, e.AssignedAddress); out[0].Static == nil {
+			return nil, false
+		}
+	}
+	for i, r := range extra {
+		a := static(r, e.ExtraAddresses[i])
+		if a == nil {
+			return nil, false
+		}
+		out = append(out, cloudinit.Interface{MAC: macOf(cfg[fmt.Sprintf("net%d", i+1)]), MTU: ptrValue(p.cic.Spec.ExtraNetworks[i].MTU), Static: a})
+	}
+	return out, true
 }

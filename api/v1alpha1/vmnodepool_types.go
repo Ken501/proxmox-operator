@@ -507,6 +507,12 @@ type VMStatus struct {
 	// +optional
 	AssignedAddress string `json:"assignedAddress,omitempty"`
 
+	// ExtraAddresses are the static addresses that the operator chose for the interfaces in
+	// ExtraNetworks of the CloudInitConfig, in the same order.
+	// +listType=atomic
+	// +optional
+	ExtraAddresses []string `json:"extraAddresses,omitempty"`
+
 	// TakenAddress is an address that the VM got although the cluster already used it. The VM is
 	// kept off, and replaced later.
 	// +optional

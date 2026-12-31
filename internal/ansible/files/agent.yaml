@@ -185,7 +185,7 @@
         - name: Write the configuration
           ansible.builtin.copy:
             dest: "{{ pvekit_etc }}/config.yaml"
-            content: "{{ pvekit_agent_config | combine({'node-name': inventory_hostname, 'node-label': [pvekit_node_labels, pvekit_host_labels] | select | join(',') | split(',') | select | list}) | to_json }}"
+            content: "{{ pvekit_agent_config | combine({'node-name': inventory_hostname, 'node-label': [pvekit_node_labels, pvekit_host_labels] | select | join(',') | split(',') | select | list}) | combine({'node-ip': pvekit_node_ip} if pvekit_node_ip else {}) | to_json }}"
             mode: "0600"
           no_log: true
 

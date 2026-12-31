@@ -41,6 +41,7 @@ type Host struct {
 	Address string
 	Port    int32
 	Labels  string // labels of its own for the kubelet's --node-labels; they win over Join's
+	NodeIP  string // the address of its Kubernetes node; empty leaves the choice to the kubelet
 	// InstanceID is the cloud-init instance ID the host must have, so that a run never
 	// configures another machine that has the VM's address. Empty skips the check.
 	InstanceID string
@@ -135,7 +136,7 @@ func Files(r Run) (map[string][]byte, error) {
 		if !validAddress.MatchString(h.Address) {
 			return nil, fmt.Errorf("host %s: %q is not an IP address or DNS name", h.Name, h.Address)
 		}
-		vars := map[string]any{"ansible_host": h.Address, "ansible_port": h.Port, "pvekit_host_labels": h.Labels, "pvekit_instance_id": h.InstanceID}
+		vars := map[string]any{"ansible_host": h.Address, "ansible_port": h.Port, "pvekit_host_labels": h.Labels, "pvekit_node_ip": h.NodeIP, "pvekit_instance_id": h.InstanceID}
 		if len(h.HostKeys) > 0 {
 			vars["ansible_ssh_common_args"] = checked
 			for _, key := range h.HostKeys {

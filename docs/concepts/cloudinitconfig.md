@@ -96,6 +96,7 @@ those of the control plane and of `LoadBalancer` Services. The operator can
 | `bridge` | `vmbr0` | Proxmox bridge |
 | `vlan` | none (untagged) | VLAN tag, 1–4094 |
 | `model` | `virtio` | NIC model: `virtio`, `e1000`, `e1000e`, `rtl8139` or `vmxnet3` |
+| `mtu` | 1500, or what DHCP says | the largest packet, for example 9000. The bridge must allow it. Only with the model `virtio` |
 | `ipv4` | none (DHCP) | [static addresses](#static-addresses) |
 
 #### Static addresses
@@ -135,6 +136,38 @@ put the control plane's virtual address in it. Two Kubernetes clusters shouldn't
   that leaves its network to cloud-init, as cloud images do. Tested with Ubuntu 24.04, Debian 13, Rocky Linux 9 and
   10, Fedora 45 and openSUSE Leap 16.1.
 - A VMTemplate with [`prepare`](vmtemplate.md) still needs DHCP while it is built.
+
+### `extraNetworks`
+
+More network interfaces for each VM, up to seven, for example for a storage network:
+
+```yaml
+spec:
+  network:
+    bridge: vmbr0
+  extraNetworks:
+    - bridge: vmbr1
+      vlan: 30
+      mtu: 9000
+      ipv4:
+        addresses: ["198.51.100.100-198.51.100.150"]
+        prefix: 24
+```
+
+`bridge`, `vlan`, `model` and `mtu` are as in `network`. The addresses are always static, and chosen as
+[described above](#static-addresses); the VMNodePool's `status.vms` has them in `extraAddresses`.
+
+- **The first interface stays the main one.** It has the default route and the nameservers, `status.addresses` shows
+  its addresses, and HostConfigs log in there. When a HostConfig joins the VM to Kubernetes, the node gets the first
+  interface's address. With DHCP there, make sure that a VM keeps its address, since a node's can't change.
+- **An extra network has no gateway**, so VMs only reach machines in that network through it. If its router announces
+  IPv6, VMs do take an IPv6 address and route from it.
+- **In the VM** the interfaces are called `eth0`, `eth1` and so on, in this order. A firewall in the VM may need rules
+  for them.
+- **The token** needs `SDN.Use` on each bridge and VLAN, see [the installation](../getting-started/installation.md).
+  Without it, Proxmox refuses to configure the VM, and its `message` says which one is missing.
+- **Changes** are for new VMs, and make the existing ones [outdated](vmnodepool.md#replacing-them), except for changes
+  of `addresses`.
 
 ### `user` and `sshAuthorizedKeys`
 

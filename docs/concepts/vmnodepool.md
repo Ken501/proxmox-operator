@@ -353,7 +353,7 @@ workers   ubuntu   3          3     3       2          12d
 
 | Reason | What has changed |
 |---|---|
-| `Configuration` | `vm` or the sizes of the VMNodePool; or the template's name or VMID, the storage, network, user, SSH keys, `userData` or `installGuestAgent` of the CloudInitConfig |
+| `Configuration` | `vm` or the sizes of the VMNodePool; or the template's name or VMID, the storage, networks, user, SSH keys, `userData` or `installGuestAgent` of the CloudInitConfig |
 | `Template` | the template it was cloned from is gone, has another name now, or was built again by a [VMTemplate](vmtemplate.md) |
 | `Versions` | its Kubernetes node has another version of Kubernetes or containerd than [`kubeadmJoin.versions`](hostconfig.md#versions) or the [`version`](hostconfig.md#k3sjoin) of `k3sJoin` or `rke2Join` in the HostConfig sets |
 | `Requested` | nothing: the annotation [`pvekit.dev/replace`](#replacing-one-vm) names the VM. It isn't counted in `OUTDATED` |

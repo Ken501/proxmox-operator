@@ -829,6 +829,14 @@ spec:
                         in pools whose empty nodes are removed.
                       format: date-time
                       type: string
+                    extraAddresses:
+                      description: |-
+                        ExtraAddresses are the static addresses that the operator chose for the interfaces in
+                        ExtraNetworks of the CloudInitConfig, in the same order.
+                      items:
+                        type: string
+                      type: array
+                      x-kubernetes-list-type: atomic
                     hostKeys:
                       description: |-
                         HostKeys are the VM's public SSH host keys, as its QEMU guest agent reports them.
