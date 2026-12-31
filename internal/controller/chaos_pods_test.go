@@ -25,6 +25,7 @@ type chaosPods struct {
 	made     int
 	note     func(string, ...any)
 	cordoned map[string]bool
+	joined   func(vm string) bool // nil: every VM that is Ready joins
 }
 
 func (c *chaosPods) add(app, cpu string) {
@@ -84,7 +85,7 @@ func (c *chaosPods) tick() {
 	c.t.Helper()
 	np := getNodePool(c.t, c.pool)
 	for _, e := range np.Status.VMs {
-		if e.Phase == v1alpha1.VMPhaseReady && c.running(e.Name) {
+		if e.Phase == v1alpha1.VMPhaseReady && c.running(e.Name) && (c.joined == nil || c.joined(e.Name)) {
 			joinNode(c.t, &np, e, time.Hour)
 		}
 	}
