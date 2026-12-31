@@ -46,7 +46,7 @@ func TestUnfinishedVMMakesWay(t *testing.T) {
 	create(t, np)
 	leaving := 0
 	pass := func(until time.Duration) {
-		for end := now.Add(until); now.Before(end); now = now.Add(20 * time.Second) {
+		for end := now.Add(until); now.Before(end); now = now.Add(maxRetry) { // passes that fail
 			_ = reconcileOnce(t, r, name)
 			n := 0
 			for _, e := range getNodePool(t, name).Status.VMs {
@@ -62,7 +62,7 @@ func TestUnfinishedVMMakesWay(t *testing.T) {
 	if len(first) != 3 || leaving != 0 || slices.ContainsFunc(first, func(e v1alpha1.VMStatus) bool { return e.Phase != v1alpha1.VMPhaseFailed }) {
 		t.Fatalf("after 9 minutes: %+v, want three that failed", first)
 	}
-	pass(10 * time.Minute)
+	pass(12 * time.Minute)
 	ready := func() (names []string) {
 		for _, e := range getNodePool(t, name).Status.VMs {
 			if e.Phase == v1alpha1.VMPhaseReady {
@@ -147,5 +147,39 @@ func TestUnfinishedVMThatRan(t *testing.T) {
 	}
 	if vms := getNodePool(t, name).Status.VMs; len(vms) != 1 || vms[0].Name != was[0].Name || vms[0].Phase != v1alpha1.VMPhaseFailed {
 		t.Errorf("VMs = %+v, want %s, which failed", vms, was[0].Name)
+	}
+}
+
+// Proxmox gives the VMID of a deleted VM to the next one, which has its own ten minutes.
+func TestUnfinishedVMWithOldID(t *testing.T) {
+	const name = "unfinished-id"
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	most := 0
+	smallStorage(pve, &most)
+	r := newNodePoolReconciler(pve)
+	now := time.Now()
+	r.Now = func() time.Time { return now }
+	np := validVMNodePool(name, readyConfig(t, pve, name+"-config", nil).Name)
+	np.Spec.Replicas, np.Spec.VM.DiskSize = ptr(int32(1)), ptr(resource.MustParse("50Gi"))
+	create(t, np)
+	pass := func(replicas int32) []v1alpha1.VMStatus {
+		np := getNodePool(t, name)
+		np.Spec.Replicas = &replicas
+		if err := k8sClient.Update(context.Background(), &np); err != nil {
+			t.Fatal(err)
+		}
+		for range 9 {
+			_ = reconcileOnce(t, r, name)
+			now = now.Add(maxRetry)
+		}
+		return getNodePool(t, name).Status.VMs
+	}
+	first := pass(1)
+	if left := pass(0); len(first) != 1 || len(left) != 0 {
+		t.Fatalf("VMs = %+v, then %+v", first, left)
+	}
+	if second := pass(1); len(second) != 1 || second[0].VMID != first[0].VMID || second[0].Phase != v1alpha1.VMPhaseFailed {
+		t.Errorf("VMs = %+v, want one with VMID %d that failed", second, first[0].VMID)
 	}
 }
