@@ -1236,5 +1236,5 @@ func (r *HostConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&batchv1.Job{}).
 		Watches(&v1alpha1.VMNodePool{}, handler.EnqueueRequestsFromMapFunc(r.forNodePool)).
 		Named("hostconfig").
-		Complete(quietShutdown(r))
+		WithOptions(options()).Complete(quietShutdown(r))
 }

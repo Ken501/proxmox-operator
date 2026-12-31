@@ -184,7 +184,7 @@ func (r *CloudInitConfigReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	if r.BuildTemplates {
 		b = b.Watches(&v1alpha1.VMTemplate{}, handler.EnqueueRequestsFromMapFunc(r.configsOfTemplate), builder.WithPredicates(templatesBuilt))
 	}
-	return b.Complete(quietShutdown(r))
+	return b.WithOptions(options()).Complete(quietShutdown(r))
 }
 
 // configsOfTemplate returns the CloudInitConfigs that select the templates of a VMTemplate.
