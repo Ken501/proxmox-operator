@@ -140,11 +140,13 @@ sed "s/HOST_ADDRESS/$address/" test/kind/hostconfig.yaml | k apply -f -
 
 # The cluster's own images, so that the new node pulls nothing from Docker Hub.
 step "Wait for containerd on the host, then copy the cluster's network images"
-for _ in $(seq 180); do
+installed=
+for _ in $(seq 450); do # the package servers can be slow
   # Written after the join playbook's last restart of containerd
-  docker exec $HOST grep -rqs pkgs.k8s.io /etc/apt/sources.list.d /etc/yum.repos.d /etc/zypp/repos.d && break
+  docker exec $HOST grep -rqs pkgs.k8s.io /etc/apt/sources.list.d /etc/yum.repos.d /etc/zypp/repos.d && installed=1 && break
   sleep 2
 done
+[ -n "$installed" ] || { echo "containerd wasn't installed within 15 minutes" >&2; exit 1; }
 images=$(docker exec $CP crictl images -o json | grep -oE '"[^"]*(kindnetd|kube-proxy|/pause):[^"]+"' | tr -d '"')
 # shellcheck disable=SC2086 # one argument per image
 docker exec $CP ctr -n k8s.io images export --platform "linux/$(docker version -f '{{.Server.Arch}}')" /root/images.tar $images
