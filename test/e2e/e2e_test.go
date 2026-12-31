@@ -155,7 +155,7 @@ func TestVMNodePoolAgainstProxmox(t *testing.T) {
 			Template:   v1alpha1.TemplateSelector{Name: s.template},
 			Storage:    s.storage,
 			ISOStorage: s.isoStorage,
-			Network:    v1alpha1.NetworkSpec{Bridge: s.bridge, VLAN: s.vlan},
+			Network:    v1alpha1.VMNetworkSpec{NetworkSpec: v1alpha1.NetworkSpec{Bridge: s.bridge, VLAN: s.vlan}},
 			UserData:   s.userData,
 			Tags:       []string{"e2e"},
 		},
