@@ -118,7 +118,10 @@ func TestMarkOutdated(t *testing.T) {
 				nodes:  []proxmox.Resource{{Node: "pve1", Status: "online"}, {Node: "pve2", Status: "offline"}},
 				guests: []proxmox.Resource{guest(tpl, "ubuntu", "pve1", 1)},
 			}
-			desc := description("c", "np", p.origin(ctx, v1alpha1.TemplateRef{Node: "pve1", VMID: tpl}, poolSize(np)))
+			if err := p.readKey(ctx); err != nil {
+				t.Fatal(err)
+			}
+			desc := description("c", "np", p.origin(v1alpha1.TemplateRef{Node: "pve1", VMID: tpl}, poolSize(np)))
 			p.vms = map[int]*observedVM{1: {cfg: proxmox.VMConfig{"description": desc}}}
 			tc.change(p)
 			p.markOutdated(ctx)

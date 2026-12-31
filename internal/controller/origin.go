@@ -7,9 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
@@ -25,20 +27,30 @@ var originKeys = []string{v1alpha1.ConfigHashAnnotation, v1alpha1.CreatedByAnnot
 // maxOriginValue bounds what is copied from a description, which people can edit in Proxmox.
 const maxOriginValue = 253
 
+// readKey reads the key that the hashes of new VMs are made with. A VM without a hash is never
+// outdated, so none is created while the API server doesn't answer. A key that can't be used is
+// no reason to create no VMs: that needs someone to repair it.
+func (p *pass) readKey(ctx context.Context) error {
+	key, err := hashKey(ctx, p.Reader, p.Client, p.Namespace)
+	if unusable := (*problem)(nil); errors.As(err, &unusable) || apierrors.IsForbidden(err) {
+		ctrl.LoggerFrom(ctx).Info("couldn't work out the configuration's hash; new VMs don't get the annotation "+v1alpha1.ConfigHashAnnotation, "error", err.Error())
+		return nil
+	}
+	p.key = key
+	return err
+}
+
 // origin returns what a VM cloned from tpl now is built from.
-func (p *pass) origin(ctx context.Context, tpl v1alpha1.TemplateRef, size vmSize) map[string]string {
+func (p *pass) origin(tpl v1alpha1.TemplateRef, size vmSize) map[string]string {
 	origin := map[string]string{
 		v1alpha1.CreatedByAnnotation: p.Version,
 		v1alpha1.TemplateAnnotation:  fmt.Sprintf("%s (%d)", p.templateNames[tpl.VMID], tpl.VMID),
 	}
-	key, err := hashKey(ctx, p.Reader, p.Client, p.Namespace)
-	if err != nil {
-		// Only information: no reason to create no VMs.
-		ctrl.LoggerFrom(ctx).Info("couldn't work out the configuration's hash; new VMs don't get the annotation "+v1alpha1.ConfigHashAnnotation, "error", err.Error())
+	if p.key == nil {
 		return origin
 	}
-	origin[v1alpha1.ConfigHashAnnotation] = configHash(key, p.nodePool, size, p.cic)
-	origin[descHashKey] = keyID(key)
+	origin[v1alpha1.ConfigHashAnnotation] = configHash(p.key, p.nodePool, size, p.cic)
+	origin[descHashKey] = keyID(p.key)
 	return origin
 }
 

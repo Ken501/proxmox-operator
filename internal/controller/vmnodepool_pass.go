@@ -58,6 +58,8 @@ type pass struct {
 	patterns map[string]string
 	// usedAddresses are addresses that no new VM may get; nil until they are needed.
 	usedAddresses map[netip.Addr]bool
+	// key is what the hashes of new VMs are made with; nil when it can't be used.
+	key []byte
 
 	busy     bool          // something is in flight: check again soon
 	waited   time.Duration // for tasks, see taskWait
@@ -515,6 +517,9 @@ func (p *pass) scale(ctx context.Context) {
 	around, err := p.lookAround(ctx)
 	if err == nil {
 		err = takenByPools(ctx, p.Reader, taken)
+	}
+	if err == nil {
+		err = p.readKey(ctx)
 	}
 	if err != nil {
 		p.errs = append(p.errs, err)
@@ -1493,7 +1498,7 @@ func (p *pass) cloneNew(ctx context.Context) bool {
 		upid, err := p.Proxmox.CloneVM(ctx, tpl.Node, int(tpl.VMID), proxmox.CloneOptions{
 			NewID:       int(e.VMID),
 			Name:        e.Name,
-			Description: description(p.ClusterID, p.nodePool.Name, p.origin(ctx, tpl, sizeOf(p.nodePool, &e))) + patternLine(p.patterns[name]) + addressLines(e.AssignedAddress, e.ExtraAddresses),
+			Description: description(p.ClusterID, p.nodePool.Name, p.origin(tpl, sizeOf(p.nodePool, &e))) + patternLine(p.patterns[name]) + addressLines(e.AssignedAddress, e.ExtraAddresses),
 			Pool:        p.Pool,
 			Storage:     p.cic.Spec.Storage,
 			Linked:      p.cic.Spec.CloneMode == v1alpha1.CloneLinked,
