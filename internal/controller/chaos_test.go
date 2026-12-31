@@ -15,6 +15,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
@@ -112,6 +113,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	restart := func() *VMNodePoolReconciler {
 		r := newNodePoolReconciler(pve)
 		r.Client, r.Reader = flaky, flaky
+		r.Recorder = nil // the fake one blocks after 100 events, and nobody reads them
 		r.Now, r.DrainTimeout, r.ScaleForPods = func() time.Time { return now }, 10*time.Minute, scaling
 		return r
 	}
@@ -138,6 +140,14 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		create(t, np)
 	}
 	spec := getNodePool(t, name).Spec
+	// The agent of k3s never registers again, so that only another VM helps.
+	k3s := options && scaling && spec.Repair != nil && seed%2 == 0
+	if k3s {
+		note("with k3s")
+		hc := getHostConfig(t, name)
+		hc.Spec.KubeadmJoin, hc.Spec.K3sJoin = nil, &v1alpha1.K3sJoin{ServerURL: "https://192.0.2.1:6443"}
+		update(t, hc)
+	}
 
 	fatal := func(format string, args ...any) {
 		t.Helper()
@@ -163,14 +173,23 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	}
 	// hung are VMs that run, but whose kubelet doesn't, until they are started again.
 	hung := map[int]bool{}
+	// firstName is the name that a VM was created with, which its ISO keeps.
+	firstName := func(v *fakeVM) string { return cmp.Or(nameFromISO(v.cfg["ide2"]), v.cfg["name"]) }
+	// apart are VMs whose node was deleted, and whose kubelet registers again when it is started. Later
+	// VMs can have the same VMID and name.
+	apart := map[*fakeVM]bool{}
+	isApart := func(vm string) (is bool) {
+		locked(func() {
+			is = slices.ContainsFunc(ours(), func(v *fakeVM) bool { return apart[v] && v.cfg["name"] == vm })
+		})
+		return is
+	}
 	isHung := func(vm string) (is bool) {
 		locked(func() {
 			is = slices.ContainsFunc(ours(), func(v *fakeVM) bool { return hung[v.vmid] && v.cfg["name"] == vm })
 		})
 		return is
 	}
-	// firstName is the name that a VM was created with, which its ISO keeps.
-	firstName := func(v *fakeVM) string { return cmp.Or(nameFromISO(v.cfg["ide2"]), v.cfg["name"]) }
 	// orphans are ISOs without a VM. The operator can't know of those that it forgot in a restart or
 	// with the status.
 	forgiven := map[string]bool{}
@@ -213,6 +232,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		})
 		return up
 	}}
+	pods.joined = func(vm string) bool { return !isApart(vm) }
 	// otherPod adds or removes a pod. There are few enough for one VM each and one that is replaced.
 	otherPod := func() {
 		app := fmt.Sprintf("%s-%d", name, rnd.IntN(most-1))
@@ -249,6 +269,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	badStarts := false
 	pve.startExit = func(vmid int) string {
 		delete(hung, vmid)
+		if !k3s {
+			delete(apart, pve.vms[vmid])
+		}
 		if badStarts && rnd.IntN(2) == 0 {
 			pve.vms[vmid].running = false
 			note("start %d fails", vmid)
@@ -269,6 +292,11 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	pass := func() {
 		if scaling && !gone {
 			pods.tick()
+			if options {
+				joinHosts(t, name, func(vm string) bool { // over SSH, whatever the kubelet does
+					return pods.running(vm) || isHung(vm)
+				}, now)
+			}
 		}
 		err := reconcileOnce(t, r, name)
 		if err != nil {
@@ -299,8 +327,27 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		})
 	}
 
+	deleteNode := func() {
+		nodes := pods.nodes()
+		if len(nodes) == 0 {
+			return
+		}
+		node := nodes[rnd.IntN(len(nodes))].Name
+		locked(func() {
+			for _, v := range ours() {
+				if v.cfg["name"] == node {
+					note("the node of VM %d is deleted", v.vmid)
+					apart[v] = true
+				}
+			}
+		})
+		if isApart(node) {
+			pods.forget(node)
+		}
+	}
+
 	for range 60 {
-		switch rnd.IntN(map[bool]int{false: 18, true: 20}[options]) {
+		switch rnd.IntN(map[bool]int{false: 18, true: 22}[options]) {
 		case 0:
 			if scaling {
 				otherPod()
@@ -391,6 +438,10 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 					}
 				})
 			}
+		case 20, 21:
+			if scaling {
+				deleteNode()
+			}
 		}
 		if rnd.IntN(3) > 0 {
 			pve.completeClones()
@@ -410,6 +461,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	})
 	if spec.Repair == nil {
 		clear(hung)
+		clear(apart)
 	}
 	note("calm")
 	for range 30 { // finds them all
@@ -426,7 +478,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		}
 		st := getNodePool(t, name).Status
 		if scaling {
-			if what := pods.wrong(st.VMs); what != "" {
+			// Without repair, a VM whose node was deleted stays, but the pods get another one.
+			used := slices.DeleteFunc(slices.Clone(st.VMs), func(e v1alpha1.VMStatus) bool { return spec.Repair == nil && isApart(e.Name) })
+			if what := pods.wrong(used); what != "" {
 				fatal("%s", what)
 			}
 			want = len(st.VMs)
@@ -438,7 +492,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		for i, v := range vms {
 			e := st.VMs[slices.IndexFunc(st.VMs, func(e v1alpha1.VMStatus) bool { return int(e.VMID) == v.vmid })]
 			sized := v.cfg["cores"] == fmt.Sprint(cores) || spec.Scaling != nil && slices.ContainsFunc(spec.Scaling.Sizes, func(s v1alpha1.VMSize) bool { return v.cfg["cores"] == fmt.Sprint(s.Cores) })
-			if e.Phase != v1alpha1.VMPhaseReady || len(e.Outdated) > 0 || !v.running || !sized || v.cfg["name"] != e.Name || strings.Contains(e.Name, "vm") {
+			if e.Phase != v1alpha1.VMPhaseReady || len(e.Outdated) > 0 || !v.running || !sized || v.cfg["name"] != e.Name || strings.HasPrefix(e.Name, "vm") {
 				fatal("VM %d is %+v, with %v", i, e, v.cfg)
 			}
 		}
@@ -447,6 +501,11 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		}
 	}
 	settle(int(*getNodePool(t, name).Spec.Replicas))
+	if options && scaling {
+		deleteNode()
+		settle(0)
+		clear(apart)
+	}
 	note("nothing is needed any more")
 	change(func(np *v1alpha1.VMNodePool) { np.Spec.Replicas = ptr(int32(0)) })
 	for app := range pods.cpu {
@@ -460,4 +519,29 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	}
 	gone = true
 	pass()
+}
+
+// joinHosts records in the HostConfig that it has joined the VMs that run, as its Jobs would.
+func joinHosts(t *testing.T, name string, running func(string) bool, now time.Time) {
+	t.Helper()
+	hc := getHostConfig(t, name)
+	before := len(hc.Status.Hosts)
+	changed := false
+	var hosts []v1alpha1.HostStatus
+	for _, e := range getNodePool(t, name).Status.VMs {
+		i := slices.IndexFunc(hc.Status.Hosts, func(h v1alpha1.HostStatus) bool { return h.Name == e.Name })
+		if i >= 0 && !hc.Status.Hosts[i].LastRunTime.Before(e.CreatedAt) {
+			hosts = append(hosts, hc.Status.Hosts[i])
+		} else if e.Phase == v1alpha1.VMPhaseReady && running(e.Name) {
+			hosts = append(hosts, v1alpha1.HostStatus{Name: e.Name, Address: e.Addresses[0], State: v1alpha1.HostConfigured, LastRunTime: ptr(metav1.NewTime(now))})
+			changed = true
+		}
+	}
+	if !changed && len(hosts) == before {
+		return
+	}
+	hc.Status.Hosts = hosts
+	if err := k8sClient.Status().Update(context.Background(), hc); err != nil {
+		t.Fatal(err)
+	}
 }
