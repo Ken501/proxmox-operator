@@ -93,7 +93,14 @@ configured once its keys are known, normally right after it is `Ready`.
 
 - When the keys can't be known, `hostKeysMessage` says why, and any key is accepted from that VM.
   On Proxmox VE 9 this needs the permission `VM.GuestAgent.FileRead`; on 8, the one for reading
-  addresses is enough. Rocky Linux, AlmaLinux and Fedora don't let the guest agent read the keys.
+  addresses is enough. A VM that doesn't
+  tell its key is waited for up to `vmReadyTimeout` (30 minutes by default) first,
+  but only once: not again after a restart.
+- Rocky Linux, AlmaLinux and Fedora don't let the guest agent read files. There, the VM tells its
+  key itself at each start: cloud-init runs a small script that mounts an empty, read-only file
+  system of 1 MiB below `/run/pvekit`, with the public key as the directory's name, and the agent
+  lists it with the VM's other mounts. Only root in the VM can do that. VMs made before the operator
+  could do this don't have the script; replace them to get it.
 - The keys are read again after the VM was powered off. If a playbook replaces a VM's host keys,
   shut the VM down: the operator starts it again and learns the new ones.
 - A machine that answers with another key is refused, and nothing is configured on it. Its message in

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
+	"github.com/Ken501/proxmox-operator/internal/cloudinit"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
 )
 
@@ -51,9 +52,6 @@ func (p *pass) learnHostKeys(ctx context.Context, e *v1alpha1.VMStatus, node str
 	switch {
 	case proxmox.IsForbidden(err):
 		e.HostKeysMessage = fmt.Sprintf("the API token can't read files through the QEMU guest agent (%v): grant VM.GuestAgent.FileRead (Proxmox VE 9) on the operator's pool", err)
-	case strings.Contains(err.Error(), "has been disabled"), strings.Contains(err.Error(), "has not been found"),
-		strings.Contains(err.Error(), "Permission denied"): // SELinux, for example on Fedora; asking again won't change it
-		e.HostKeysMessage = fmt.Sprintf("the VM's QEMU guest agent may not read files: %v", err)
 	default:
 		started := createdAt(*e, p.now())
 		if e.StartedAt != nil {
@@ -65,15 +63,24 @@ func (p *pass) learnHostKeys(ctx context.Context, e *v1alpha1.VMStatus, node str
 			return
 		}
 		e.HostKeysMessage = err.Error()
+		if mayNotRead(err) {
+			e.HostKeysMessage = fmt.Sprintf("the VM's QEMU guest agent may not read files (%v), and the VM didn't announce its key", err)
+		}
 	}
 	p.event(ctx, e, normal, "HostKeysUnknown", "HostConfigs accept any SSH host key from VM %s (VMID %d): %s", e.Name, vmid, e.HostKeysMessage)
 }
 
-// hostKeys asks a VM's guest agent for its public host keys.
+// hostKeys asks a VM's guest agent for its public host keys. Where the agent may not read them, the
+// VM announces one itself, see cloudinit.AnnounceHostKey.
 func (p *pass) hostKeys(ctx context.Context, node string, vmid int, instanceID string) ([]string, error) {
 	if _, err := p.Proxmox.GuestFile(ctx, node, vmid, hostKeysMarker(instanceID)); err != nil {
 		if noSuchFile(err) {
 			return nil, errNoHostKeys
+		}
+		if mayNotRead(err) {
+			if key := p.announcedKey(ctx, node, vmid, instanceID); key != "" {
+				return []string{key}, nil
+			}
 		}
 		return nil, err
 	}
@@ -94,6 +101,29 @@ func (p *pass) hostKeys(ctx context.Context, node string, vmid int, instanceID s
 		return nil, errNoHostKeys
 	}
 	return keys, nil
+}
+
+// announcedKey returns the host key that a VM announces, or "".
+func (p *pass) announcedKey(ctx context.Context, node string, vmid int, instanceID string) string {
+	points, err := p.Proxmox.GuestMountPoints(ctx, node, vmid)
+	if err != nil {
+		return ""
+	}
+	for _, point := range points {
+		text := cloudinit.AnnouncedHostKey(instanceID, point)
+		for _, kind := range hostKeyTypes {
+			if key := publicKey(kind + " " + text); key != "" {
+				return key
+			}
+		}
+	}
+	return ""
+}
+
+// mayNotRead reports whether a guest's agent isn't allowed to read files, by its settings or by SELinux.
+func mayNotRead(err error) bool {
+	return strings.Contains(err.Error(), "has been disabled") || strings.Contains(err.Error(), "has not been found") ||
+		strings.Contains(err.Error(), "Permission denied")
 }
 
 func noSuchFile(err error) bool {

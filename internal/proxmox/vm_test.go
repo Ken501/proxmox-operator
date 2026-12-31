@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -238,6 +239,9 @@ func TestGuestAgent(t *testing.T) {
 		if strings.HasSuffix(r.path, "/file-read") {
 			return 200, `{"data":{"content":"ssh-ed25519 AAAA root@vm\n"}}`
 		}
+		if strings.HasSuffix(r.path, "/8001/agent/get-fsinfo") {
+			return 200, `{"data":{"result":[{"name":"loop0","mountpoint":"/run/a","type":"ext4","disk":[]},{"name":"vda1","mountpoint":"/","type":"xfs"}]}}`
+		}
 		return 200, `{"data":{"result":[{"name":"eth0","hardware-address":"bc:24:11:00:00:01","ip-addresses":[{"ip-address":"10.0.0.5","ip-address-type":"ipv4","prefix":24}]}]}}`
 	})
 	ctx := context.Background()
@@ -250,6 +254,9 @@ func TestGuestAgent(t *testing.T) {
 	}
 	if text, err := c.GuestFile(ctx, "pve1", 8001, "/etc/ssh/a key.pub"); err != nil || text != "ssh-ed25519 AAAA root@vm\n" {
 		t.Errorf("GuestFile = %q, %v", text, err)
+	}
+	if points, err := c.GuestMountPoints(ctx, "pve1", 8001); err != nil || !slices.Equal(points, []string{"/run/a", "/"}) {
+		t.Errorf("GuestMountPoints = %q, %v", points, err)
 	}
 	if p := (*reqs)[0].path; p != "/api2/json/nodes/pve1/qemu/8001/agent/network-get-interfaces" {
 		t.Errorf("path = %s", p)

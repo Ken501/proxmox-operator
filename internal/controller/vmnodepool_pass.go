@@ -907,7 +907,8 @@ func (p *pass) checkUp(ctx context.Context, e *v1alpha1.VMStatus, node string, v
 			if !restarted && e.CreatedAt != nil {
 				vmReadySeconds.WithLabelValues(p.nodePool.Name).Observe(p.now().Sub(e.CreatedAt.Time).Seconds())
 			}
-			e.HostKeys, e.HostKeysMessage = nil, "" // they may have changed since it was up
+			// They may have changed since it was up. Keys that were unknown aren't waited for again.
+			e.HostKeys = nil
 		}
 		e.Phase = v1alpha1.VMPhaseReady
 		e.Message = ""
@@ -1032,6 +1033,7 @@ func (p *pass) uploadISO(ctx context.Context, e *v1alpha1.VMStatus, node string,
 		User:              p.cic.Spec.User,
 		SSHAuthorizedKeys: p.cic.Spec.SSHAuthorizedKeys,
 		UserData:          p.cic.Spec.UserData,
+		WriteFiles:        []cloudinit.File{cloudinit.AnnounceHostKey(e.Name)},
 	}
 	if ptrValue(p.cic.Spec.InstallGuestAgent) {
 		// Started before the user's commands, so the VM reports its address early.
