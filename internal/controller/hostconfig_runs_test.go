@@ -195,3 +195,33 @@ func TestHostConfigRunsWithOldCRD(t *testing.T) {
 		t.Errorf("run = %+v, %d Jobs; want one for h2", got.Status.CurrentRun, jobs(t, "runs-crd"))
 	}
 }
+
+// A host that is taken out and put back while its run goes on waits for that run, and then gets
+// one of its own: it may be another machine.
+func TestHostConfigRunsHostComesBack(t *testing.T) {
+	r := hostConfigReconciler()
+	const name = "runs-back"
+	startHostConfig(t, r, name, nil)
+	set := func(hosts ...v1alpha1.Host) {
+		hc := getHostConfig(t, name)
+		hc.Spec.Hosts = hosts
+		update(t, hc)
+	}
+	other := v1alpha1.Host{Name: "h2", Address: "192.0.2.2"}
+	set(other)
+	wantRuns(t, runHostConfig(t, r, name), "1:h1", "2:h2")
+	set(other, v1alpha1.Host{Name: "h1", Address: "192.0.2.9"})
+	for range 2 {
+		hc := runHostConfig(t, r, name)
+		wantRuns(t, hc, "1:h1", "2:h2")
+		if h := hc.Status.Hosts[1]; h.State != v1alpha1.HostPending || h.Message == "" {
+			t.Fatalf("h1 = %s %q, want it to wait and say why", h.State, h.Message)
+		}
+	}
+	finishJob(t, "hostconfig-"+name+"-1", "h1 ok\n", true)
+	hc := runHostConfig(t, r, name)
+	wantRuns(t, hc, "2:h2", "3:h1")
+	if h := hc.Status.Hosts[1]; h.State != v1alpha1.HostRunning || h.Address != "192.0.2.9" || h.LastRunTime != nil {
+		t.Fatalf("h1 = %+v, want a run of its own at its new address", h)
+	}
+}
