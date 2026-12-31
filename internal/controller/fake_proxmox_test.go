@@ -76,11 +76,13 @@ type fakeProxmox struct {
 	instantClone bool
 	calls        []string
 	nextTask     int
+	ran          map[int]bool // VMIDs of VMs that ran
 }
 
 type fakeVM struct {
 	nameless int // how often it is still listed without its name
 	unlisted int // how often it is still listed as a VM instead of a template
+	mistaken int // how often it is still listed as running, like the VM that had its VMID before
 	vmid     int
 	node     string
 	pool     string
@@ -222,6 +224,10 @@ func (f *fakeProxmox) Resources(_ context.Context, typ proxmox.ResourceType) ([]
 			}
 			status := "stopped"
 			if v.running && !f.oldList {
+				status = "running"
+			}
+			if v.mistaken > 0 {
+				v.mistaken--
 				status = "running"
 			}
 			tpl := proxmox.Int(0)
@@ -396,6 +402,10 @@ func (f *fakeProxmox) CloneVM(_ context.Context, node string, vmid int, opts pro
 	upid := f.task("qmclone", node)
 	f.tasks[upid] = proxmox.TaskStatus{Status: "running"}
 	f.vms[opts.NewID] = &fakeVM{vmid: opts.NewID, node: target, clonePool: opts.Pool, cloneTask: upid, cfg: cfg}
+	if f.ran[opts.NewID] {
+		f.vms[opts.NewID].mistaken = 3
+		delete(f.ran, opts.NewID)
+	}
 	if f.instantClone {
 		f.finishClone(f.vms[opts.NewID])
 	}
@@ -471,6 +481,10 @@ func (f *fakeProxmox) power(node string, vmid int, on bool) (string, error) {
 		return "", err
 	}
 	v.running = on
+	if f.ran == nil {
+		f.ran = map[int]bool{}
+	}
+	f.ran[vmid] = true
 	upid := f.task("qmstart", node)
 	if on && f.gpus(node) > 0 && f.gpus(node) > f.mappings[0].DevicesOn(node) {
 		v.running = false
