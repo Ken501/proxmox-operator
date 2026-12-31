@@ -61,7 +61,7 @@ in 4 groups side by side, each with an API server of its own; `TEST_GROUPS=8 mak
 (`fakeProxmox` in `internal/controller/fake_proxmox_test.go`); the client itself is tested
 against an `httptest` server.
 
-`TestChaos`, `TestChaosScaling`, `TestChaosPools`, `TestChaosTemplate`, `TestChaosHosts`, `TestChaosJoin` and `TestChaosClones` do random things to node pools,
+`TestChaos`, `TestChaosScaling`, `TestChaosPools`, `TestChaosTemplate`, `TestChaosHosts`, `TestChaosJoin`, `TestChaosJoinScaling` and `TestChaosClones` do random things to node pools,
 a VMTemplate or a HostConfig and its simulated Proxmox or Jobs, such as failing calls, offline nodes, restarts and
 VMs deleted by hand, and then check that everything is as the spec says and nothing is left. A few sequences run each
 time. After a change to how VMs are created or deleted, run more of them, for example `CHAOS_SEEDS=100-300 go test

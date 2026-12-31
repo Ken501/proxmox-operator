@@ -23,12 +23,23 @@ import (
 // TestChaosJoin does random things to a node pool and the HostConfig that joins its VMs, while both
 // Proxmox and the API server fail now and then. Both cordon and drain the same nodes. In the end
 // every VM is a node with the right configuration that pods can go to, and nothing is left.
-func TestChaosJoin(t *testing.T) { chaosSeeds(t, 2, chaosJoin) }
+func TestChaosJoin(t *testing.T) {
+	chaosSeeds(t, 2, func(t *testing.T, seed uint64) { chaosJoin(t, seed, false) })
+}
 
-func chaosJoin(t *testing.T, seed uint64) {
+// TestChaosJoinScaling does the same with a node pool that scales with the pods. In the end every pod
+// must run, and every VM be needed.
+func TestChaosJoinScaling(t *testing.T) {
+	chaosSeeds(t, 2, func(t *testing.T, seed uint64) { chaosJoin(t, seed, true) })
+}
+
+func chaosJoin(t *testing.T, seed uint64, scaling bool) {
 	ctx := context.Background()
 	rnd := rand.New(rand.NewPCG(seed, 5))
 	name := fmt.Sprintf("chaosjoin-%d", seed)
+	if scaling {
+		name = fmt.Sprintf("chaosjoinpods-%d", seed)
+	}
 	createClusterInfo(t)
 	pve := newFakeProxmox()
 	now := time.Now()
@@ -36,6 +47,15 @@ func chaosJoin(t *testing.T, seed uint64) {
 	np := validVMNodePool(name, readyConfig(t, pve, name+"-config", nil).Name)
 	np.Spec.Replicas = ptr(int32(2))
 	np.Spec.Disruption = v1alpha1.Disruption{Outdated: v1alpha1.OutdatedReplace}
+	if scaling {
+		np.Spec.Replicas = ptr(int32(0))
+		np.Spec.Limits = &v1alpha1.Limits{MaxVMs: ptr(int32(4))}
+		np.Spec.Scaling = &v1alpha1.Scaling{PendingPods: true}
+		np.Spec.Disruption.ConsolidateAfter = "2m"
+		if seed%4 < 2 {
+			np.Spec.Disruption.ConsolidationPolicy = v1alpha1.WhenEmptyOrUnderutilized
+		}
+	}
 	create(t, np)
 	play := func(n int) []v1alpha1.Playbook {
 		return []v1alpha1.Playbook{{Inline: fmt.Sprintf("- hosts: all\n  tasks: [] # config-%d\n", n)}}
@@ -101,6 +121,7 @@ func chaosJoin(t *testing.T, seed uint64) {
 		pools, hosts = newNodePoolReconciler(pve), hostConfigReconciler()
 		pools.Client, pools.Reader, hosts.Client, hosts.Reader = flaky, flaky, flaky, flaky
 		pools.Now, hosts.Now = func() time.Time { return now }, func() time.Time { return now }
+		pools.ScaleForPods = scaling
 		pools.DrainTimeout, hosts.DrainTimeout, hosts.PodName = 10*time.Minute, 10*time.Minute, "operator-0"
 	}
 	restart()
@@ -141,6 +162,19 @@ func chaosJoin(t *testing.T, seed uint64) {
 	active := map[types.UID]run{}
 	has := map[string]string{} // VM → its configuration
 	badRuns, finished := false, 0
+	pods := &chaosPods{t: t, pool: name, now: func() time.Time { return now }, cpu: map[string]string{}, note: note, cordoned: map[string]bool{}, running: running,
+		joined: func(vm string) bool { return has[vm] != "" }}
+	otherPod := func() {
+		app := fmt.Sprintf("%s-%d", name, rnd.IntN(3))
+		if pods.cpu[app] != "" {
+			note("pod %s goes", app)
+			pods.remove(app)
+			return
+		}
+		cpu := []string{"500m", "1", "1500m"}[rnd.IntN(3)]
+		note("pod %s needs %s CPUs", app, cpu)
+		pods.add(app, cpu)
+	}
 	ofRun := client.MatchingLabels{hostConfigLabel: name}
 	tick := func() {
 		hc := getHostConfig(t, name)
@@ -188,6 +222,9 @@ func chaosJoin(t *testing.T, seed uint64) {
 				}
 				has[h] = r.text
 				fmt.Fprintln(&out, h, "ok")
+				if scaling {
+					continue // pods.tick lets it join
+				}
 				node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: h, Labels: map[string]string{nodePoolLabel: name}}}
 				if k8sClient.Get(ctx, client.ObjectKeyFromObject(node), node) != nil {
 					create(t, node)
@@ -197,6 +234,10 @@ func chaosJoin(t *testing.T, seed uint64) {
 			finishJob(t, j.Name, out.String(), ok)
 			finished++
 			delete(active, j.UID)
+		}
+		if scaling {
+			pods.tick()
+			return
 		}
 		for _, n := range nodes() {
 			if up := running(n.Name); up != isNodeReady(&n) {
@@ -273,6 +314,10 @@ func chaosJoin(t *testing.T, seed uint64) {
 	for range 60 {
 		switch rnd.IntN(16) {
 		case 0, 1:
+			if scaling {
+				otherPod()
+				break
+			}
 			n := int32(rnd.IntN(4))
 			note("scale to %d", n)
 			change(func(np *v1alpha1.VMNodePool) { np.Spec.Replicas = &n })
@@ -340,6 +385,12 @@ func chaosJoin(t *testing.T, seed uint64) {
 	wrong := func() string {
 		np, hc := getNodePool(t, name), getHostConfig(t, name)
 		vms, want := ours(), int(*np.Spec.Replicas)
+		if scaling {
+			if what := pods.wrong(np.Status.VMs); what != "" {
+				return what
+			}
+			want = len(np.Status.VMs)
+		}
 		if len(np.Status.VMs) != want || len(vms) != want {
 			return fmt.Sprintf("%d VMs in the status and %d in Proxmox, want %d", len(np.Status.VMs), len(vms), want)
 		}
@@ -397,6 +448,9 @@ func chaosJoin(t *testing.T, seed uint64) {
 	settle()
 	before := finished
 	for range 20 {
+		if scaling {
+			break // it may still find that one VM less is enough
+		}
 		pass()
 	}
 	if finished != before {
@@ -404,6 +458,9 @@ func chaosJoin(t *testing.T, seed uint64) {
 	}
 	note("nothing is needed any more")
 	change(func(np *v1alpha1.VMNodePool) { np.Spec.Replicas = ptr(int32(0)) })
+	for app := range pods.cpu {
+		pods.remove(app)
+	}
 	settle()
 	must(k8sClient.Delete(ctx, getHostConfig(t, name)))
 	must(k8sClient.Delete(ctx, ptr(getNodePool(t, name))))
