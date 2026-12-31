@@ -833,6 +833,10 @@ Pending pods also go to the next pool that fits when the VMs of the first one do
   newer VM of the pool has one. This lasts until it joins or is deleted. Its HostConfig says what is wrong. On
   storage so slow that VMs need longer, raise `vmReadyTimeout`.
 
+When somebody deletes the Kubernetes node of a VM that had joined, for example with `kubectl delete node`, pending pods get
+another VM after five minutes. The kubelet doesn't register again by itself: restart the VM to use it again, or
+[replace it](#replacing-one-vm).
+
 `ScalingForPendingPods` then has the reason `VMsFail` and says what happened. Pods that fit no other pool stay,
 and the operator keeps trying to create VMs for them, at most every 10 minutes.
 
