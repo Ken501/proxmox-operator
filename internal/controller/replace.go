@@ -228,10 +228,14 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 		if len(why) == len(may) { // a new VM would only stand idle
 			return waiting("%d VM(s) to replace stay for now: %s", outdated, list(append(why, stay...), "; "))
 		}
+		p.extraFor = p.nextToGo(ctx, may)
 		np.Status.ExtraVMs = 1 // withoutExtra takes it back when limits or room don't allow it
 		return working("%d VM(s) to replace left; creating a new one", outdated)
 	}
 	if len(active) < wanted(np) {
+		if moving == nil {
+			p.extraFor = p.nextToGo(ctx, may)
+		}
 		return working("%d VM(s) to replace left; creating a new one", outdated)
 	}
 	if msg := p.notUp(vms, active, nodeOf, len(nodes.Items) > 0); msg != "" {
@@ -419,10 +423,23 @@ func (p *pass) freesName() bool {
 	})
 }
 
-// extraSize is the size of the VM that takes the place of an outdated one: that of the oldest,
-// if the pool still has VMs of this size.
+// nextToGo returns the first of the VMs whose pods may leave, nil when there is none.
+func (p *pass) nextToGo(ctx context.Context, may []old) *v1alpha1.VMStatus {
+	for _, o := range may {
+		if _, err := p.podsToMove(ctx, o); err == nil {
+			return o.vm
+		}
+	}
+	return nil
+}
+
+// extraSize is the size of the VM that takes the place of an outdated one, if the pool still has
+// VMs of this size: that of the one that goes next, or of the oldest when that isn't known.
 func (p *pass) extraSize() vmSize {
-	var oldest *v1alpha1.VMStatus
+	oldest := p.extraFor
+	if oldest != nil {
+		return p.stillOffered(oldest)
+	}
 	for _, i := range activeVMs(p.nodePool.Status.VMs) {
 		e := &p.nodePool.Status.VMs[i]
 		if mustGo(p.nodePool, e) && (oldest == nil || createdAt(*e, p.now()).Before(createdAt(*oldest, p.now()))) {
@@ -430,9 +447,15 @@ func (p *pass) extraSize() vmSize {
 		}
 	}
 	if oldest != nil {
-		if size := sizeOf(p.nodePool, oldest); slices.Contains(sizesOf(p.nodePool), size) {
-			return size
-		}
+		return p.stillOffered(oldest)
+	}
+	return poolSize(p.nodePool)
+}
+
+// stillOffered returns a VM's size, or the pool's own when it no longer has that one.
+func (p *pass) stillOffered(e *v1alpha1.VMStatus) vmSize {
+	if size := sizeOf(p.nodePool, e); slices.Contains(sizesOf(p.nodePool), size) {
+		return size
 	}
 	return poolSize(p.nodePool)
 }

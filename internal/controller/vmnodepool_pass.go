@@ -61,22 +61,23 @@ type pass struct {
 	// key is what the hashes of new VMs are made with; nil when it can't be used.
 	key []byte
 
-	busy     bool          // something is in flight: check again soon
-	waited   time.Duration // for tasks, see taskWait
-	limit    string        // why the pool can't grow
-	roomless string        // why no Proxmox node could take a VM that is missing
-	tryPods  []*corev1.Pod // pods that VMs are added for in this pass
-	tryAgain bool          // the VMs added for them earlier have all arrived
-	stuck    []string      // VMs that should have joined long ago
-	lacking  []string      // VMs whose node should have offered something long ago, and what
-	outside  []*candidate  // the pools that pods go to because this one is out of room
-	retryAt  time.Time     // when VMs may be created again after a failure; zero when not waiting
-	recheck  time.Duration // when to look at pods again; zero when there is no need
-	podsRead bool          // the pending pods are known
-	settling bool          // a pod has just begun to wait
-	waiting  bool          // pods wait for a VM of this node pool
-	failures []string      // VMs that failed in this pass
-	errs     []error       // errors that should be retried with backoff
+	busy     bool               // something is in flight: check again soon
+	waited   time.Duration      // for tasks, see taskWait
+	limit    string             // why the pool can't grow
+	roomless string             // why no Proxmox node could take a VM that is missing
+	tryPods  []*corev1.Pod      // pods that VMs are added for in this pass
+	tryAgain bool               // the VMs added for them earlier have all arrived
+	stuck    []string           // VMs that should have joined long ago
+	extraFor *v1alpha1.VMStatus // the outdated VM that one more VM is created for, when known
+	lacking  []string           // VMs whose node should have offered something long ago, and what
+	outside  []*candidate       // the pools that pods go to because this one is out of room
+	retryAt  time.Time          // when VMs may be created again after a failure; zero when not waiting
+	recheck  time.Duration      // when to look at pods again; zero when there is no need
+	podsRead bool               // the pending pods are known
+	settling bool               // a pod has just begun to wait
+	waiting  bool               // pods wait for a VM of this node pool
+	failures []string           // VMs that failed in this pass
+	errs     []error            // errors that should be retried with backoff
 }
 
 // unanswering is the status a pass gives a node that is online but doesn't answer.
