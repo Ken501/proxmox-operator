@@ -39,6 +39,8 @@ cleanup() {
     k -n $NS logs deploy/proxmox-operator --tail=50 || true
     k -n $NS logs -l pvekit.dev/hostconfig --tail=200 --prefix || true
     docker exec $HOST journalctl -u kubelet --no-pager -n 40 || true
+    docker top $HOST || true
+    docker exec $HOST sh -c 'tail -n 30 /var/log/dnf5.log /var/log/dnf.log /var/log/apt/term.log /var/log/zypper.log 2>/dev/null' || true
   fi
   if [ -z "${KEEP:-}" ]; then
     docker rm -fv $HOST >/dev/null 2>&1 || true
