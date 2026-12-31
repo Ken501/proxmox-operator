@@ -69,6 +69,7 @@ Read the VMNodePool's `Ready` condition and events.
 | `NodeNotFound` | a name in `placement.nodes` is wrong |
 | a VM is `Creating` with `waiting for ... to see the disk` | another Proxmox node wrote the disks, and the shared storage doesn't show them yet. It goes on by itself, after two minutes at the latest |
 | `CreateFailed` event | the clone failed. The message is Proxmox's: often a full storage, or a missing `SDN.Use` on the VLAN |
+| `CreateFailed` event with `couldn't be set up on ... and makes way for another` | the clone worked, but not what follows, such as growing the disk. The end of the message says why, often a full storage. The operator tries again with a new VM |
 | `CreateFailed` event with `disk image ... already exists` | an old VM left a disk behind. The operator goes on with another VMID. To free the old one, check that no VM or backup uses the disk, and delete it from the storage |
 
 ## Pods stay Pending and no VM is added
