@@ -464,7 +464,7 @@ Where to find each value, and whether you can use it in a name:
 | CloudInitConfig | `{config}` | label `pvekit.dev/cloudinitconfig` | | when the pool gets another one |
 | cores | `{cpu}` | label `pvekit.dev/cpu` | | when changed in Proxmox |
 | memory in MiB | `{memory}` | label `pvekit.dev/memory` | | when changed in Proxmox |
-| IP addresses | `{ip}`, the first one | `status.addresses` | `addresses` | with DHCP |
+| IP addresses | `{ip}`, the first one | `status.addresses` | `addresses` | with DHCP, or [from a range](cloudinitconfig.md#static-addresses) |
 | role | | label `node-role.kubernetes.io/<role>` | | with `kubernetes.role` |
 | template | | annotation `pvekit.dev/template` | | no |
 | configuration hash | | annotation `pvekit.dev/config-hash` | | no |

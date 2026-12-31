@@ -803,6 +803,11 @@ spec:
                       items:
                         type: string
                       type: array
+                    assignedAddress:
+                      description: |-
+                        AssignedAddress is the static address that the operator chose for the VM, from the range in
+                        its CloudInitConfig. It's free again when the VM is gone.
+                      type: string
                     cores:
                       description: |-
                         Cores is how many CPU cores the VM has in Proxmox, once it is configured. VMs keep their

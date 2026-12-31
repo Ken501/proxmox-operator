@@ -86,7 +86,7 @@ storage (NFS, CephFS) for the ISOs if you migrate VMs.
 ### `network`
 
 The VM's first network interface, `net0`. It replaces the template's `net0`, with a
-new MAC address, and gets its address from your DHCP server. The operator reads the address from the QEMU
+new MAC address, and gets its address from your DHCP server, or [from a range](#static-addresses). The operator reads the address from the QEMU
 guest agent, and follows it when it changes. Keep the DHCP range apart from every static address, such as
 those of the control plane and of `LoadBalancer` Services. The operator can
 [notice when that went wrong](vmnodepool.md#addresses-that-are-taken).
@@ -96,6 +96,45 @@ those of the control plane and of `LoadBalancer` Services. The operator can
 | `bridge` | `vmbr0` | Proxmox bridge |
 | `vlan` | none (untagged) | VLAN tag, 1–4094 |
 | `model` | `virtio` | NIC model: `virtio`, `e1000`, `e1000e`, `rtl8139` or `vmxnet3` |
+| `ipv4` | none (DHCP) | [static addresses](#static-addresses) |
+
+#### Static addresses
+
+With `ipv4`, each VM gets an address from a range that you choose, and needs no DHCP server. That also helps when
+a firewall must know the workers' addresses, or when many short-lived VMs use up the leases of a DHCP server:
+
+```yaml
+spec:
+  network:
+    bridge: vmbr0
+    ipv4:
+      addresses: ["192.0.2.100-192.0.2.150"]   # single addresses and ranges
+      prefix: 24
+      gateway: 192.0.2.1
+      nameservers: ["192.0.2.53"]
+```
+
+The operator takes the first address that is free, and writes it to `assignedAddress` in the VMNodePool's `status.vms`
+and to the VM's description in Proxmox. When the VM is gone, another can get it. To know what is free, the operator
+looks at:
+
+- the VMs of all VMNodePools, so several CloudInitConfigs can have the same range;
+- the addresses of the cluster's nodes, and with the Helm value `checkAddresses: true` those of `LoadBalancer`
+  Services;
+- VMs in its Proxmox pool that no VMNodePool lists, for example after a restore. If one of them can't be read because
+  its Proxmox node is offline, no VM gets an address until it can.
+
+It can't see other machines, so **keep the range free of everything else**: leave it out of the DHCP range, and don't
+put the control plane's virtual address in it. Two Kubernetes clusters shouldn't share one.
+
+- **How many:** at least as many as the VMNodePools' VMs, and one more for each pool, since a VM that is replaced
+  goes after the new one has come. When none is free, the VMNodePool's `Ready` condition says so.
+- **Changes** are for new VMs. More or fewer `addresses` replace no VMs. Another `prefix`, `gateway` or
+  `nameservers` makes the existing VMs [outdated](vmnodepool.md#replacing-them).
+- **In the VM**, cloud-init sets the address up at the first boot, and calls the interface `eth0`. It needs an image
+  that leaves its network to cloud-init, as cloud images do. Tested with Ubuntu 24.04, Debian 13, Rocky Linux 9 and
+  10, Fedora 45 and openSUSE Leap 16.1.
+- A VMTemplate with [`prepare`](vmtemplate.md) still needs DHCP while it is built.
 
 ### `user` and `sshAuthorizedKeys`
 

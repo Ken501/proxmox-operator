@@ -502,6 +502,11 @@ type VMStatus struct {
 	// +optional
 	Addresses []string `json:"addresses,omitempty"`
 
+	// AssignedAddress is the static address that the operator chose for the VM, from the range in
+	// its CloudInitConfig. It's free again when the VM is gone.
+	// +optional
+	AssignedAddress string `json:"assignedAddress,omitempty"`
+
 	// TakenAddress is an address that the VM got although the cluster already used it. The VM is
 	// kept off, and replaced later.
 	// +optional

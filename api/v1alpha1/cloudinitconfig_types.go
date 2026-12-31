@@ -26,10 +26,11 @@ type CloudInitConfigSpec struct {
 	ISOStorage string `json:"isoStorage"`
 
 	// Network configures the VM's first network interface, net0, which replaces the
-	// template's (with a new MAC address). The interface gets its address from DHCP.
+	// template's (with a new MAC address). The interface gets its address from DHCP, or
+	// from a range, see IPv4.
 	// +kubebuilder:default={}
 	// +optional
-	Network NetworkSpec `json:"network,omitempty"`
+	Network VMNetworkSpec `json:"network,omitempty"`
 
 	// User is the name of the default user cloud-init creates. When unset, the
 	// image's default user is kept (for example `ubuntu` on Ubuntu cloud images).
@@ -104,6 +105,43 @@ type NetworkSpec struct {
 	// +kubebuilder:validation:Enum=virtio;e1000;e1000e;rtl8139;vmxnet3
 	// +optional
 	Model string `json:"model,omitempty"`
+}
+
+// VMNetworkSpec configures the first network interface of a VMNodePool's VMs.
+type VMNetworkSpec struct {
+	NetworkSpec `json:",inline"`
+
+	// IPv4, when set, gives each VM a static address from a range, instead of one from DHCP.
+	// +optional
+	IPv4 *IPv4Spec `json:"ipv4,omitempty"`
+}
+
+// IPv4Spec is a range of static addresses and what goes with them.
+type IPv4Spec struct {
+	// Addresses are the addresses that VMs get: single ones, and ranges such as
+	// `192.0.2.100-192.0.2.150`. Nothing else may use them. CloudInitConfigs may share them.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:Pattern=`^[0-9]+(\.[0-9]+){3}(-[0-9]+(\.[0-9]+){3})?$`
+	// +listType=atomic
+	Addresses []string `json:"addresses"`
+
+	// Prefix is the length of the network's prefix, for example 24.
+	// +kubebuilder:validation:Minimum=8
+	// +kubebuilder:validation:Maximum=30
+	Prefix int32 `json:"prefix"`
+
+	// Gateway is the address of the network's router. VMs never get it.
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+){3}$`
+	Gateway string `json:"gateway"`
+
+	// Nameservers are the DNS servers of the VMs. Without any, VMs can't resolve names,
+	// unless the image or UserData configures them.
+	// +kubebuilder:validation:MaxItems=3
+	// +kubebuilder:validation:items:Pattern=`^[0-9]+(\.[0-9]+){3}$`
+	// +listType=atomic
+	// +optional
+	Nameservers []string `json:"nameservers,omitempty"`
 }
 
 // KubernetesJoin configures how VMs join the cluster the operator runs in.

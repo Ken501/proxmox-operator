@@ -44,12 +44,12 @@ See the [prerequisites](getting-started/installation.md#prerequisites).
 Yes. It leaves machines alone that it didn't create and that no HostConfig lists.
 
 **How do I know which address a VM will get?**
-You don't need to. The DHCP server picks it, and the operator reads it from the VM. See
+You don't need to. The DHCP server picks it, or the operator does [from a range](concepts/cloudinitconfig.md#static-addresses), and the operator reads it from the VM. See
 [`network`](concepts/cloudinitconfig.md#network).
 
 **Can VMs have static addresses?**
-Not through the operator: VMs use DHCP. Reservations in your DHCP server need the VM's MAC
-address, which is new for every VM.
+Yes, from a range: see [static addresses](concepts/cloudinitconfig.md#static-addresses). Reservations in a DHCP server
+don't work, since they need the VM's MAC address, which is new for every VM.
 
 **Can VMs in one VMNodePool have different sizes?**
 No. Create one VMNodePool per size; they can share a CloudInitConfig.
