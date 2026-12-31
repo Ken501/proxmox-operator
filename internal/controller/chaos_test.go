@@ -113,6 +113,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	restart := func() *VMNodePoolReconciler {
 		r := newNodePoolReconciler(pve)
 		r.Client, r.Reader = flaky, flaky
+		r.Recorder = nil // the fake one blocks after 100 events, and nobody reads them
 		r.Now, r.DrainTimeout, r.ScaleForPods = func() time.Time { return now }, 10*time.Minute, scaling
 		return r
 	}
@@ -174,12 +175,12 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	hung := map[int]bool{}
 	// firstName is the name that a VM was created with, which its ISO keeps.
 	firstName := func(v *fakeVM) string { return cmp.Or(nameFromISO(v.cfg["ide2"]), v.cfg["name"]) }
-	// apart are the first names of VMs whose node was deleted, and whose kubelet registers again when
-	// it is started.
-	apart := map[string]bool{}
+	// apart are VMs whose node was deleted, and whose kubelet registers again when it is started. Later
+	// VMs can have the same VMID and name.
+	apart := map[*fakeVM]bool{}
 	isApart := func(vm string) (is bool) {
 		locked(func() {
-			is = slices.ContainsFunc(ours(), func(v *fakeVM) bool { return apart[firstName(v)] && v.cfg["name"] == vm })
+			is = slices.ContainsFunc(ours(), func(v *fakeVM) bool { return apart[v] && v.cfg["name"] == vm })
 		})
 		return is
 	}
@@ -269,7 +270,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	pve.startExit = func(vmid int) string {
 		delete(hung, vmid)
 		if !k3s {
-			delete(apart, firstName(pve.vms[vmid]))
+			delete(apart, pve.vms[vmid])
 		}
 		if badStarts && rnd.IntN(2) == 0 {
 			pve.vms[vmid].running = false
@@ -292,7 +293,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		if scaling && !gone {
 			pods.tick()
 			if options {
-				joinHosts(t, name, pods.running, now)
+				joinHosts(t, name, func(vm string) bool { // over SSH, whatever the kubelet does
+					return pods.running(vm) || isHung(vm)
+				}, now)
 			}
 		}
 		err := reconcileOnce(t, r, name)
@@ -334,7 +337,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			for _, v := range ours() {
 				if v.cfg["name"] == node {
 					note("the node of VM %d is deleted", v.vmid)
-					apart[firstName(v)] = true
+					apart[v] = true
 				}
 			}
 		})
