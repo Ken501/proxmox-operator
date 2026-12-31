@@ -954,7 +954,8 @@ To remove a VM the operator:
    `NotReady`;
 2. shuts the VM down, so that it gives its address back to the DHCP server, and destroys it
    with its disks. A VM that still runs after a minute is powered off;
-3. deletes its ISO and its Node.
+3. deletes its ISO and its Node. If Proxmox can't delete the ISO, the operator tries again for a day, and then its log
+   names the file to delete by hand. After a restart it no longer knows of the file.
 
 Evicting a pod deletes its `emptyDir` data, as `kubectl drain --delete-emptydir-data` does, and
 a pod without a controller, such as a Deployment, isn't created again. Set `drainNodes: false`
