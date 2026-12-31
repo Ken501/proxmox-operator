@@ -39,6 +39,18 @@ func TestConfigHashStaticAddresses(t *testing.T) {
 		}
 		return h
 	}
+	withExtra := func(bridge, address string) string {
+		np, cic := hashInput()
+		cic.Spec.ExtraNetworks = []v1alpha1.ExtraNetworkSpec{extraNetwork(bridge, address)}
+		h := configHash(key, np, poolSize(np), cic)
+		if cic.Spec.ExtraNetworks[0].IPv4.Addresses == nil {
+			t.Error("the CloudInitConfig was changed")
+		}
+		return h
+	}
+	if withExtra("vmbr1", "198.51.100.1") != withExtra("vmbr1", "198.51.100.2") || withExtra("vmbr1", "198.51.100.1") == withExtra("vmbr2", "198.51.100.1") {
+		t.Error("the hash must depend on an extra network, but not on its range")
+	}
 	base := hash("192.0.2.10", "192.0.2.1")
 	if hash("192.0.2.10-192.0.2.20", "192.0.2.1") != base {
 		t.Error("another range gives another hash")

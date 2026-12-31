@@ -32,6 +32,14 @@ type CloudInitConfigSpec struct {
 	// +optional
 	Network VMNetworkSpec `json:"network,omitempty"`
 
+	// ExtraNetworks are more network interfaces, net1 and on, for example for storage. The
+	// default route, the VM's address in the status and its Kubernetes node's stay those of
+	// Network.
+	// +kubebuilder:validation:MaxItems=7
+	// +listType=atomic
+	// +optional
+	ExtraNetworks []ExtraNetworkSpec `json:"extraNetworks,omitempty"`
+
 	// User is the name of the default user cloud-init creates. When unset, the
 	// image's default user is kept (for example `ubuntu` on Ubuntu cloud images).
 	// +kubebuilder:validation:Pattern=`^[a-z_][a-z0-9_-]*$`
@@ -87,6 +95,7 @@ type TemplateSelector struct {
 }
 
 // NetworkSpec configures a VM network interface.
+// +kubebuilder:validation:XValidation:rule="!has(self.mtu) || !has(self.model) || self.model == 'virtio'",message="mtu needs the model virtio"
 type NetworkSpec struct {
 	// Bridge is the Proxmox bridge the interface is attached to.
 	// +kubebuilder:default=vmbr0
@@ -105,6 +114,13 @@ type NetworkSpec struct {
 	// +kubebuilder:validation:Enum=virtio;e1000;e1000e;rtl8139;vmxnet3
 	// +optional
 	Model string `json:"model,omitempty"`
+
+	// MTU is the largest packet that the interface sends, for example 9000 on a storage
+	// network. The bridge must allow it. Unset means 1500, or what DHCP says.
+	// +kubebuilder:validation:Minimum=576
+	// +kubebuilder:validation:Maximum=65520
+	// +optional
+	MTU *int32 `json:"mtu,omitempty"`
 }
 
 // VMNetworkSpec configures the first network interface of a VMNodePool's VMs.
@@ -114,6 +130,30 @@ type VMNetworkSpec struct {
 	// IPv4, when set, gives each VM a static address from a range, instead of one from DHCP.
 	// +optional
 	IPv4 *IPv4Spec `json:"ipv4,omitempty"`
+}
+
+// ExtraNetworkSpec configures another network interface.
+type ExtraNetworkSpec struct {
+	NetworkSpec `json:",inline"`
+
+	// IPv4 has the static addresses of the interface.
+	IPv4 ExtraIPv4Spec `json:"ipv4"`
+}
+
+// ExtraIPv4Spec is a range of static addresses in a network without a router for the VMs.
+type ExtraIPv4Spec struct {
+	// Addresses are the addresses that VMs get: single ones, and ranges such as
+	// `198.51.100.100-198.51.100.150`. Nothing else may use them. CloudInitConfigs may share them.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:Pattern=`^[0-9]+(\.[0-9]+){3}(-[0-9]+(\.[0-9]+){3})?$`
+	// +listType=atomic
+	Addresses []string `json:"addresses"`
+
+	// Prefix is the length of the network's prefix, for example 24.
+	// +kubebuilder:validation:Minimum=8
+	// +kubebuilder:validation:Maximum=30
+	Prefix int32 `json:"prefix"`
 }
 
 // IPv4Spec is a range of static addresses and what goes with them.

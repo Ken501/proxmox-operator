@@ -177,6 +177,14 @@ spec:
                         - rtl8139
                         - vmxnet3
                         type: string
+                      mtu:
+                        description: |-
+                          MTU is the largest packet that the interface sends, for example 9000 on a storage
+                          network. The bridge must allow it. Unset means 1500, or what DHCP says.
+                        format: int32
+                        maximum: 65520
+                        minimum: 576
+                        type: integer
                       vlan:
                         description: VLAN is the VLAN tag of the interface. Unset
                           means untagged.
@@ -185,6 +193,9 @@ spec:
                         minimum: 1
                         type: integer
                     type: object
+                    x-kubernetes-validations:
+                    - message: mtu needs the model virtio
+                      rule: '!has(self.mtu) || !has(self.model) || self.model == ''virtio'''
                   timeout:
                     default: 30m
                     description: Timeout is how long it may take, from the VM's start.

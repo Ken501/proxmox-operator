@@ -27,7 +27,7 @@ func TestParseIPv4Spec(t *testing.T) {
 		err    string
 	}{
 		"fine":              {func(*v1alpha1.IPv4Spec) {}, ""},
-		"other network":     {func(s *v1alpha1.IPv4Spec) { s.Addresses = []string{"203.0.112.5"} }, "isn't within 203.0.113.0/24"},
+		"other network":     {func(s *v1alpha1.IPv4Spec) { s.Addresses = []string{"203.0.112.5"} }, "isn't within the network 203.0.113.0/24"},
 		"runs out of it":    {func(s *v1alpha1.IPv4Spec) { s.Addresses = []string{"203.0.113.250-203.0.114.3"} }, "isn't within"},
 		"backwards":         {func(s *v1alpha1.IPv4Spec) { s.Addresses = []string{"203.0.113.9-203.0.113.2"} }, "ends before it begins"},
 		"not an address":    {func(s *v1alpha1.IPv4Spec) { s.Addresses = []string{"203.0.113.300"} }, `"203.0.113.300" isn't an IPv4 address`},
@@ -126,7 +126,7 @@ func TestStaticAddresses(t *testing.T) {
 	a := nodePoolNow(t, "static-a")
 	wantAssigned(t, a, "203.0.113.10", "203.0.113.13")
 	for _, e := range a.Status.VMs {
-		if got := recordedAddress(pve.vms[int(e.VMID)].cfg); got != e.AssignedAddress {
+		if got, _ := recordedAddresses(pve.vms[int(e.VMID)].cfg); got != e.AssignedAddress {
 			t.Errorf("the description of %s has the address %q, want %q", e.Name, got, e.AssignedAddress)
 		}
 	}
@@ -313,10 +313,10 @@ func TestStaticAddressesWithOldCRD(t *testing.T) {
 func TestStaticAddressesOutsidePool(t *testing.T) {
 	pve := newFakeProxmox()
 	pve.instantClone = true
-	pve.vms[555] = &fakeVM{vmid: 555, node: "pve1", pool: "elsewhere", cfg: proxmox.VMConfig{"name": "moved", "tags": managedTag, "description": addressLine("203.0.113.70")}}
+	pve.vms[555] = &fakeVM{vmid: 555, node: "pve1", pool: "elsewhere", cfg: proxmox.VMConfig{"name": "moved", "tags": managedTag, "description": addressLines("203.0.113.70", []string{"203.0.113.71"})}}
 	staticPool(t, pve, "static-moved", 1, "203.0.113.70-203.0.113.75")
 	mustReconcile(t, newNodePoolReconciler(pve), "static-moved")
-	wantAssigned(t, nodePoolNow(t, "static-moved"), "203.0.113.71")
+	wantAssigned(t, nodePoolNow(t, "static-moved"), "203.0.113.72")
 }
 
 func TestStaticAddressSpec(t *testing.T) {
@@ -330,7 +330,7 @@ func TestStaticAddressSpec(t *testing.T) {
 	if err := k8sClient.Get(context.Background(), client.ObjectKeyFromObject(cic), cic); err != nil {
 		t.Fatal(err)
 	}
-	if c := condition(t, cic.Status.Conditions, "Ready"); c.Status != metav1.ConditionFalse || c.Reason != v1alpha1.ReasonInvalidSpec || !strings.Contains(c.Message, "isn't within 203.0.113.0/24") {
+	if c := condition(t, cic.Status.Conditions, "Ready"); c.Status != metav1.ConditionFalse || c.Reason != v1alpha1.ReasonInvalidSpec || !strings.Contains(c.Message, "isn't within the network 203.0.113.0/24") {
 		t.Errorf("Ready = %+v", c)
 	}
 	for name, spec := range map[string]*v1alpha1.IPv4Spec{
@@ -344,5 +344,144 @@ func TestStaticAddressSpec(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 			_ = k8sClient.Delete(context.Background(), bad)
 		}
+	}
+}
+
+func extraNetwork(bridge string, addresses ...string) v1alpha1.ExtraNetworkSpec {
+	return v1alpha1.ExtraNetworkSpec{NetworkSpec: v1alpha1.NetworkSpec{Bridge: bridge}, IPv4: v1alpha1.ExtraIPv4Spec{Addresses: addresses, Prefix: 24}}
+}
+
+func TestExtraNetworks(t *testing.T) {
+	pve := newFakeProxmox()
+	pve.instantClone = true
+	r := newNodePoolReconciler(pve)
+	cic := readyConfig(t, pve, "nics-config", func(s *v1alpha1.CloudInitConfigSpec) {
+		storage := extraNetwork("vmbr1", "198.51.100.10-198.51.100.11")
+		storage.VLAN, storage.MTU = ptr(int32(30)), ptr(int32(9000))
+		s.ExtraNetworks = []v1alpha1.ExtraNetworkSpec{storage, extraNetwork("vmbr2", "198.51.101.1-198.51.101.9")}
+	})
+	np := validVMNodePool("nics", cic.Name)
+	np.Spec.Replicas = ptr(int32(3))
+	create(t, np)
+	for range 4 {
+		mustReconcile(t, r, "nics")
+	}
+	got := nodePoolNow(t, "nics")
+	if len(got.Status.VMs) != 2 { // the first extra network has two addresses
+		t.Fatalf("%d VMs, want 2", len(got.Status.VMs))
+	}
+	if c := condition(t, got.Status.Conditions, "Ready"); !strings.Contains(c.Message, "nics-config (extraNetworks[0].ipv4.addresses) are in use") {
+		t.Errorf("Ready = %+v", c)
+	}
+	seen := map[string]bool{}
+	for _, e := range got.Status.VMs {
+		cfg := pve.vms[int(e.VMID)].cfg
+		if e.Phase != v1alpha1.VMPhaseReady || e.AssignedAddress != "" || len(e.ExtraAddresses) != 2 || seen[e.ExtraAddresses[0]] || seen[e.ExtraAddresses[1]] {
+			t.Fatalf("VM = %+v", e)
+		}
+		seen[e.ExtraAddresses[0]], seen[e.ExtraAddresses[1]] = true, true
+		if _, extra := recordedAddresses(cfg); !slices.Equal(extra, e.ExtraAddresses) {
+			t.Errorf("the description has %q, want %q", extra, e.ExtraAddresses)
+		}
+		if !strings.Contains(cfg["net1"], "bridge=vmbr1,tag=30,mtu=9000") || !strings.Contains(cfg["net2"], "bridge=vmbr2") {
+			t.Errorf("net1 = %q, net2 = %q", cfg["net1"], cfg["net2"])
+		}
+		if slices.Contains(e.Addresses, e.ExtraAddresses[0]) {
+			t.Errorf("addresses = %q, want those of the first interface only", e.Addresses)
+		}
+		var iso []byte
+		for name, data := range pve.isos {
+			if strings.Contains(name, e.Name) {
+				iso = data
+			}
+		}
+		for _, want := range []string{"      - type: dhcp\n", "    mtu: 9000\n    subnets:\n      - type: static\n        address: " + e.ExtraAddresses[0] + "/24\n", "address: " + e.ExtraAddresses[1] + "/24\n"} {
+			if !bytes.Contains(iso, []byte(want)) {
+				t.Errorf("the ISO of %s has no %q", e.Name, want)
+			}
+		}
+	}
+	// A pool that has lost its status finds the addresses again.
+	want := got.Status.VMs[0]
+	got.Status = v1alpha1.VMNodePoolStatus{}
+	if err := k8sClient.Status().Update(context.Background(), got); err != nil {
+		t.Fatal(err)
+	}
+	mustReconcile(t, r, "nics")
+	if e := nodePoolNow(t, "nics").Status.VMs[0]; !slices.Equal(e.ExtraAddresses, want.ExtraAddresses) {
+		t.Errorf("extra addresses = %q, want %q", e.ExtraAddresses, want.ExtraAddresses)
+	}
+}
+
+// The addresses of a VM fit only the CloudInitConfig that they were chosen for.
+func TestInterfacesFit(t *testing.T) {
+	e := &v1alpha1.VMStatus{AssignedAddress: "203.0.113.5", ExtraAddresses: []string{"198.51.100.5"}}
+	for name, tt := range map[string]struct {
+		change func(*v1alpha1.CloudInitConfigSpec)
+		fits   bool
+	}{
+		"the same":        {func(*v1alpha1.CloudInitConfigSpec) {}, true},
+		"other range":     {func(s *v1alpha1.CloudInitConfigSpec) { s.ExtraNetworks[0].IPv4.Addresses[0] = "198.51.100.6" }, false},
+		"other order":     {func(s *v1alpha1.CloudInitConfigSpec) { s.ExtraNetworks[0].IPv4.Addresses[0] = "203.0.113.5" }, false},
+		"one more":        {func(s *v1alpha1.CloudInitConfigSpec) { s.ExtraNetworks = append(s.ExtraNetworks, s.ExtraNetworks[0]) }, false},
+		"none":            {func(s *v1alpha1.CloudInitConfigSpec) { s.ExtraNetworks = nil }, false},
+		"first with DHCP": {func(s *v1alpha1.CloudInitConfigSpec) { s.Network.IPv4 = nil }, false},
+	} {
+		cic := &v1alpha1.CloudInitConfig{}
+		cic.Spec.Network.IPv4, cic.Spec.ExtraNetworks = ipv4("203.0.113.5"), []v1alpha1.ExtraNetworkSpec{extraNetwork("vmbr1", "198.51.100.5")}
+		tt.change(&cic.Spec)
+		p := &pass{cic: cic}
+		got, fits := p.interfaces(e, proxmox.VMConfig{"net0": "virtio=BC:24:11:00:00:01,bridge=vmbr0", "net1": "virtio=BC:24:11:00:00:02,bridge=vmbr1"})
+		if fits != tt.fits {
+			t.Errorf("%s: fits = %v, want %v", name, fits, tt.fits)
+		}
+		if fits && (len(got) != 2 || got[0].MAC != "BC:24:11:00:00:01" || got[0].Static.Address.Addr().String() != "203.0.113.5" ||
+			got[1].MAC != "BC:24:11:00:00:02" || got[1].Static.Address.Addr().String() != "198.51.100.5" || got[1].Static.Gateway.IsValid()) {
+			t.Errorf("%s: interfaces = %+v", name, got)
+		}
+		// What an old CRD of VMNodePools drops
+		if kept := p.keepsAddresses(e); kept != (len(cic.Spec.ExtraNetworks) == 1) {
+			t.Errorf("%s: keepsAddresses = %v", name, kept)
+		}
+	}
+}
+
+func TestNetworkSpecs(t *testing.T) {
+	for name, change := range map[string]func(*v1alpha1.CloudInitConfigSpec){
+		"MTU of another card": func(s *v1alpha1.CloudInitConfigSpec) { s.Network.Model, s.Network.MTU = "e1000", ptr(int32(9000)) },
+		"small MTU":           func(s *v1alpha1.CloudInitConfigSpec) { s.Network.MTU = ptr(int32(100)) },
+		"no addresses": func(s *v1alpha1.CloudInitConfigSpec) {
+			s.ExtraNetworks = []v1alpha1.ExtraNetworkSpec{extraNetwork("vmbr1")}
+		},
+	} {
+		cic := validCloudInitConfig("nics-bad")
+		change(&cic.Spec)
+		if err := k8sClient.Create(context.Background(), cic); err == nil {
+			t.Errorf("%s: accepted", name)
+			_ = k8sClient.Delete(context.Background(), cic)
+		}
+	}
+}
+
+// The kubelet of a VM with several interfaces is told which address is the node's.
+func TestNodeAddress(t *testing.T) {
+	np := validVMNodePool("node-address", "none")
+	create(t, np)
+	np.Status.VMs = []v1alpha1.VMStatus{
+		{Name: "one", VMID: 101, Node: "pve1", Phase: v1alpha1.VMPhaseReady, Addresses: []string{"192.0.2.11"}},
+		{Name: "two", VMID: 102, Node: "pve1", Phase: v1alpha1.VMPhaseReady, Addresses: []string{"192.0.2.12"}, ExtraAddresses: []string{"198.51.100.12"}},
+	}
+	if err := k8sClient.Status().Update(context.Background(), np); err != nil {
+		t.Fatal(err)
+	}
+	hc := newHostConfig("node-address", func(s *v1alpha1.HostConfigSpec) {
+		s.Hosts, s.VMNodePoolRef = nil, &v1alpha1.VMNodePoolReference{Name: np.Name}
+	})
+	in := &inputs{down: map[string]bool{}, keyless: map[string]bool{}}
+	if err := hostConfigReconciler().poolHosts(context.Background(), hc, in); err != nil {
+		t.Fatal(err)
+	}
+	if len(in.hosts) != 2 || in.hosts[0].NodeIP != "" || in.hosts[1].NodeIP != "192.0.2.12" {
+		t.Errorf("hosts = %+v", in.hosts)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 
@@ -41,7 +42,7 @@ func (p *pass) origin(ctx context.Context, tpl v1alpha1.TemplateRef, size vmSize
 }
 
 // configHash is the hash of what a node pool's VMs of a size are built from. It leaves out what
-// makes no other VM: Proxmox tags, the ISO storage, the range of static addresses, and where VMs are placed. The key keeps
+// makes no other VM: Proxmox tags, the ISO storage, the ranges of static addresses, and where VMs are placed. The key keeps
 // people who can read nodes from testing guesses of a password in the user data against it.
 //
 // Another hash means that a VM is out of date. So a new field may only be added in a way that
@@ -63,6 +64,13 @@ func configHash(key []byte, nodePool *v1alpha1.VMNodePool, size vmSize, cic *v1a
 		size.cores, size.mib, disk, vm.CPUType, ptrValue(vm.StartOnBoot),
 		c.Template, c.Storage, network, c.User, append([]string{}, c.SSHAuthorizedKeys...), c.UserData, ptrValue(c.InstallGuestAgent),
 	})
+	if len(c.ExtraNetworks) > 0 { // apart, so that the others keep their hash
+		extra := slices.Clone(c.ExtraNetworks)
+		for i := range extra {
+			extra[i].IPv4.Addresses = nil
+		}
+		_ = json.NewEncoder(mac).Encode(extra)
+	}
 	return hex.EncodeToString(mac.Sum(nil))[:12]
 }
 

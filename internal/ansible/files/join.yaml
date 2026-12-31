@@ -385,7 +385,8 @@
             mode: "0600"
           vars:
             pvekit_labels: "{{ [pvekit_node_labels, pvekit_host_labels] | select | join(',') }}"
-            pvekit_kubelet: "{{ {'kubeletExtraArgs': [{'name': 'node-labels', 'value': pvekit_labels}]} if pvekit_labels else {} }}"
+            pvekit_arguments: "{{ [{'name': 'node-labels', 'value': pvekit_labels}, {'name': 'node-ip', 'value': pvekit_node_ip}] | selectattr('value') | list }}"
+            pvekit_kubelet: "{{ {'kubeletExtraArgs': pvekit_arguments} if pvekit_arguments else {} }}"
           no_log: true
 
         - name: Run kubeadm join

@@ -349,7 +349,11 @@ func (r *HostConfigReconciler) poolHosts(ctx context.Context, hc *v1alpha1.HostC
 				}
 			}
 			labels := vmLabels(&pool, vm, sizeOf(&pool, &vm))
-			in.hosts = append(in.hosts, ansible.Host{Name: vm.Name, Address: address, Port: 22, Labels: formatLabels(labels), InstanceID: initialName(vm), HostKeys: vm.HostKeys})
+			host := ansible.Host{Name: vm.Name, Address: address, Port: 22, Labels: formatLabels(labels), InstanceID: initialName(vm), HostKeys: vm.HostKeys}
+			if len(vm.ExtraAddresses) > 0 {
+				host.NodeIP = address // the kubelet could take any of them
+			}
+			in.hosts = append(in.hosts, host)
 		}
 	}
 	return nil

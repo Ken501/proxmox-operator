@@ -82,6 +82,7 @@ The API is `v1alpha1`: fields may still change between minor releases.
 | Deleting a VMNodePool deletes its VMs and ISOs (finalizer) | Done |
 | VM addresses from the QEMU guest agent; a VM is Ready once the agent answers | Done |
 | Static addresses from a range, instead of DHCP | Done |
+| Several network interfaces per VM, and their MTU | Done |
 | HostConfig: configures hosts over SSH with Ansible, in Jobs | Done |
 | HostConfig: copies files, such as certificates, from Secrets and ConfigMaps | Done |
 | HostConfig: joins hosts and a VMNodePool's VMs to the cluster with kubeadm | Done |

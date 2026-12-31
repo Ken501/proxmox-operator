@@ -61,6 +61,79 @@ spec:
               are cloned from, where their disks and cloud-init data go, their network, and what
               cloud-init does on first boot.
             properties:
+              extraNetworks:
+                description: |-
+                  ExtraNetworks are more network interfaces, net1 and on, for example for storage. The
+                  default route, the VM's address in the status and its Kubernetes node's stay those of
+                  Network.
+                items:
+                  description: ExtraNetworkSpec configures another network interface.
+                  properties:
+                    bridge:
+                      default: vmbr0
+                      description: Bridge is the Proxmox bridge the interface is attached
+                        to.
+                      pattern: ^[a-zA-Z][a-zA-Z0-9_.-]*$
+                      type: string
+                    ipv4:
+                      description: IPv4 has the static addresses of the interface.
+                      properties:
+                        addresses:
+                          description: |-
+                            Addresses are the addresses that VMs get: single ones, and ranges such as
+                            `198.51.100.100-198.51.100.150`. Nothing else may use them. CloudInitConfigs may share them.
+                          items:
+                            pattern: ^[0-9]+(\.[0-9]+){3}(-[0-9]+(\.[0-9]+){3})?$
+                            type: string
+                          maxItems: 64
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        prefix:
+                          description: Prefix is the length of the network's prefix,
+                            for example 24.
+                          format: int32
+                          maximum: 30
+                          minimum: 8
+                          type: integer
+                      required:
+                      - addresses
+                      - prefix
+                      type: object
+                    model:
+                      default: virtio
+                      description: Model is the emulated network card.
+                      enum:
+                      - virtio
+                      - e1000
+                      - e1000e
+                      - rtl8139
+                      - vmxnet3
+                      type: string
+                    mtu:
+                      description: |-
+                        MTU is the largest packet that the interface sends, for example 9000 on a storage
+                        network. The bridge must allow it. Unset means 1500, or what DHCP says.
+                      format: int32
+                      maximum: 65520
+                      minimum: 576
+                      type: integer
+                    vlan:
+                      description: VLAN is the VLAN tag of the interface. Unset means
+                        untagged.
+                      format: int32
+                      maximum: 4094
+                      minimum: 1
+                      type: integer
+                  required:
+                  - ipv4
+                  type: object
+                  x-kubernetes-validations:
+                  - message: mtu needs the model virtio
+                    rule: '!has(self.mtu) || !has(self.model) || self.model == ''virtio'''
+                maxItems: 7
+                type: array
+                x-kubernetes-list-type: atomic
               installGuestAgent:
                 default: true
                 description: |-
@@ -161,6 +234,14 @@ spec:
                     - rtl8139
                     - vmxnet3
                     type: string
+                  mtu:
+                    description: |-
+                      MTU is the largest packet that the interface sends, for example 9000 on a storage
+                      network. The bridge must allow it. Unset means 1500, or what DHCP says.
+                    format: int32
+                    maximum: 65520
+                    minimum: 576
+                    type: integer
                   vlan:
                     description: VLAN is the VLAN tag of the interface. Unset means
                       untagged.
@@ -169,6 +250,9 @@ spec:
                     minimum: 1
                     type: integer
                 type: object
+                x-kubernetes-validations:
+                - message: mtu needs the model virtio
+                  rule: '!has(self.mtu) || !has(self.model) || self.model == ''virtio'''
               sshAuthorizedKeys:
                 description: SSHAuthorizedKeys are public keys added to the default
                   user.

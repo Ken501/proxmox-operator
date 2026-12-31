@@ -69,10 +69,8 @@ func (r *CloudInitConfigReconciler) check(ctx context.Context, cic *v1alpha1.Clo
 	if err := cloudinit.ValidateUserData(spec.UserData, spec.User); err != nil {
 		return notReady(v1alpha1.ReasonInvalidUserData, "%v", err), nil, nil
 	}
-	if v4 := spec.Network.IPv4; v4 != nil {
-		if _, err := parseIPv4Spec(v4); err != nil {
-			return notReady(v1alpha1.ReasonInvalidSpec, "network.ipv4: %v", err), nil, nil
-		}
+	if _, _, err := networkRanges(&spec); err != nil {
+		return notReady(v1alpha1.ReasonInvalidSpec, "%v", err), nil, nil
 	}
 
 	vms, err := r.Proxmox.Resources(ctx, proxmox.ResourceVM)
