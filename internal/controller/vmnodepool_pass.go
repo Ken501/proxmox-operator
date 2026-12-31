@@ -18,7 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
@@ -258,6 +257,7 @@ func (p *pass) sync(ctx context.Context) {
 				kept = append(kept, e)
 			} else {
 				p.fail(ctx, e, blame, msg)
+				p.deleteISO(ctx, &e) // it may have been deleted by someone while it was set up
 			}
 		case v1alpha1.VMPhaseDeleting:
 			// Gone once its VMID is free. A VMID still taken is a clone or a destroy
@@ -280,9 +280,15 @@ func (p *pass) sync(ctx context.Context) {
 				p.event(ctx, &e, warning, "VMOutsidePool", "VMID %d (%s) is no longer in pool %q; delete it by hand", e.VMID, e.Name, p.Pool)
 			}
 		default:
+			free, err := p.Proxmox.VMIDFree(ctx, int(e.VMID))
+			if err != nil {
+				p.errs = append(p.errs, err)
+				kept = append(kept, e) // the next pass asks again
+				continue
+			}
 			p.event(ctx, &e, warning, "VMDisappeared", "VM %s (VMID %d) is no longer in Proxmox", e.Name, e.VMID)
 			// A VM someone moved out of the pool may still run.
-			if free, err := p.Proxmox.VMIDFree(ctx, int(e.VMID)); err == nil && free {
+			if free {
 				p.cleanUp(ctx, &e)
 			}
 		}
@@ -1362,37 +1368,17 @@ func (p *pass) finishDelete(ctx context.Context, e v1alpha1.VMStatus) {
 }
 
 // cleanUp deletes what is left of a VM that is gone: its Kubernetes node and its cloud-init
-// ISO, best effort.
+// ISO.
 func (p *pass) cleanUp(ctx context.Context, e *v1alpha1.VMStatus) {
 	p.deleteNode(ctx, e)
 	vmid := int(e.VMID)
 	p.mu.Lock()
-	vol := p.isos[vmid]
-	delete(p.isos, vmid)
 	delete(p.tasks, vmid)
 	delete(p.destroys, vmid)
 	delete(p.labelled, vmid)
 	delete(p.firewalls, vmid)
 	p.mu.Unlock()
-	if vol == "" {
-		// The config names the storage, whether it's Ready or not.
-		var cic v1alpha1.CloudInitConfig
-		if err := p.Get(ctx, types.NamespacedName{Name: p.nodePool.Spec.CloudInitConfigRef.Name}, &cic); err == nil {
-			vol = isoVolume(cic.Spec.ISOStorage, initialName(*e))
-		}
-	}
-	if vol == "" {
-		vmLog(ctx, e).Info("can't tell where a cloud-init ISO is without its CloudInitConfig; delete it by hand", "file", isoFile(initialName(*e)), "proxmoxNode", e.Node)
-		return
-	}
-	storage, _, _ := strings.Cut(vol, ":")
-	upid, err := p.Proxmox.DeleteVolume(ctx, e.Node, storage, vol)
-	if err == nil {
-		err = p.Proxmox.WaitTask(ctx, upid, shortTask)
-	}
-	if err != nil && !proxmox.IsNotFound(err) {
-		vmLog(ctx, e).Info("couldn't delete a cloud-init ISO; delete it by hand", "volume", vol, "error", err.Error())
-	}
+	p.deleteISO(ctx, e)
 }
 
 // fail records a VM that couldn't be created; it is dropped from the status, and
