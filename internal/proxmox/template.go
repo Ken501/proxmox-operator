@@ -37,7 +37,7 @@ func (c *Client) DownloadImage(ctx context.Context, node, storage string, d Down
 type ImageOptions struct {
 	VMID              int
 	Name, Description string
-	Pool, Tags        string
+	Pool              string
 	// Storage for the disk, and Image, the volume with the disk image.
 	Storage, Image string
 	// CPUType is empty for the default of Proxmox.
@@ -67,7 +67,6 @@ func (c *Client) CreateVMFromImage(ctx context.Context, node string, o ImageOpti
 	setIf(params, "cpu", o.CPUType)
 	setIf(params, "description", o.Description)
 	setIf(params, "pool", o.Pool)
-	setIf(params, "tags", o.Tags)
 	var upid string
 	err := c.do(ctx, http.MethodPost, "/nodes/"+url.PathEscape(node)+"/qemu", params, &upid)
 	return upid, err
