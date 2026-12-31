@@ -161,8 +161,7 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 			moving = &o
 		case o.node != nil && o.node.Spec.Unschedulable && !requested(e):
 			stay = append(stay, e.Name+": its node is cordoned")
-		case e.EmptySince != nil && goesByItself && np.Status.ExtraVMs == 0:
-			// With a new VM there already, empty ones aren't removed, so this one is replaced.
+		case e.EmptySince != nil && goesByItself:
 			stay = append(stay, e.Name+" is empty and goes without being replaced")
 		case !p.mayMoveAgain(e.Name):
 			later = true
