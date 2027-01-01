@@ -476,6 +476,14 @@ func (f *fakeProxmox) StopVM(_ context.Context, node string, vmid int) (string, 
 	return f.power(node, vmid, false)
 }
 
+// startsRunning returns the VMID when a call starts a VM that runs already, otherwise 0.
+func (f *fakeProxmox) startsRunning(call string) (vmid int) {
+	if n, _ := fmt.Sscanf(call, "Power %d", &vmid); n == 1 && strings.HasSuffix(call, " true") && f.vms[vmid] != nil && f.vms[vmid].running {
+		return vmid
+	}
+	return 0
+}
+
 func (f *fakeProxmox) power(node string, vmid int, on bool) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

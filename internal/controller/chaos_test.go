@@ -391,10 +391,12 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		pods.add(app, cpu)
 	}
 	trouble := 0 // the share of calls that fail, in percent
+	twice := 0   // a VM that was started while it ran
 	pve.before = func(call string) {
 		if !strings.HasPrefix(call, "Resources") && !strings.HasPrefix(call, "VMConfig") && !strings.HasPrefix(call, "Guest") && !strings.HasPrefix(call, "Storages") {
 			note("%.90s", call)
 		}
+		twice = cmp.Or(twice, pve.startsRunning(call))
 		pve.err, pve.updateErr = nil, nil
 		if rnd.IntN(100) >= trouble {
 			return
@@ -509,6 +511,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		if err != nil {
 			note("pass: %v", err)
 		}
+		if twice != 0 {
+			fatal("VM %d is started, but it runs", twice)
+		}
 		if what := shared(); what != "" {
 			fatal("%s", what)
 		}
@@ -589,7 +594,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		}
 	}
 	for range 60 {
-		switch rnd.IntN(map[bool]int{false: 18, true: 28}[options]) {
+		switch rnd.IntN(map[bool]int{false: 20, true: 30}[options]) {
 		case 0:
 			if scaling {
 				otherPod()
@@ -678,6 +683,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			apiTrouble = []int{0, 5, 20, 100}[rnd.IntN(4)]
 			note("%d %% of the calls to the API server fail", apiTrouble)
 		case 18, 19:
+			pve.oldList = !pve.oldList
+			note("Proxmox lists running VMs as stopped: %v", pve.oldList)
+		case 28, 29:
 			if scaling {
 				nodes := pods.nodes() // one that hasn't joined yet is up to the HostConfig
 				one(func(v *fakeVM) {
@@ -716,7 +724,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	}
 
 	// Everything works again.
-	trouble, apiTrouble, badStarts, pve.slow, pve.agentDown = 0, 0, false, false, false
+	trouble, apiTrouble, badStarts, pve.slow, pve.agentDown, pve.oldList = 0, 0, false, false, false, false
 	locked(func() {
 		for i := range pve.nodes {
 			pve.nodes[i].Status = "online"
