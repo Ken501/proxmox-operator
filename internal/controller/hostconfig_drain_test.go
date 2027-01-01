@@ -90,6 +90,27 @@ func removePod(t *testing.T, pod *corev1.Pod) {
 	}
 }
 
+// A pod that came back to the cordoned node stays there, and the run starts all the same.
+func TestHostDrainPodCameBack(t *testing.T) {
+	rt := newDrain(t, "hdback", 2, "1")
+	rt.now = time.Now().Add(-time.Hour) // the pods are created in real time
+	tolerant := func(p *corev1.Pod) { p.Spec.Tolerations = everything }
+	web := podOn(t, "hdback-0", "hdback-web", nil)
+	rt.change("two")
+	rt.run("")
+	rt.cordoned("0")
+	if !podGone(t, web) {
+		t.Fatal("the pod wasn't evicted")
+	}
+	back := podOn(t, "hdback-0", "hdback-back", tolerant)
+	rt.run("")
+	removePod(t, web)
+	rt.run("0")
+	if podGone(t, back) {
+		t.Error("the pod that came back was evicted")
+	}
+}
+
 func TestHostDrain(t *testing.T) {
 	rt := newDrain(t, "hd", 3, "1")
 	web := podOn(t, "hd-0", "hd-web", nil)

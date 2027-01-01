@@ -318,6 +318,66 @@ func twoBudgets(t *testing.T, pod *corev1.Pod) {
 	}
 }
 
+// everything is how a pod tolerates every taint, also that of a cordoned node.
+var everything = []corev1.Toleration{{Operator: corev1.TolerationOpExists}}
+
+// A pod that the scheduler put on the cordoned node again isn't evicted once more. Others are.
+func TestDrainLeavesPodThatCameBack(t *testing.T) {
+	const name = "drain-back"
+	_, r, node := drainSetup(t, name)
+	r.Now = func() time.Time { return time.Now().Add(-5 * time.Minute) } // the pods are created in real time
+	tolerant := func(p *corev1.Pod) { p.Spec.Tolerations = everything }
+	first := podOn(t, node.Name, name+"-a", tolerant)
+	other := podOn(t, node.Name, name+"-b", nil)
+	scaleTo(t, name, 0)
+	r.Now = time.Now
+	first.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Minute))
+	if cameBack(first, time.Now()) {
+		t.Error("a pod from before counts as one that came back")
+	}
+	start := time.Now().Add(3 * time.Second).Truncate(time.Second)
+	r.Now = func() time.Time { return start }
+	mustReconcile(t, r, name)
+	if !podGone(t, first) || !podGone(t, other) {
+		t.Fatal("not all pods were evicted")
+	}
+	removePod(t, first)
+	removePod(t, other)
+	time.Sleep(time.Until(start.Add(time.Second)))
+	back := podOn(t, node.Name, name+"-c", tolerant)
+	stray := podOn(t, node.Name, name+"-d", nil)
+	r.Now = func() time.Time { return start.Add(10 * time.Second) }
+	mustReconcile(t, r, name)
+	if podGone(t, back) || !podGone(t, stray) {
+		t.Errorf("evicted: the pod that came back %v, the other %v; want false, true", podGone(t, back), podGone(t, stray))
+	}
+	removePod(t, stray)
+	for range 5 {
+		mustReconcile(t, r, name)
+	}
+	if n := len(getNodePool(t, name).Status.VMs); n != 0 {
+		t.Errorf("%d VMs left: %+v", n, getNodePool(t, name).Status.VMs)
+	}
+}
+
+func TestIgnoresCordon(t *testing.T) {
+	for name, tt := range map[string]struct {
+		tolerations []corev1.Toleration
+		want        bool
+	}{
+		"none":     {nil, false},
+		"all":      {everything, true},
+		"cordon":   {[]corev1.Toleration{{Key: corev1.TaintNodeUnschedulable, Operator: corev1.TolerationOpExists}}, true},
+		"effect":   {[]corev1.Toleration{{Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoExecute}}, false},
+		"another":  {[]corev1.Toleration{{Key: "example.com/gpu", Operator: corev1.TolerationOpExists}}, false},
+		"schedule": {[]corev1.Toleration{{Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}, true},
+	} {
+		if got := ignoresCordon(&corev1.Pod{Spec: corev1.PodSpec{Tolerations: tt.tolerations}}); got != tt.want {
+			t.Errorf("%s: %v, want %v", name, got, tt.want)
+		}
+	}
+}
+
 // A pod that can't be evicted doesn't keep the others from leaving in time.
 func TestDrainGoesOnAfterError(t *testing.T) {
 	const name = "drain-error"

@@ -122,7 +122,7 @@ func (p *pass) emptyUnderused(ctx context.Context, busy []busyNode, after time.D
 				// Two pools began at the same time and may count on the same room.
 				p.stopMoving(ctx, b, "another node is being removed")
 			case took >= removingPause:
-				if _, _, err := p.evictPods(ctx, b.node); err != nil {
+				if _, _, err := p.evictPods(ctx, b.node, since); err != nil {
 					log.Info("couldn't move all pods off node "+b.node.Name+"; trying again", "error", err.Error())
 				}
 				next = min(next, removingPause)
@@ -178,6 +178,9 @@ func (p *pass) mustStay(pods []*corev1.Pod, targets []fit.Target, volumes fit.Vo
 		}
 		if isSet(pod, v1alpha1.DoNotDisruptAnnotation) {
 			return fmt.Errorf("pod %s/%s has the annotation %s", pod.Namespace, pod.Name, v1alpha1.DoNotDisruptAnnotation)
+		}
+		if ignoresCordon(pod) {
+			return fmt.Errorf("pod %s/%s tolerates cordoned nodes and could come back", pod.Namespace, pod.Name)
 		}
 		if !moving && p.now().Sub(pod.CreationTimestamp.Time) < after {
 			return fmt.Errorf("pod %s/%s is new", pod.Namespace, pod.Name)

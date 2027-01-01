@@ -101,7 +101,9 @@ func (r *HostConfigReconciler) drainHosts(ctx context.Context, hc *v1alpha1.Host
 		}
 		left, blocked, err := 0, []string(nil), r.cordonFor(ctx, hc, node)
 		if err == nil {
-			left, blocked, err = evictFrom(ctx, r.Client, r.Reader, node, r.isSelf)
+			left, blocked, err = evictFrom(ctx, r.Client, r.Reader, node, func(pod *corev1.Pod) bool {
+				return r.isSelf(pod) || cameBack(pod, h.DrainStartedAt.Time)
+			})
 		}
 		late := r.now().Sub(h.DrainStartedAt.Time) > r.DrainTimeout
 		switch {

@@ -8,11 +8,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	schedulinghelper "k8s.io/component-helpers/scheduling/corev1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
@@ -59,7 +61,11 @@ func (p *pass) drain(ctx context.Context, e *v1alpha1.VMStatus) bool {
 	var left int
 	var blocked []string
 	if err == nil {
-		left, blocked, err = p.evictPods(ctx, node)
+		since := e.DrainStartedAt.Time
+		if began, ok := replacingSince(node); ok && began.Before(since) {
+			since = began // its pods have been leaving since then
+		}
+		left, blocked, err = p.evictPods(ctx, node, since)
 	}
 	switch {
 	case err != nil:
@@ -79,8 +85,8 @@ func (p *pass) drain(ctx context.Context, e *v1alpha1.VMStatus) bool {
 const deletingAnnotation = "pvekit.dev/deleting-since"
 
 // evictPods cordons a node and evicts its pods. It returns how many are still there, and
-// those a PodDisruptionBudget protects.
-func (p *pass) evictPods(ctx context.Context, node *corev1.Node) (left int, blocked []string, err error) {
+// those a PodDisruptionBudget protects. Pods that came back since then aren't evicted and don't count.
+func (p *pass) evictPods(ctx context.Context, node *corev1.Node, since time.Time) (left int, blocked []string, err error) {
 	// A HostConfig that cordoned it must not uncordon it anymore.
 	if _, other := node.Annotations[drainedForAnnotation]; other || !node.Spec.Unschedulable {
 		base := node.DeepCopy()
@@ -91,7 +97,7 @@ func (p *pass) evictPods(ctx context.Context, node *corev1.Node) (left int, bloc
 			return 0, nil, err
 		}
 	}
-	return evictFrom(ctx, p.Client, p.Reader, node, func(*corev1.Pod) bool { return false })
+	return evictFrom(ctx, p.Client, p.Reader, node, func(pod *corev1.Pod) bool { return cameBack(pod, since) })
 }
 
 // reopenFound lets pods on the nodes of VMs again that this operator found in Proxmox, if it had
@@ -179,6 +185,19 @@ func evictFrom(ctx context.Context, c client.Client, reader client.Reader, node 
 		err = fmt.Errorf("%w (and %d more pods)", err, failed-1)
 	}
 	return left, blocked, err
+}
+
+// ignoresCordon reports whether the scheduler may put a pod on a node that is cordoned.
+func ignoresCordon(pod *corev1.Pod) bool {
+	cordon := []corev1.Taint{{Key: corev1.TaintNodeUnschedulable, Effect: corev1.TaintEffectNoSchedule}}
+	_, keepsOff := schedulinghelper.FindMatchingUntoleratedTaint(logr.Discard(), cordon, pod.Spec.Tolerations, nil, false)
+	return !keepsOff
+}
+
+// cameBack reports whether the scheduler put a pod on a node again that has been cordoned since
+// then. To evict it would only start it there once more, so it is left alone, as a DaemonSet's.
+func cameBack(pod *corev1.Pod, since time.Time) bool {
+	return ignoresCordon(pod) && pod.CreationTimestamp.After(since)
 }
 
 // evict asks the API server to evict a pod. held is true when a PodDisruptionBudget doesn't

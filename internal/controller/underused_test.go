@@ -111,10 +111,11 @@ func TestUnderusedNodeStays(t *testing.T) {
 		spec func(*v1alpha1.VMNodePoolSpec)
 		pod  func(*corev1.Pod)
 	}{
-		"policy":    {spec: nil, pod: owned("100m", nil)},
-		"no-room":   {spec: underused, pod: owned("1500m", nil)},
-		"alone":     {spec: underused, pod: requesting("100m")},
-		"protected": {spec: underused, pod: owned("100m", func(p *corev1.Pod) { p.Annotations = map[string]string{v1alpha1.DoNotDisruptAnnotation: "true"} })},
+		"policy":     {spec: nil, pod: owned("100m", nil)},
+		"no-room":    {spec: underused, pod: owned("1500m", nil)},
+		"comes-back": {spec: underused, pod: owned("100m", func(p *corev1.Pod) { p.Spec.Tolerations = everything })},
+		"alone":      {spec: underused, pod: requesting("100m")},
+		"protected":  {spec: underused, pod: owned("100m", func(p *corev1.Pod) { p.Annotations = map[string]string{v1alpha1.DoNotDisruptAnnotation: "true"} })},
 		"budget": {spec: func(s *v1alpha1.VMNodePoolSpec) {
 			underused(s)
 			s.Disruption.Budgets = []v1alpha1.DisruptionBudget{{Nodes: "0", Reasons: []v1alpha1.DisruptionReason{v1alpha1.DisruptionUnderutilized}}}

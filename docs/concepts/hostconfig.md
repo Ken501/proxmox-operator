@@ -513,7 +513,7 @@ With `drain: true`, the operator empties a node before a changed configuration g
 playbooks restart containerd, the network or the machine. It needs `kubeadmJoin`, `k3sJoin` or `rke2Join`.
 
 1. It cordons the node and evicts its pods. PodDisruptionBudgets are respected. Pods of DaemonSets stay, and so does the
-   operator's own pod.
+   operator's own pod. A pod that tolerates cordoned nodes and comes back at once stays as well.
 2. The run starts when the pods of all hosts of this step are gone. After the Helm value `drainTimeout`, 10
    minutes by default, it starts with those that are left.
 3. When the node has been Ready for a minute after the run, pods can go to it again, and the next host follows.
