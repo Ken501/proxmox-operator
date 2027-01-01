@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -420,10 +422,8 @@ func (p *pass) podsToMove(ctx context.Context, o old) ([]*corev1.Pod, error) {
 	return move, nil
 }
 
-// haveRoom returns which of the pods has no room on the other nodes, nil when all have. Pods
-// whose rules the operator can't judge are left to the scheduler.
-func (p *pass) haveRoom(ctx context.Context, from *corev1.Node, pods []*corev1.Pod) error {
-	pods = slices.DeleteFunc(slices.Clone(pods), func(pod *corev1.Pod) bool { return fit.Movable(pod, true) != nil })
+// haveRoom returns which of the pods has no room on the other nodes and on more, nil when all have.
+func (p *pass) haveRoom(ctx context.Context, from *corev1.Node, pods []*corev1.Pod, more ...fit.Target) error {
 	if len(pods) == 0 {
 		return nil
 	}
@@ -439,11 +439,21 @@ func (p *pass) haveRoom(ctx context.Context, from *corev1.Node, pods []*corev1.P
 	for _, pod := range all.Items {
 		on[pod.Spec.NodeName] = append(on[pod.Spec.NodeName], pod)
 	}
-	var targets []fit.Target
+	targets := more
 	for i := range nodes.Items {
 		if node := &nodes.Items[i]; node.Name != from.Name && isNodeReady(node) && !node.Spec.Unschedulable {
 			targets = append(targets, fit.Target{Free: fit.Free(node, on[node.Name]), Pods: on[node.Name]})
 		}
+	}
+	return p.haveRoomOn(ctx, pods, targets)
+}
+
+// haveRoomOn is haveRoom for some nodes. Pods whose rules the operator can't judge are left to the
+// scheduler.
+func (p *pass) haveRoomOn(ctx context.Context, pods []*corev1.Pod, targets []fit.Target) error {
+	pods = slices.DeleteFunc(slices.Clone(pods), func(pod *corev1.Pod) bool { return fit.Movable(pod, true) != nil })
+	if len(pods) == 0 {
+		return nil
 	}
 	return fit.Move(pods, targets, p.volumes(ctx), true)
 }
@@ -463,6 +473,9 @@ func (p *pass) nextToGo(ctx context.Context, may []old) (next *v1alpha1.VMStatus
 	for _, o := range may {
 		move, err := p.podsToMove(ctx, o)
 		if err == nil {
+			err = p.wouldHaveRoom(ctx, o, move)
+		}
+		if err == nil {
 			err = p.mayEvict(ctx, move)
 		}
 		if err == nil {
@@ -471,6 +484,55 @@ func (p *pass) nextToGo(ctx context.Context, may []old) (next *v1alpha1.VMStatus
 		why = append(why, fmt.Sprintf("%s: %v", o.vm.Name, err))
 	}
 	return nil, why
+}
+
+// wouldHaveRoom returns which of a node's pods wouldn't have room once there is a new node as well,
+// for example because its volume is tied to the node, or the VMs are smaller now.
+func (p *pass) wouldHaveRoom(ctx context.Context, o old, move []*corev1.Pod) error {
+	if len(move) == 0 {
+		return nil
+	}
+	var on corev1.PodList
+	if err := p.Reader.List(ctx, &on, client.MatchingFields{"spec.nodeName": o.node.Name}); err != nil {
+		return err
+	}
+	// Those of DaemonSets run on the new node too.
+	stay := slices.DeleteFunc(on.Items, func(pod corev1.Pod) bool { return movable(&pod) })
+	node := fit.Free(p.nodeInPlaceOf(o), stay)
+	// It usually has room for all of them, and then the other nodes don't matter.
+	if p.haveRoomOn(ctx, move, []fit.Target{{Free: node, Pods: stay}}) == nil {
+		return nil
+	}
+	return p.haveRoom(ctx, o.node, move, fit.Target{Free: node, Pods: stay})
+}
+
+// nodeInPlaceOf returns what the Kubernetes node of the VM that replaces an outdated one will be like:
+// as the old one, with what the node pool says now.
+func (p *pass) nodeInPlaceOf(o old) *corev1.Node {
+	np := p.nodePool
+	node := o.node.DeepCopy()
+	node.Name, node.Spec = "", corev1.NodeSpec{}
+	delete(node.Labels, corev1.LabelHostname)
+	if k := np.Spec.Kubernetes; k != nil {
+		maps.Copy(node.Labels, k.Labels)
+		node.Spec.Taints = k.Taints
+	}
+	was, size := sizeOf(np, o.vm), p.stillOffered(o.vm)
+	maps.Copy(node.Labels, vmLabels(np, v1alpha1.VMStatus{}, size))
+	delete(node.Labels, vmidLabel)
+	if slices.Contains(o.vm.Outdated, v1alpha1.OutdatedMaintenance) {
+		delete(node.Labels, proxmoxNodeLabel) // otherwise it may get the same one
+	}
+	for name, more := range map[corev1.ResourceName]*resource.Quantity{
+		corev1.ResourceCPU:    resource.NewQuantity(int64(size.cores-was.cores), resource.DecimalSI),
+		corev1.ResourceMemory: resource.NewQuantity((size.mib-was.mib)<<20, resource.BinarySI),
+	} {
+		if q, ok := node.Status.Allocatable[name]; ok {
+			q.Add(*more)
+			node.Status.Allocatable[name] = q
+		}
+	}
+	return node
 }
 
 // extraSize is the size of the VM that takes the place of an outdated one, if the pool still has
