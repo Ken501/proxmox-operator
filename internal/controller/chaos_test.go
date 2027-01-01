@@ -541,39 +541,59 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		pass()
 	}
 	forgotten = 0
-	settle := func(want int) {
-		for range 240 {
-			pve.completeClones()
-			pve.completeTasks("OK")
-			pass()
-		}
+	// wrong says what isn't as it should be, "" when all is well.
+	wrong := func(want int) string {
 		st := getNodePool(t, name).Status
 		if scaling {
 			// Without repair, a VM whose node was deleted stays, but the pods get another one.
 			used := slices.DeleteFunc(slices.Clone(st.VMs), func(e v1alpha1.VMStatus) bool { return spec.Repair == nil && isApart(e.Name) })
 			if what := pods.wrong(used); what != "" {
-				fatal("%s", what)
+				return what
 			}
 			want = len(st.VMs)
 		}
 		vms := ours()
 		if len(st.VMs) != want || len(vms) != want {
-			fatal("%d VMs in the status and %d in Proxmox, want %d", len(st.VMs), len(vms), want)
+			return fmt.Sprintf("%d VMs in the status and %d in Proxmox, want %d", len(st.VMs), len(vms), want)
 		}
 		for i, v := range vms {
-			e := st.VMs[slices.IndexFunc(st.VMs, func(e v1alpha1.VMStatus) bool { return int(e.VMID) == v.vmid })]
+			at := slices.IndexFunc(st.VMs, func(e v1alpha1.VMStatus) bool { return int(e.VMID) == v.vmid })
+			if at < 0 {
+				return fmt.Sprintf("VM %d isn't in the status", v.vmid)
+			}
+			e := st.VMs[at]
 			sized := v.cfg["cores"] == fmt.Sprint(cores) || spec.Scaling != nil && slices.ContainsFunc(spec.Scaling.Sizes, func(s v1alpha1.VMSize) bool { return v.cfg["cores"] == fmt.Sprint(s.Cores) })
 			if np := getNodePool(t, name); inMaintenance(&np, v.node) || np.Status.EmptiedProxmoxNodes != np.Annotations[v1alpha1.MaintenanceAnnotation] {
-				fatal("VM %d is on %s, and emptied are %q", i, v.node, np.Status.EmptiedProxmoxNodes)
+				return fmt.Sprintf("VM %d is on %s, and emptied are %q", i, v.node, np.Status.EmptiedProxmoxNodes)
 			}
 			if e.Phase != v1alpha1.VMPhaseReady || len(e.Outdated) > 0 || !v.running || !sized || v.cfg["name"] != e.Name || strings.HasPrefix(e.Name, "vm") {
-				fatal("VM %d is %+v, with %v", i, e, v.cfg)
+				return fmt.Sprintf("VM %d is %+v, with %v", i, e, v.cfg)
 			}
 		}
 		if left := orphans(); len(left) > 0 {
-			fatal("ISOs without a VM: %v", left)
+			return fmt.Sprintf("ISOs without a VM: %v", left)
+		}
+		return ""
+	}
+	// settle waits until all has been well for a while, which is longer than the operator waits for
+	// anything when nothing fails.
+	settle := func(want int) {
+		what, well := "", 0
+		for i := 0; i < 240 && well < 60; i++ {
+			pve.completeClones()
+			pve.completeTasks("OK")
+			pass()
+			if what = wrong(want); what == "" {
+				well++
+			} else {
+				well = 0
+			}
+		}
+		if well < 60 {
+			fatal("%s", cmp.Or(what, "it doesn't stay as it should be"))
 		}
 	}
+
 	settle(int(*getNodePool(t, name).Spec.Replicas))
 	if options && scaling {
 		deleteNode()
