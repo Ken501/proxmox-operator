@@ -81,6 +81,10 @@ func TestOtherVersions(t *testing.T) {
 			change: func(p *pass) { p.ServerVersion = func() (string, error) { return "", errors.New("down") } }},
 		{name: "nodes can't be read", versions: exact("1.36.1", ""), before: seen("1.36.1", "", time.Hour), old: "?", new: "?", since: time.Hour,
 			change: func(p *pass) { p.Reader = failingLists{k8sClient} }},
+		{name: "cluster, created while it changed", versions: cluster, before: seen("1.36.1", "", 2*time.Hour+5*time.Minute), old: "yes", new: "no", since: 2*time.Hour + 5*time.Minute},
+		{name: "latest, created while it changed", versions: latest, before: seen("1.36.1", "", 2*time.Hour+5*time.Minute), old: "yes", new: "no", since: 2*time.Hour + 5*time.Minute},
+		{name: "cluster, created later", versions: cluster, before: seen("1.36.1", "", 2*time.Hour+versionSettle), old: "no", new: "no", since: 2*time.Hour + versionSettle},
+		{name: "exact, created soon after", versions: exact("1.36.1", ""), before: seen("1.36.1", "", 2*time.Hour+5*time.Minute), old: "no", new: "no", since: 2*time.Hour + 5*time.Minute},
 		{name: "created since, and has another all the same", versions: exact("1.36.1", ""), before: seen("1.36.1", "", 3*time.Hour), old: "no", new: "no", since: 3 * time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,6 +116,13 @@ func TestOtherVersions(t *testing.T) {
 			}
 			if says("versions-old") != tc.old || says("versions-new") != tc.new {
 				t.Errorf("old: %s, new: %s; want %s, %s", says("versions-old"), says("versions-new"), tc.old, tc.new)
+			}
+			left := time.Duration(0) // until the cluster's own version counts
+			if tc.old == "?" && tc.since == 0 && (tc.versions == cluster || tc.versions == latest) {
+				left = versionSettle
+			}
+			if p.recheck != left {
+				t.Errorf("looks again in %v, want %v", p.recheck, left)
 			}
 			if got["versions-none"] {
 				t.Error("a VM without a node is outdated")

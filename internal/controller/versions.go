@@ -48,9 +48,10 @@ func (p *pass) otherVersions(ctx context.Context) map[string]bool {
 		st.NodeVersions = &v1alpha1.PoolNodeVersions{Kubernetes: kubernetes, Containerd: containerd, Since: metav1.NewTime(p.now().Truncate(time.Second))}
 	}
 	since := st.NodeVersions.Since.Time
-	settled := true
+	settled, certain := true, since // from then on, new VMs get these versions
 	if k := versionsOf(hc).Kubernetes; k == v1alpha1.SameAsCluster || k == v1alpha1.LatestPatch {
-		if left := versionSettle - p.now().Sub(since); left > 0 {
+		certain = since.Add(versionSettle)
+		if left := certain.Sub(p.now()); left > 0 {
 			settled = false
 			p.recheckIn(left)
 		}
@@ -77,8 +78,8 @@ func (p *pass) otherVersions(ctx context.Context) map[string]bool {
 		differs := kubernetes != "" && kubelet != kubernetes ||
 			containerd != "" && plainVersion(info.ContainerRuntimeVersion) != containerd
 		// A newer VM that has other versions all the same would get them again: replacing it
-		// would never end.
-		if differs && !createdAt(e, p.now()).Before(since) {
+		// would never end. One from while the cluster's own version changed may have got the old one.
+		if differs && !createdAt(e, p.now()).Before(certain) {
 			differs = false
 		}
 		if differs && !settled {
