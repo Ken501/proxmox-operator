@@ -28,6 +28,15 @@ load() {
   docker exec "$1" rm /root/images.tar
 }
 step() { printf '\n==> %s\n' "$*"; }
+# The distributions' package servers fail now and then. The last try shows all that it does
+build() {
+  for wait in 10 30; do
+    docker build -q "$@" && return
+    echo "docker build failed; trying again in $wait seconds"
+    sleep $wait
+  done
+  docker build --progress plain "$@"
+}
 
 cleanup() {
   status=$?
@@ -53,8 +62,8 @@ work=$(mktemp -d)
 trap cleanup EXIT
 
 step "Build the images"
-docker build -q -t $IMAGE .
-docker build -q --build-arg BASE="$HOST_BASE" -t $HOST:e2e test/kind
+build -t $IMAGE .
+build --build-arg BASE="$HOST_BASE" -t $HOST:e2e test/kind
 
 step "Create the cluster"
 kind create cluster --name $CLUSTER --image "$NODE_IMAGE" --kubeconfig "$work/kubeconfig" --wait 120s
