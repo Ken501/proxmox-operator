@@ -486,6 +486,11 @@ func (f *fakeProxmox) power(node string, vmid int, on bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if on && v.running {
+		upid := f.task("qmstart", node)
+		f.tasks[upid] = proxmox.TaskStatus{Status: "stopped", ExitStatus: fmt.Sprintf("VM %d already running", vmid)}
+		return upid, nil
+	}
 	v.running = on
 	if f.ran == nil {
 		f.ran = map[int]bool{}

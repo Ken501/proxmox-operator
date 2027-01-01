@@ -235,6 +235,17 @@ func (p *templatePass) observe(ctx context.Context) error {
 			}
 			continue
 		}
+		if res.Status != "running" && !res.IsTemplate() {
+			// The listing may be some seconds old, and Proxmox refuses to start a VM that runs.
+			s, err := p.Proxmox.VMStatus(ctx, res.Node, int(res.VMID))
+			if proxmox.IsNotFound(err) || proxmox.IsForbidden(err) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("reading the status of VM %d: %w", vmid, err)
+			}
+			res.Status = s.Status
+		}
 		p.owned[vmid] = ownedTemplate{res: res, cfg: cfg}
 		if recorded {
 			continue
