@@ -892,6 +892,8 @@ one replica is away for that moment: give it a second one and a PodDisruptionBud
   `deleteEmptyDirData`;
 - has a rule the operator doesn't judge: required pod affinity or anti-affinity, topology spread
   with `DoNotSchedule`, host ports, resource claims, or a node selector with the node's name;
+- tolerates cordoned nodes, for example with `tolerations: [{operator: Exists}]`, because it could
+  come back at once;
 - is younger than `consolidateAfter`.
 
 **It stops**, and the node is used again, when the room is gone, a budget begins to hold, pods wait
@@ -968,6 +970,10 @@ To remove a VM the operator:
 Evicting a pod deletes its `emptyDir` data, as `kubectl drain --delete-emptydir-data` does, and
 a pod without a controller, such as a Deployment, isn't created again. Set `drainNodes: false`
 to do all this yourself.
+
+A pod that tolerates every taint, or `node.kubernetes.io/unschedulable`, can be put on the cordoned
+node again. It is evicted once. If it comes back, the operator neither evicts it again nor waits for
+it, and the pod stops when the VM does. Give applications only the tolerations they need.
 
 When scaling down it removes failed VMs first, then VMs not ready yet, then the newest. To keep
 a node for as long as there is another one to remove, for example while a long job runs on it,

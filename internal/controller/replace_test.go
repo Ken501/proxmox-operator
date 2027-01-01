@@ -352,6 +352,33 @@ func TestReplaceOutdatedStopped(t *testing.T) {
 	}
 }
 
+// A pod that comes back to the cordoned node, because it tolerates that, is evicted once and then goes
+// with the VM.
+func TestReplaceOutdatedPodComesBack(t *testing.T) {
+	s := startReplacing(t, "replace-returns", 1, nil)
+	s.r.DrainTimeout = time.Hour
+	again := func(suffix string) *corev1.Pod {
+		return podOn(t, s.first[0], s.name+suffix, owned("100m", func(p *corev1.Pod) { p.Spec.Tolerations = everything }))
+	}
+	pod := again("-a")
+	s.change()
+	s.until("evicted", func() bool { return podGone(t, pod) })
+	if s.left() != 1 {
+		t.Fatal("the VM was deleted together with the pod")
+	}
+	node := getNode(t, s.first[0]) // the test's clock is ahead of the one that pods are created by
+	node.Annotations[replacingAnnotation] = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	update(t, node)
+	pod = again("-b")
+	for range 20 {
+		s.pass()
+		if s.left() == 1 && podGone(t, pod) {
+			t.Fatal("the pod that came back was evicted again")
+		}
+	}
+	s.until("replaced", s.finished)
+}
+
 func removeBudget(t *testing.T, budget *policyv1.PodDisruptionBudget) {
 	t.Helper()
 	if err := k8sClient.Delete(context.Background(), budget); err != nil {

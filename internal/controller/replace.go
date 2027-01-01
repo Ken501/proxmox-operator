@@ -326,7 +326,7 @@ func (p *pass) replaceMoving(ctx context.Context, o old, outdated int, working f
 		p.recheckIn(removingPause - took)
 		return working("%d VM(s) to replace left; moving the pods off node %s", outdated, o.node.Name)
 	}
-	left, blocked, err := p.evictPods(ctx, o.node)
+	left, blocked, err := p.evictPods(ctx, o.node, since)
 	p.recheckIn(removingPause)
 	switch {
 	case err != nil:
