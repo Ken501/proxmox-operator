@@ -9,15 +9,21 @@
     pvekit_containerd_pin: "{{ pvekit_containerd_version | ternary(pvekit_pin | join(pvekit_containerd_version), '') }}"
     pvekit_kubernetes_pin: "{{ pvekit_kubernetes_version | ternary(pvekit_pin | join(pvekit_kubernetes_version), '') }}"
     pvekit_proxy_environment: "{{ {'http_proxy': pvekit_proxy, 'https_proxy': pvekit_proxy, 'no_proxy': pvekit_no_proxy} if pvekit_proxy else {} }}"
+    pvekit_has_joined: |
+      [ -s /etc/kubernetes/kubelet.conf ] || exit 1
+      certificate=$(sed -n 's/^ *client-certificate: *//p' /etc/kubernetes/kubelet.conf | tr -d '"')
+      [ -z "$certificate" ] || [ -s "$certificate" ] || exit 1
   tasks:
-    # kubeadm writes this file when a node joins, so joined hosts are left alone
+    # Joined hosts are left alone. The kubelet writes this file before the cluster gives it the certificate
+    # that the file names, so a join that was cut off in between leaves the one without the other
     - name: Check whether the host already joined
-      ansible.builtin.stat:
-        path: /etc/kubernetes/kubelet.conf
+      ansible.builtin.shell: "{{ pvekit_has_joined }}"
+      changed_when: false
+      failed_when: pvekit_joined.rc not in [0, 1]
       register: pvekit_joined
 
     - name: Prepare the host
-      when: pvekit_install_packages and not pvekit_joined.stat.exists
+      when: pvekit_install_packages and pvekit_joined.rc != 0
       block:
         - name: Check the distribution
           ansible.builtin.assert:
@@ -409,7 +415,7 @@
             enabled: true
 
     - name: Join
-      when: not pvekit_joined.stat.exists
+      when: pvekit_joined.rc != 0
       block:
         - name: Write the join configuration
           ansible.builtin.copy:
@@ -422,10 +428,34 @@
             pvekit_kubelet: "{{ {'kubeletExtraArgs': pvekit_arguments} if pvekit_arguments else {} }}"
           no_log: true
 
+        # kubeadm refuses a host that has the files of a join that was cut off. Only those are deleted:
+        # without kubelet.conf or the mark, a ca.crt is somebody else's. The kubelet may have gone on by
+        # itself, and have joined the host in the meantime
+        - name: Clean up after a join that was cut off
+          ansible.builtin.shell: |
+            cd /etc/kubernetes || exit 1
+            if [ -e kubelet.conf ] || [ -e pvekit-joining ]; then
+              pkill -KILL -x kubeadm
+              systemctl stop kubelet
+              if ( {{ pvekit_has_joined | indent(14) }}
+              ); then
+                systemctl start kubelet || exit 1
+                exit 0
+              fi
+              rm -f kubelet.conf bootstrap-kubelet.conf pki/ca.crt || exit 1
+            fi
+            [ -e pki/ca.crt ] || touch pvekit-joining
+          changed_when: false
+
         - name: Run kubeadm join
           ansible.builtin.command: kubeadm join --config /etc/kubernetes/pvekit-join.json
           args:
             creates: /etc/kubernetes/kubelet.conf
+
+        - name: Remember that the join is complete
+          ansible.builtin.file:
+            path: /etc/kubernetes/pvekit-joining
+            state: absent
       always:
         - name: Delete the join configuration
           ansible.builtin.file:

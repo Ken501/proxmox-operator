@@ -83,6 +83,17 @@ docker run -d --name $HOST --hostname $HOST --network kind --privileged --cgroup
   --tmpfs /run --tmpfs /tmp -v /var -v /lib/modules:/lib/modules:ro $HOST:e2e
 ssh-keygen -q -t ed25519 -N '' -f "$work/id"
 docker exec -i $HOST sh -c 'install -d -m 700 -o ubuntu -g ubuntu /home/ubuntu/.ssh && cat > /home/ubuntu/.ssh/authorized_keys && chown ubuntu:ubuntu /home/ubuntu/.ssh/authorized_keys' < "$work/id.pub"
+# What a join leaves that the control plane was away for: the kubelet has written this file, but never got
+# the certificate. Such a host hasn't joined
+docker exec -i $HOST sh -c 'mkdir -p /etc/kubernetes/pki && echo old > /etc/kubernetes/pki/ca.crt && cat > /etc/kubernetes/kubelet.conf' <<YAML
+apiVersion: v1
+kind: Config
+users:
+- name: default-auth
+  user:
+    client-certificate: /var/lib/kubelet/pki/kubelet-client-current.pem
+    client-key: /var/lib/kubelet/pki/kubelet-client-current.pem
+YAML
 address=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' $HOST)
 
 cp=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' $CP)
@@ -189,6 +200,7 @@ step "Check the results"
 [ "$(docker exec $HOST cat /etc/pvekit-e2e)" = "hello from a Secret" ]
 [ -z "$(k -n kube-system get secrets --field-selector type=bootstrap.kubernetes.io/token -l pvekit.dev/hostconfig -o name)" ]
 docker exec $HOST test ! -e /etc/kubernetes/pvekit-join.json
+docker exec $HOST test ! -e /etc/kubernetes/pvekit-joining
 [ "$(docker exec $HOST systemctl is-enabled swap.target)" = masked ]
 docker exec $HOST grep -q '^resolvConf: /run/systemd/resolve/resolv.conf$' /var/lib/kubelet/config.yaml
 docker exec $HOST test ! -e /run/systemd/resolve/resolv.conf

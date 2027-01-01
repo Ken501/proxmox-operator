@@ -601,7 +601,9 @@ With `kubeadmJoin`, for each run the operator:
    and installs containerd and the cluster's minor version of kubeadm and kubelet from
    `pkgs.k8s.io` or [your mirror](#kubernetespackages);
 4. runs `kubeadm join`, pinning the cluster's CA. A host that has
-   `/etc/kubernetes/kubelet.conf` already joined and doesn't join again;
+   `/etc/kubernetes/kubelet.conf` and the certificate it names already joined and doesn't join
+   again. What a join left that was cut off, for example by an outage of the control plane, is
+   deleted before the next one;
 5. lets the kubelet use `/etc/resolv.conf` if the DNS file that the cluster's kubelet configuration
    names doesn't exist on the host. This is so when the control plane runs `systemd-resolved` and the
    host doesn't;
