@@ -262,9 +262,7 @@ func TestReplaceOutdatedNoIdleVMForBudget(t *testing.T) {
 	if s.most != 1 || s.left() != 1 || !strings.Contains(s.says(), "a PodDisruptionBudget holds pod default/"+s.name+"-a") {
 		t.Fatalf("up to %d VMs, %d of the first, says %q", s.most, s.left(), s.says())
 	}
-	if err := k8sClient.Delete(context.Background(), budget); err != nil {
-		t.Fatal(err)
-	}
+	removeBudget(t, budget)
 	s.until("replaced", s.finished)
 }
 
@@ -277,6 +275,87 @@ func TestReplaceOutdatedBesideBudget(t *testing.T) {
 	s.passes(40)
 	if np := getNodePool(t, s.name); s.left() != 1 || len(np.Status.VMs) != 2 {
 		t.Errorf("%d VMs, %d of the first; want 2 and 1: %s", len(np.Status.VMs), s.left(), s.says())
+	}
+}
+
+// When the pods can no longer leave once the new VM is there, it goes again after a while, and never
+// the old one. One that runs pods by then stays.
+func TestReplaceOutdatedStopped(t *testing.T) {
+	cordon := func(node string, on bool) {
+		n := getNode(t, node)
+		n.Spec.Unschedulable = on
+		update(t, n)
+	}
+	for name, tt := range map[string]struct {
+		stop     func(s *replacing, pod *corev1.Pod) (goOn func())
+		used     bool // the new VM runs a pod
+		cordoned int
+	}{
+		"budget": {stop: func(_ *replacing, pod *corev1.Pod) func() {
+			budget := heldByBudget(t, pod)
+			return func() { removeBudget(t, budget) }
+		}},
+		"used": {used: true, stop: func(_ *replacing, pod *corev1.Pod) func() {
+			budget := heldByBudget(t, pod)
+			return func() { removeBudget(t, budget) }
+		}},
+		"cordoned": {cordoned: 1, stop: func(s *replacing, _ *corev1.Pod) func() {
+			cordon(s.first[0], true)
+			return func() { cordon(s.first[0], false) }
+		}},
+		"protected": {stop: func(_ *replacing, pod *corev1.Pod) func() {
+			pod.Annotations = map[string]string{v1alpha1.DoNotDisruptAnnotation: "true"}
+			update(t, pod)
+			return func() {
+				pod.Annotations = nil
+				update(t, pod)
+			}
+		}},
+		"closed": {stop: func(s *replacing, _ *corev1.Pod) func() {
+			s.edit(func(spec *v1alpha1.VMNodePoolSpec) {
+				spec.Disruption.Budgets = []v1alpha1.DisruptionBudget{{Nodes: "0"}}
+			})
+			return func() { s.edit(func(spec *v1alpha1.VMNodePoolSpec) { spec.Disruption.Budgets = nil }) }
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := startReplacing(t, "replace-stop-"+name, 1, nil)
+			pod := podOn(t, s.first[0], s.name+"-a", owned("100m", func(p *corev1.Pod) { p.Labels = map[string]string{"app": s.name} }))
+			s.change()
+			s.until("a new VM", func() bool {
+				vms := getNodePool(t, s.name).Status.VMs
+				return len(vms) == 2 && vms[0].Phase == v1alpha1.VMPhaseReady && vms[1].Phase == v1alpha1.VMPhaseReady
+			})
+			goOn := tt.stop(s, pod)
+			want := 1
+			if tt.used {
+				want = 2
+				s.passes(1)
+				vms := getNodePool(t, s.name).Status.VMs
+				other := vms[0].Name
+				if other == s.first[0] {
+					other = vms[1].Name
+				}
+				podOn(t, other, s.name+"-b", owned("100m", nil))
+			}
+			s.passes(40)
+			vms := getNodePool(t, s.name).Status.VMs
+			if s.left() != 1 || len(vms) != want || podGone(t, pod) || cordonedNodes(t, s.name) != tt.cordoned {
+				t.Fatalf("%d VMs, %d of the first, pod gone: %v, %d nodes cordoned; want %d, 1, false, %d: %s", len(vms), s.left(), podGone(t, pod), cordonedNodes(t, s.name), want, tt.cordoned, s.says())
+			}
+			if s.most != 2 {
+				t.Errorf("%d VMs at once, want 2", s.most)
+			}
+			goOn()
+			s.until("replaced", s.finished)
+		})
+	}
+}
+
+func removeBudget(t *testing.T, budget *policyv1.PodDisruptionBudget) {
+	t.Helper()
+	if err := k8sClient.Delete(context.Background(), budget); err != nil {
+		t.Fatal(err)
 	}
 }
 

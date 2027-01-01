@@ -69,6 +69,7 @@ type pass struct {
 	tryAgain bool               // the VMs added for them earlier have all arrived
 	stuck    []string           // VMs that should have joined long ago
 	extraFor *v1alpha1.VMStatus // the outdated VM that one more VM is created for, when known
+	allStay  bool               // no outdated VM may be replaced now
 	lacking  []string           // VMs whose node should have offered something long ago, and what
 	outside  []*candidate       // the pools that pods go to because this one is out of room
 	retryAt  time.Time          // when VMs may be created again after a failure; zero when not waiting
