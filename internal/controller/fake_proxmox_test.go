@@ -46,7 +46,8 @@ type fakeProxmox struct {
 	// agentDown makes guest agents not answer, as before they are installed.
 	agentDown bool
 	// guestFile, when set, answers for the files of guests; without it, each VM has a host key.
-	mountPoints []string // what guests answer for their mount points
+	mountPoints []string                // what guests answer for their mount points
+	mountsOf    func(vmid int) []string // the same for each guest, in place of mountPoints
 	guestFile   func(vmid int, path string) (string, error)
 	// downloadErr fails starting a download, badImage the download itself.
 	downloadErr error
@@ -631,6 +632,9 @@ func (f *fakeProxmox) GuestMountPoints(_ context.Context, node string, vmid int)
 	}
 	if _, err := f.vm(node, vmid); err != nil {
 		return nil, err
+	}
+	if f.mountsOf != nil {
+		return f.mountsOf(vmid), nil
 	}
 	return f.mountPoints, nil
 }
