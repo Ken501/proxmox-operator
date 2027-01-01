@@ -105,8 +105,8 @@ func (r *HostConfigReconciler) drainHosts(ctx context.Context, hc *v1alpha1.Host
 		}
 		late := r.now().Sub(h.DrainStartedAt.Time) > r.DrainTimeout
 		switch {
-		case err != nil:
-			// Not even a timeout starts a run on a node that couldn't be cordoned.
+		case err != nil && (left == 0 || !late):
+			// Not even a timeout starts a run on a node that couldn't be cordoned, or whose pods aren't known.
 			waits = append(waits, fmt.Sprintf("draining node %s: %v", h.Name, err))
 		case left == 0:
 		case late:
