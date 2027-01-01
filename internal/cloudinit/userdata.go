@@ -139,14 +139,19 @@ func parseMapping(doc string) (*yaml.Node, error) {
 }
 
 // ValidateUserData checks that doc parses as a cloud-config mapping and doesn't set
-// the user when user is set.
-func ValidateUserData(doc, user string) error {
+// the user when user is set. What it has for the keys in lists must be lists: UserData adds to them.
+func ValidateUserData(doc, user string, lists ...string) error {
 	root, err := parseMapping(doc)
 	if err != nil {
 		return err
 	}
 	if user != "" && (hasKey(root, "user") || hasKey(root, "users")) {
 		return errors.New("userData sets user or users, and so does spec.user; set the user in one place")
+	}
+	for _, key := range lists {
+		if _, err := listAt(root, key); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -155,8 +160,9 @@ func hasKey(m *yaml.Node, key string) bool {
 	return valueOf(m, key) != nil
 }
 
+// valueOf returns the value of key. Of a key that is there twice, cloud-init takes the last one.
 func valueOf(m *yaml.Node, key string) *yaml.Node {
-	for i := 0; i+1 < len(m.Content); i += 2 {
+	for i := len(m.Content) - 2; i >= 0; i -= 2 {
 		if m.Content[i].Value == key {
 			return m.Content[i+1]
 		}
@@ -166,7 +172,7 @@ func valueOf(m *yaml.Node, key string) *yaml.Node {
 
 // setKey sets key to value, replacing any value the user set.
 func setKey(m *yaml.Node, key string, value *yaml.Node) {
-	for i := 0; i+1 < len(m.Content); i += 2 {
+	for i := len(m.Content) - 2; i >= 0; i -= 2 {
 		if m.Content[i].Value == key {
 			m.Content[i+1] = value
 			return
@@ -175,17 +181,31 @@ func setKey(m *yaml.Node, key string, value *yaml.Node) {
 	m.Content = append(m.Content, scalar(key), value)
 }
 
+// listAt returns the sequence at key, or nil when there is none yet: the key is missing or has no value.
+func listAt(m *yaml.Node, key string) (*yaml.Node, error) {
+	switch v := valueOf(m, key); {
+	case v == nil || v.Kind == yaml.ScalarNode && v.Tag == "!!null":
+		return nil, nil
+	case v.Kind == yaml.SequenceNode:
+		return v, nil
+	case v.Kind == yaml.AliasNode && v.Alias.Kind == yaml.SequenceNode:
+		// A copy: what is added belongs to this key only.
+		return &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: slices.Clone(v.Alias.Content)}, nil
+	}
+	return nil, fmt.Errorf("userData's %s must be a list", key)
+}
+
 // appendTo appends item to the sequence at key, creating it when missing.
 func appendTo(m *yaml.Node, key string, item *yaml.Node) error {
-	seq := valueOf(m, key)
+	seq, err := listAt(m, key)
+	if err != nil {
+		return err
+	}
 	if seq == nil {
 		seq = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-		m.Content = append(m.Content, scalar(key), seq)
-	}
-	if seq.Kind != yaml.SequenceNode {
-		return fmt.Errorf("userData's %s must be a list", key)
 	}
 	seq.Content = append(seq.Content, item)
+	setKey(m, key, seq)
 	return nil
 }
 
