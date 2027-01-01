@@ -3,7 +3,8 @@
 ARG BASE=mirror.gcr.io/library/ubuntu:24.04
 FROM $BASE
 RUN id ubuntu || useradd -m -s /bin/bash ubuntu
-# The source left behind doesn't work, which must not stop the operator
+# The source left behind doesn't work, which must not stop the operator. Rocky Linux's list of mirrors
+# is down now and then, when its main server still works
 RUN if command -v apt-get; then \
       apt-get update && \
       DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -18,6 +19,8 @@ RUN if command -v apt-get; then \
       printf '[old]\nname=old\nbaseurl=http://127.0.0.1:9/\n' > /etc/zypp/repos.d/kubernetes.repo; \
     else \
       printf 'minrate=50k\ntimeout=15\n' >> /etc/dnf/dnf.conf && \
+      { dnf -q makecache || \
+        sed -i 's/^mirrorlist=/#&/; s/^#\(baseurl=\)/\1/; s#=http://dl\.rocky#=https://dl.rocky#' /etc/yum.repos.d/rocky*.repo; } && \
       dnf install -y dbus-daemon iproute kmod openssh-server procps-ng python3 sudo systemd systemd-udev && \
       dnf clean all && \
       systemctl enable sshd && \
