@@ -43,6 +43,19 @@ func (tt *templateTest) phase(want v1alpha1.TemplatePhase) *v1alpha1.VMTemplate 
 	return nil
 }
 
+// Proxmox lists a VM as stopped for some seconds after it was started, and refuses to start it again.
+func TestTemplatePrepareListedLate(t *testing.T) {
+	tt, host := newPrepareTest(t, "tpl-prep-late", nil)
+	tt.pve.oldList = true
+	tt.phase(v1alpha1.TemplatePhasePreparing)
+	tt.want(tt.pass(5), v1alpha1.ReasonBuilding)
+	*host = cloudinit.PreparedName
+	tt.want(tt.pass(6), v1alpha1.ReasonReady)
+	if n := tt.count("Power"); n != 2 { // on, and off again
+		t.Errorf("started and stopped %d times, want 2; calls = %q", n, tt.pve.calls)
+	}
+}
+
 func TestTemplatePrepare(t *testing.T) {
 	size := resource.MustParse("8Gi")
 	tt, host := newPrepareTest(t, "tpl-prep", func(pr *v1alpha1.TemplatePreparation) { pr.DiskSize = &size })
