@@ -58,11 +58,9 @@ func chaosOptions(seed uint64, s *v1alpha1.VMNodePoolSpec) (said []string) {
 	some("repair", func() { s.Repair = &v1alpha1.Repair{After: "3m", MaxUnhealthy: "100%"} })
 	some("failover", func() { s.Failover = &v1alpha1.Failover{After: "3m", MaxNodes: 1} })
 	some("budget", func() { s.Disruption.Budgets = []v1alpha1.DisruptionBudget{{Nodes: "1"}} })
-	if s.Disruption.Budgets == nil {
-		some("a budget for half of every hour", func() {
-			s.Disruption.Budgets = []v1alpha1.DisruptionBudget{{Nodes: "0", Schedule: "0 * * * *", Duration: "30m"}}
-		})
-	}
+	some("a budget for half of every hour", func() {
+		s.Disruption.Budgets = append(s.Disruption.Budgets, v1alpha1.DisruptionBudget{Nodes: "0", Schedule: "0 * * * *", Duration: "30m"})
+	})
 	some("placement", func() {
 		s.Placement.Strategy = []v1alpha1.PlacementStrategy{v1alpha1.PlacementPack, v1alpha1.PlacementMostFreeMemory, v1alpha1.PlacementMostFreeCPU}[rnd.IntN(3)]
 		s.Placement.Weights = map[string]v1alpha1.NodeWeight{"pve1": 3, "pve2": 0}
@@ -581,6 +579,13 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		deleteNode()
 		settle(0)
 		clear(apart)
+	}
+	if slices.ContainsFunc(spec.Disruption.Budgets, func(b v1alpha1.DisruptionBudget) bool { return b.Schedule != "" }) {
+		now = now.Truncate(time.Hour).Add(time.Hour)
+		cores++
+		note("%d cores, when the budget begins to keep all VMs", cores)
+		change(func(np *v1alpha1.VMNodePool) { np.Spec.VM.Cores = cores })
+		settle(len(ours()))
 	}
 	if vms := ours(); options && len(vms) > 0 {
 		note("%s needs maintenance", vms[0].node)
