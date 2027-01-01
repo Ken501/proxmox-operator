@@ -408,6 +408,9 @@ func (f *fakeProxmox) CloneVM(_ context.Context, node string, vmid int, opts pro
 	upid := f.task("qmclone", node)
 	f.tasks[upid] = proxmox.TaskStatus{Status: "running"}
 	f.vms[opts.NewID] = &fakeVM{vmid: opts.NewID, node: target, clonePool: opts.Pool, cloneTask: upid, cloneOf: vmid, cfg: cfg}
+	maps.DeleteFunc(f.firewalls, func(path string, _ *fakeFirewall) bool { // it goes with the VM that had it
+		return strings.HasSuffix(path, fmt.Sprintf("/qemu/%d/firewall", opts.NewID))
+	})
 	if f.ran[opts.NewID] {
 		f.vms[opts.NewID].mistaken = 3
 		delete(f.ran, opts.NewID)
