@@ -157,8 +157,9 @@ Jobs are deleted after a day.
 ## A resource won't delete
 
 A VMNodePool waits until its VMs are gone from Proxmox. Look at its condition and events: a
-VM that was moved out of the pool has a `VMOutsidePool` event and must be deleted by hand. A
-[paused](operations.md#pausing) node pool waits until you resume it.
+VM that was moved out of the pool has a `VMOutsidePool` event and must be deleted by hand.
+Compare its name in Proxmox with the one in the event first: somebody else's VM can have the
+VMID by now. A [paused](operations.md#pausing) node pool waits until you resume it.
 
 Only if Proxmox is gone for good, remove the finalizer. **The VMs are then left behind**:
 

@@ -264,12 +264,14 @@ func (p *pass) sync(ctx context.Context) {
 				p.fail(ctx, e, blame, msg)
 			}
 		case v1alpha1.VMPhaseDeleting:
-			// Gone once its VMID is free. A VMID still taken is a clone or a destroy
-			// in flight, or a VM someone moved out of the pool.
+			// Gone once its VMID is free, or was: somebody else's VM may have it by now. A VMID
+			// still taken otherwise is a clone or a destroy in flight, or a VM someone moved out
+			// of the pool.
 			free, err := p.Proxmox.VMIDFree(ctx, int(e.VMID))
 			working := false
 			if err == nil && !free {
 				_, working, _ = p.pending(ctx, int(e.VMID))
+				free = p.destroyed(ctx, int(e.VMID))
 			}
 			switch {
 			case err != nil:
@@ -1295,6 +1297,18 @@ func (p *pass) storageBusy(ctx context.Context, vmid int, disks map[string][]str
 		p.mu.Unlock()
 	}
 	return 0, false
+}
+
+// destroyed reports whether Proxmox says that it has destroyed a VM.
+func (p *pass) destroyed(ctx context.Context, vmid int) bool {
+	p.mu.Lock()
+	upid := p.destroys[vmid].upid
+	p.mu.Unlock()
+	if upid == "" {
+		return false
+	}
+	ts, err := p.Proxmox.TaskStatus(ctx, upid)
+	return err == nil && ts.Done() && ts.Err() == nil
 }
 
 // refused records that Proxmox failed to destroy a VM. It reports whether that has gone on
