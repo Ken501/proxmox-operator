@@ -28,6 +28,7 @@ type chaosPods struct {
 	cordoned map[string]bool
 	joined   func(vm string) bool // nil: every VM that is Ready joins
 	version  string               // of Kubernetes, which new nodes get
+	install  func() string        // the version that a new node gets right now
 	kubelets map[string]string    // VM and when it was created, and its version, also when its node comes back
 	spread   int32                // the pods must be spread evenly, over at least this many nodes; 0 turns it off
 	class    string               // StorageClass of the pods' volumes, "" for pods without
@@ -219,7 +220,7 @@ func (c *chaosPods) installed(e v1alpha1.VMStatus) {
 	}
 	id := e.Name + "@" + e.CreatedAt.String()
 	if c.kubelets[id] == "" {
-		c.kubelets[id] = c.version
+		c.kubelets[id] = c.install()
 	}
 	for _, n := range c.nodes() {
 		if n.Name == e.Name && n.Status.NodeInfo.KubeletVersion == "" {
