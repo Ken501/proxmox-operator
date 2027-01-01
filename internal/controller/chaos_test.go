@@ -14,6 +14,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -260,6 +261,11 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	if options && scaling && seed%5 == 0 {
 		pods.spread = 1 + int32(seed%2)
 		note("the pods must be spread evenly over at least %d node(s)", pods.spread)
+	}
+	if options && scaling && seed%7 == 0 {
+		pods.class, pods.claims = name, map[string]int{}
+		storageClass(t, name, "csi.example.com", storagev1.VolumeBindingWaitForFirstConsumer)
+		note("the pods have volumes")
 	}
 	// otherPod adds or removes a pod. There are few enough for one VM each and one that is replaced.
 	otherPod := func() {

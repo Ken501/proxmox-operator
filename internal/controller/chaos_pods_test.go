@@ -30,7 +30,17 @@ type chaosPods struct {
 	version  string               // of Kubernetes, which new nodes get
 	kubelets map[string]string    // VM and when it was created, and its version, also when its node comes back
 	spread   int32                // the pods must be spread evenly, over at least this many nodes; 0 turns it off
+	class    string               // StorageClass of the pods' volumes, "" for pods without
+	claims   map[string]int       // app → how far its volume is
 }
+
+// How far a pod's volume is, one step at a tick.
+const (
+	claimMissing = iota
+	claimWaits   // for the pod's node
+	claimBinds   // a node is chosen, and the volume is being created
+	claimBound
+)
 
 func (c *chaosPods) add(app, cpu string) {
 	c.cpu[app] = cpu
@@ -49,6 +59,9 @@ func (c *chaosPods) create(app string) {
 			}}
 		}
 		p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: app, UID: "1", Controller: ptr(true)}}
+		if c.class != "" {
+			p.Spec.Volumes = []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: app}}}}
+		}
 	})
 }
 
@@ -134,6 +147,9 @@ func (c *chaosPods) tick() {
 		}
 	}
 	for _, p := range waits {
+		if c.class != "" && !c.volume(p.Labels["app"], false) {
+			continue
+		}
 		need := p.Spec.Containers[0].Resources.Requests.Cpu().MilliValue()
 		for node, left := range free {
 			fewest := slices.Min(slices.Collect(maps.Values(on)))
@@ -143,6 +159,9 @@ func (c *chaosPods) tick() {
 			if left < need || c.spread > 0 && on[node] > fewest {
 				continue
 			}
+			if c.class != "" && !c.volume(p.Labels["app"], true) {
+				break
+			}
 			if err := k8sClient.SubResource("binding").Create(context.Background(), &p, &corev1.Binding{Target: corev1.ObjectReference{Kind: "Node", Name: node}}); err != nil {
 				c.t.Fatal(err)
 			}
@@ -151,6 +170,46 @@ func (c *chaosPods) tick() {
 			break
 		}
 	}
+}
+
+// volume takes the volume of an app a step further, and reports whether its pod can be placed: a
+// claim comes later than the pod, and its volume is created once there is a node for the pod. An app
+// that comes back finds its volume again.
+func (c *chaosPods) volume(app string, placed bool) bool {
+	c.t.Helper()
+	step := c.claims[app]
+	switch {
+	case step == claimMissing:
+		claimOf(c.t, app, &c.class, nil)
+	case step == claimWaits && !placed:
+		return true
+	case step == claimWaits, step == claimBinds:
+		var claim corev1.PersistentVolumeClaim
+		if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: app}, &claim); err != nil {
+			c.t.Fatal(err)
+		}
+		if step == claimBinds {
+			claim.Status.Phase = corev1.ClaimBound
+			if err := k8sClient.Status().Update(context.Background(), &claim); err != nil {
+				c.t.Fatal(err)
+			}
+			break
+		}
+		createForTest(c.t, &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: app}, Spec: corev1.PersistentVolumeSpec{
+			AccessModes: claim.Spec.AccessModes, Capacity: claim.Spec.Resources.Requests, StorageClassName: c.class,
+			ClaimRef:               &corev1.ObjectReference{Kind: "PersistentVolumeClaim", Namespace: claim.Namespace, Name: claim.Name, UID: claim.UID},
+			PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: "csi.example.com", VolumeHandle: app}},
+		}})
+		claim.Spec.VolumeName = app
+		if err := k8sClient.Update(context.Background(), &claim); err != nil {
+			c.t.Fatal(err)
+		}
+	default:
+		return true
+	}
+	c.claims[app]++
+	c.note("volume of %s: step %d", app, c.claims[app])
+	return false
 }
 
 // installed tells the version of a VM's kubelet, which stays what it was when the VM joined first.
