@@ -301,3 +301,40 @@ func TestDrainWithNewPodDisruptionBudget(t *testing.T) {
 		t.Errorf("VMs = %+v, want one that waits for the budget", np.Status.VMs)
 	}
 }
+
+// twoBudgets makes a pod one that Kubernetes never evicts: it answers with an error when a pod has
+// more than one PodDisruptionBudget.
+func twoBudgets(t *testing.T, pod *corev1.Pod) {
+	t.Helper()
+	pod.Status.Phase = corev1.PodRunning // the budgets ignore Pending pods
+	if err := k8sClient.Status().Update(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"-one", "-two"} {
+		create(t, &policyv1.PodDisruptionBudget{
+			ObjectMeta: metav1.ObjectMeta{Namespace: pod.Namespace, Name: pod.Name + suffix},
+			Spec:       policyv1.PodDisruptionBudgetSpec{Selector: &metav1.LabelSelector{MatchLabels: pod.Labels}},
+		})
+	}
+}
+
+// A pod that can't be evicted doesn't keep the others from leaving in time.
+func TestDrainGoesOnAfterError(t *testing.T) {
+	const name = "drain-error"
+	_, r, node := drainSetup(t, name)
+	stuck := podOn(t, node.Name, name+"-a", nil) // the first in the list
+	twoBudgets(t, stuck)
+	others := []*corev1.Pod{podOn(t, node.Name, name+"-b", nil), podOn(t, node.Name, name+"-c", nil)}
+	scaleTo(t, name, 0)
+	if err := reconcileOnce(t, r, name); err == nil || !strings.Contains(err.Error(), "evicting pod default/"+stuck.Name) {
+		t.Errorf("error = %v, want one about %s", err, stuck.Name)
+	}
+	for _, pod := range others {
+		if !podGone(t, pod) {
+			t.Errorf("%s wasn't evicted", pod.Name)
+		}
+	}
+	if podGone(t, stuck) {
+		t.Errorf("%s was deleted in spite of its budgets", stuck.Name)
+	}
+}
