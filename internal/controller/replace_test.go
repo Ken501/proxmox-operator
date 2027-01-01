@@ -1,8 +1,10 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -77,6 +79,9 @@ func (s *replacing) pass() {
 			continue
 		}
 		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: e.Name, Labels: map[string]string{nodePoolLabel: s.name}}}
+		if k := np.Spec.Kubernetes; k != nil {
+			maps.Copy(node.Labels, k.Labels)
+		}
 		create(s.t, node)
 		node.Spec.Taints = nil // which a cluster does once the node is Ready
 		if err := k8sClient.Update(context.Background(), node); err != nil {
@@ -264,6 +269,60 @@ func TestReplaceOutdatedNoIdleVMForBudget(t *testing.T) {
 	}
 	removeBudget(t, budget)
 	s.until("replaced", s.finished)
+}
+
+// The same with pods that couldn't run on the new VM either. Those that could are moved.
+func TestReplaceOutdatedNoIdleVMForPods(t *testing.T) {
+	for name, tt := range map[string]struct {
+		key, value string // what the pod's volume wants of its node; value "" stands for the node's name
+		cpu        string
+		cores      int32 // that VMs have from now on
+		goes       bool
+	}{
+		"local":   {key: corev1.LabelHostname, cpu: "100m", cores: 2},
+		"smaller": {cpu: "1500m", cores: 1},
+		"small":   {cpu: "500m", cores: 1, goes: true},
+		"zone":    {key: "zone", value: "a", cpu: "100m", cores: 2, goes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := startReplacing(t, "replace-tied-"+name, 1, func(spec *v1alpha1.VMNodePoolSpec) {
+				spec.Kubernetes = &v1alpha1.KubernetesNode{Labels: map[string]string{"zone": "a"}}
+			})
+			if tt.key != "" {
+				createForTest(t, &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: s.name}, Spec: corev1.PersistentVolumeSpec{
+					AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, Capacity: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+					PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: "csi.example.com", VolumeHandle: s.name}},
+					NodeAffinity: &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
+						{Key: tt.key, Operator: corev1.NodeSelectorOpIn, Values: []string{cmp.Or(tt.value, s.first[0])}},
+					}}}}},
+				}})
+				claimOf(t, s.name, nil, func(c *corev1.PersistentVolumeClaim) { c.Spec.VolumeName = s.name })
+				var claim corev1.PersistentVolumeClaim
+				if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: s.name}, &claim); err != nil {
+					t.Fatal(err)
+				}
+				claim.Status.Phase = corev1.ClaimBound
+				if err := k8sClient.Status().Update(context.Background(), &claim); err != nil {
+					t.Fatal(err)
+				}
+			}
+			podOn(t, s.first[0], s.name+"-a", owned(tt.cpu, func(p *corev1.Pod) {
+				if tt.key != "" {
+					using(s.name)(p)
+				}
+			}))
+			s.edit(func(spec *v1alpha1.VMNodePoolSpec) { spec.VM.Cores = tt.cores })
+			s.change()
+			if tt.goes {
+				s.until("replaced", s.finished)
+				return
+			}
+			s.passes(40)
+			if s.most != 1 || s.left() != 1 || !strings.Contains(s.says(), "-a has no room on another node") {
+				t.Errorf("up to %d VMs, %d of the first, says %q", s.most, s.left(), s.says())
+			}
+		})
+	}
 }
 
 // The new VM is for the one that can go, not for the oldest.
