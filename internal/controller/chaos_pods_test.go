@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -28,6 +29,7 @@ type chaosPods struct {
 	joined   func(vm string) bool // nil: every VM that is Ready joins
 	version  string               // of Kubernetes, which new nodes get
 	kubelets map[string]string    // VM and when it was created, and its version, also when its node comes back
+	spread   int32                // the pods must be spread evenly, over at least this many nodes; 0 turns it off
 }
 
 func (c *chaosPods) add(app, cpu string) {
@@ -40,6 +42,12 @@ func (c *chaosPods) create(app string) {
 	waitingPod(c.t, fmt.Sprintf("%s-%d", app, c.made), c.pool, c.now(), func(p *corev1.Pod) {
 		requesting(c.cpu[app])(p)
 		p.Labels = map[string]string{"app": app, "chaos": c.pool}
+		if c.spread > 0 {
+			p.Spec.TopologySpreadConstraints = []corev1.TopologySpreadConstraint{{
+				MaxSkew: 1, MinDomains: &c.spread, TopologyKey: corev1.LabelHostname, WhenUnsatisfiable: corev1.DoNotSchedule,
+				LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"chaos": c.pool}},
+			}}
+		}
 		p.OwnerReferences = []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: app, UID: "1", Controller: ptr(true)}}
 	})
 }
@@ -93,7 +101,9 @@ func (c *chaosPods) tick() {
 		}
 	}
 	free := map[string]int64{} // node → its free millicores
+	on := map[string]int{}     // node → its pods, also when it takes no more
 	for _, n := range c.nodes() {
+		on[n.Name] = 0
 		if n.Spec.Unschedulable != c.cordoned[n.Name] {
 			c.cordoned[n.Name] = n.Spec.Unschedulable
 			c.note("node %s is cordoned: %v", n.Name, n.Spec.Unschedulable)
@@ -120,18 +130,24 @@ func (c *chaosPods) tick() {
 			c.create(p.Labels["app"])
 		default:
 			free[p.Spec.NodeName] -= p.Spec.Containers[0].Resources.Requests.Cpu().MilliValue()
+			on[p.Spec.NodeName]++
 		}
 	}
 	for _, p := range waits {
 		need := p.Spec.Containers[0].Resources.Requests.Cpu().MilliValue()
 		for node, left := range free {
-			if left < need {
+			fewest := slices.Min(slices.Collect(maps.Values(on)))
+			if len(on) < int(c.spread) {
+				fewest = 0
+			}
+			if left < need || c.spread > 0 && on[node] > fewest {
 				continue
 			}
 			if err := k8sClient.SubResource("binding").Create(context.Background(), &p, &corev1.Binding{Target: corev1.ObjectReference{Kind: "Node", Name: node}}); err != nil {
 				c.t.Fatal(err)
 			}
 			free[node] -= need
+			on[node]++
 			break
 		}
 	}
