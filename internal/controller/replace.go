@@ -219,22 +219,17 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 		if msg := p.notUp(vms, active, nodeOf, len(nodes.Items) > 0); msg != "" {
 			return waiting("%d VM(s) to replace stay for now: %s", outdated, msg)
 		}
-		var why []string
-		for _, o := range may {
-			if _, err := p.podsToMove(ctx, o); err != nil {
-				why = append(why, fmt.Sprintf("%s: %v", o.vm.Name, err))
-			}
-		}
-		if len(why) == len(may) { // a new VM would only stand idle
+		next, why := p.nextToGo(ctx, may)
+		if next == nil { // a new VM would only stand idle
 			return waiting("%d VM(s) to replace stay for now: %s", outdated, list(append(why, stay...), "; "))
 		}
-		p.extraFor = p.nextToGo(ctx, may)
+		p.extraFor = next
 		np.Status.ExtraVMs = 1 // withoutExtra takes it back when limits or room don't allow it
 		return working("%d VM(s) to replace left; creating a new one", outdated)
 	}
 	if len(active) < wanted(np) {
 		if moving == nil {
-			p.extraFor = p.nextToGo(ctx, may)
+			p.extraFor, _ = p.nextToGo(ctx, may)
 		}
 		return working("%d VM(s) to replace left; creating a new one", outdated)
 	}
@@ -423,14 +418,20 @@ func (p *pass) freesName() bool {
 	})
 }
 
-// nextToGo returns the first of the VMs whose pods may leave, nil when there is none.
-func (p *pass) nextToGo(ctx context.Context, may []old) *v1alpha1.VMStatus {
+// nextToGo returns the first of the VMs whose pods may leave once there is room for them, or why
+// those of each must stay. It asks the API server about the pods of no more VMs than it needs to.
+func (p *pass) nextToGo(ctx context.Context, may []old) (next *v1alpha1.VMStatus, why []string) {
 	for _, o := range may {
-		if _, err := p.podsToMove(ctx, o); err == nil {
-			return o.vm
+		move, err := p.podsToMove(ctx, o)
+		if err == nil {
+			err = p.mayEvict(ctx, move)
 		}
+		if err == nil {
+			return o.vm, nil
+		}
+		why = append(why, fmt.Sprintf("%s: %v", o.vm.Name, err))
 	}
-	return nil
+	return nil, why
 }
 
 // extraSize is the size of the VM that takes the place of an outdated one, if the pool still has

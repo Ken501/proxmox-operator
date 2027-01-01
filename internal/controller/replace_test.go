@@ -253,6 +253,50 @@ func TestReplaceOutdatedNoIdleVM(t *testing.T) {
 	s.until("replaced", s.finished)
 }
 
+// The same with a pod that a PodDisruptionBudget holds.
+func TestReplaceOutdatedNoIdleVMForBudget(t *testing.T) {
+	s := startReplacing(t, "replace-held", 1, nil)
+	budget := heldByBudget(t, podOn(t, s.first[0], s.name+"-a", owned("100m", nil)))
+	s.change()
+	s.passes(40)
+	if s.most != 1 || s.left() != 1 || !strings.Contains(s.says(), "a PodDisruptionBudget holds pod default/"+s.name+"-a") {
+		t.Fatalf("up to %d VMs, %d of the first, says %q", s.most, s.left(), s.says())
+	}
+	if err := k8sClient.Delete(context.Background(), budget); err != nil {
+		t.Fatal(err)
+	}
+	s.until("replaced", s.finished)
+}
+
+// The new VM is for the one that can go, not for the oldest.
+func TestReplaceOutdatedBesideBudget(t *testing.T) {
+	s := startReplacing(t, "replace-beside", 2, nil)
+	heldByBudget(t, podOn(t, s.first[0], s.name+"-a", owned("100m", nil)))
+	s.change()
+	s.until("half replaced", func() bool { return s.left() == 1 })
+	s.passes(40)
+	if np := getNodePool(t, s.name); s.left() != 1 || len(np.Status.VMs) != 2 {
+		t.Errorf("%d VMs, %d of the first; want 2 and 1: %s", len(np.Status.VMs), s.left(), s.says())
+	}
+}
+
+// heldByBudget lets no pod like this one be evicted.
+func heldByBudget(t *testing.T, pod *corev1.Pod) *policyv1.PodDisruptionBudget {
+	t.Helper()
+	pod.Status.Phase = corev1.PodRunning // one that isn't Ready may go in spite of a budget
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+	if err := k8sClient.Status().Update(context.Background(), pod); err != nil {
+		t.Fatal(err)
+	}
+	pdb := &policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Namespace: pod.Namespace, Name: pod.Name}, Spec: policyv1.PodDisruptionBudgetSpec{MaxUnavailable: ptr(intstr.FromInt32(0)), Selector: &metav1.LabelSelector{MatchLabels: pod.Labels}}}
+	create(t, pdb)
+	pdb.Status.ObservedGeneration = pdb.Generation
+	if err := k8sClient.Status().Update(context.Background(), pdb); err != nil {
+		t.Fatal(err)
+	}
+	return pdb
+}
+
 // Pods that must not be moved keep their node; the others are replaced.
 func TestReplaceOutdatedPodsStay(t *testing.T) {
 	for name, tt := range map[string]struct {
@@ -272,18 +316,7 @@ func TestReplaceOutdatedPodsStay(t *testing.T) {
 			keeps := getNodePool(t, s.name).Status.VMs[0]
 			pod := podOn(t, keeps.Name, s.name+"-a", tt.pod)
 			if name == "pdb" {
-				pod.Status.Phase = corev1.PodRunning // one that isn't Ready may go in spite of a budget
-				pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
-				if err := k8sClient.Status().Update(context.Background(), pod); err != nil {
-					t.Fatal(err)
-				}
-				zero := intstr.FromInt32(0)
-				pdb := &policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: s.name}, Spec: policyv1.PodDisruptionBudgetSpec{MaxUnavailable: &zero, Selector: &metav1.LabelSelector{MatchLabels: pod.Labels}}}
-				create(t, pdb)
-				pdb.Status.ObservedGeneration = pdb.Generation
-				if err := k8sClient.Status().Update(context.Background(), pdb); err != nil {
-					t.Fatal(err)
-				}
+				heldByBudget(t, pod)
 			}
 			s.change()
 			s.until("half replaced", func() bool { return s.left() == 1 })
