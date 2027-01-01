@@ -143,7 +143,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			r.Recorder = chaosEvents(func(text string) { said = append(said, text) })
 		}
 		r.Now, r.DrainTimeout, r.ScaleForPods = func() time.Time { return now }, 10*time.Minute, scaling
-		r.CheckAddresses = options
+		r.CheckAddresses, r.LabelNodes = options, options
 		return r
 	}
 	r := restart()
@@ -216,6 +216,36 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		if err := reconcileOnce(t, &CloudInitConfigReconciler{Client: k8sClient, Proxmox: pve}, cic.Name); err != nil {
 			t.Fatal(err)
 		}
+	}
+
+	// The VMs can have a firewall, which they must have before they run.
+	var firewall *v1alpha1.Firewall
+	setFirewall := func(port string) {
+		note("the firewall lets port %s in", port)
+		firewall = workersFirewall()
+		firewall.Rules[0].Ports = []string{port}
+		before := pve.before
+		defer func() { pve.before = before }()
+		pve.before, pve.err, pve.updateErr = nil, nil, nil
+		changeFirewall(t, pve, name+"-config", func(cic *v1alpha1.CloudInitConfig) { cic.Spec.Firewall = firewall })
+	}
+	if options && seed%5 == 1 {
+		setFirewall("22")
+	}
+	// open says what is wrong with the firewall of a VM, "" when it is as it should be.
+	open := func(v *fakeVM) string {
+		if firewall == nil {
+			return ""
+		}
+		want, err := firewallRules(firewall)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := proxmox.GuestFirewall(v.node, "qemu", int64(v.vmid))
+		if fw := pve.firewalls[path]; fw == nil || ptrValue(fw.options.Enable) != 1 || fw.options.PolicyIn != "DROP" || !slices.EqualFunc(fw.rules, want, sameRule) || !strings.Contains(v.cfg["net0"], firewallOn) {
+			return fmt.Sprintf("the firewall of VM %d is %+v with %s", v.vmid, fw, v.cfg["net0"])
+		}
+		return ""
 	}
 
 	// The HostConfig can set the version of Kubernetes, which changes at times.
@@ -414,7 +444,12 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		}
 	}
 	badStarts := false
+	began := map[*fakeVM]bool{}
+	exposed := "" // what was wrong with the firewall of a VM when it was started for the first time
 	pve.startExit = func(vmid int) string {
+		if v := pve.vms[vmid]; !began[v] {
+			began[v], exposed = true, cmp.Or(exposed, open(v))
+		}
 		delete(hung, vmid)
 		if !k3s {
 			delete(apart, pve.vms[vmid])
@@ -447,7 +482,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		serviceWith(t, name, "")
 	}
 	addressed := map[string]bool{} // VMs whose address the operator knew after the last pass
-	cores, gone := int32(2), false
+	cores, gone, role := int32(2), false, defaultRole
 	phases := map[string]v1alpha1.VMPhase{}
 	// forgotten is how many VMs the operator may not find again, because they are still being cloned or
 	// their node is offline.
@@ -482,6 +517,12 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		}
 		said = nil
 		clear(asked)
+		pve.firewallErr = nil
+		if rnd.IntN(100) < trouble {
+			method := []string{"rules", "add", "delete", "options", "set"}[rnd.IntN(5)]
+			note("the firewall doesn't answer to %q", method)
+			pve.firewallErr = map[string]error{method: &proxmox.APIError{StatusCode: 596, Message: "Connection timed out"}}
+		}
 		err := reconcileOnce(t, r, name)
 		if len(asked) > 0 { // one that can't leave doesn't keep the others
 			for _, p := range pods.pods() {
@@ -510,6 +551,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		}
 		if err != nil {
 			note("pass: %v", err)
+		}
+		if exposed != "" {
+			fatal("a VM started, but %s", exposed)
 		}
 		if twice != 0 {
 			fatal("VM %d is started, but it runs", twice)
@@ -593,8 +637,22 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			stick(leaving[rnd.IntN(len(leaving))].Labels["app"])
 		}
 	}
+	setRole := func(to string) {
+		role = to
+		note("the nodes have the role %q", role)
+		change(func(np *v1alpha1.VMNodePool) { np.Spec.Kubernetes = &v1alpha1.KubernetesNode{Role: &to} })
+	}
+	clearFirewall := func() {
+		locked(func() {
+			if paths := slices.Sorted(maps.Keys(pve.firewalls)); len(paths) > 0 {
+				path := paths[rnd.IntN(len(paths))]
+				note("somebody clears %s", path)
+				pve.firewalls[path] = &fakeFirewall{}
+			}
+		})
+	}
 	for range 60 {
-		switch rnd.IntN(map[bool]int{false: 20, true: 30}[options]) {
+		switch rnd.IntN(map[bool]int{false: 20, true: 34}[options]) {
 		case 0:
 			if scaling {
 				otherPod()
@@ -685,6 +743,24 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		case 18, 19:
 			pve.oldList = !pve.oldList
 			note("Proxmox lists running VMs as stopped: %v", pve.oldList)
+		case 30, 31:
+			if firewall != nil && rnd.IntN(2) == 0 {
+				setFirewall([]string{"22", "443", "8443"}[rnd.IntN(3)])
+				break
+			}
+			clearFirewall()
+		case 32:
+			setRole([]string{"worker", "apps", ""}[rnd.IntN(3)])
+		case 33:
+			if nodes := pods.nodes(); len(nodes) > 0 {
+				n := nodes[rnd.IntN(len(nodes))]
+				note("somebody changes the labels of node %s", n.Name)
+				n.Labels[cpuLabel] = "99"
+				delete(n.Labels, vmidLabel)
+				if err := k8sClient.Update(context.Background(), &n); err != nil {
+					fatal("labels: %v", err)
+				}
+			}
 		case 28, 29:
 			if scaling {
 				nodes := pods.nodes() // one that hasn't joined yet is up to the HostConfig
@@ -761,6 +837,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		vms := ours()
 		on := map[string]int{} // Proxmox node → its devices in use
 		for _, v := range vms {
+			if what := open(v); what != "" {
+				return what
+			}
 			n := len(mappingsIn(v.cfg))
 			if on[v.node] += n; devices != (n == 1) || on[v.node] > 2 {
 				return fmt.Sprintf("VM %d has %d devices, and %s has given away %d", v.vmid, n, v.node, on[v.node])
@@ -785,6 +864,26 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			}
 			if e.Phase != v1alpha1.VMPhaseReady || !held[e.Name] && (len(e.Outdated) > 0 || !sized) || !v.running || v.cfg["name"] != e.Name || strings.HasPrefix(e.Name, "vm") {
 				return fmt.Sprintf("VM %d is %+v, with %v", i, e, v.cfg)
+			}
+		}
+		np := getNodePool(t, name)
+		for _, n := range pods.nodes() {
+			at := slices.IndexFunc(np.Status.VMs, func(e v1alpha1.VMStatus) bool { return e.Name == n.Name })
+			if !options || at < 0 {
+				continue
+			}
+			want := vmLabels(&np, np.Status.VMs[at], sizeOf(&np, &np.Status.VMs[at]))
+			if role != "" {
+				want[rolePrefix+role] = ""
+			}
+			for key, value := range n.Labels {
+				if w, ok := want[key]; (strings.HasPrefix(key, "pvekit.dev/") || strings.HasPrefix(key, rolePrefix)) && (!ok || w != value) {
+					return fmt.Sprintf("node %s has the label %s=%s, want %q", n.Name, key, value, want)
+				}
+				delete(want, key)
+			}
+			if len(want) > 0 {
+				return fmt.Sprintf("node %s lacks the labels %q", n.Name, want)
 			}
 		}
 		if left := orphans(); len(left) > 0 {
@@ -853,6 +952,15 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		note("%d cores, when the budget begins to keep all VMs", cores)
 		change(func(np *v1alpha1.VMNodePool) { np.Spec.VM.Cores = cores })
 		settle(len(ours()))
+	}
+	if options {
+		clearFirewall()
+		setRole("storage")
+		settle(len(ours()))
+		if firewall != nil {
+			setFirewall("6443")
+			settle(len(ours()))
+		}
 	}
 	if vms := ours(); options && len(vms) > 0 {
 		note("%s needs maintenance", vms[0].node)
