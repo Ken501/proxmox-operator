@@ -16,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
@@ -57,6 +58,9 @@ func chaosOptions(seed uint64, s *v1alpha1.VMNodePoolSpec) (said []string) {
 	some("repair", func() { s.Repair = &v1alpha1.Repair{After: "3m", MaxUnhealthy: "100%"} })
 	some("failover", func() { s.Failover = &v1alpha1.Failover{After: "3m", MaxNodes: 1} })
 	some("budget", func() { s.Disruption.Budgets = []v1alpha1.DisruptionBudget{{Nodes: "1"}} })
+	some("a budget for half of every hour", func() {
+		s.Disruption.Budgets = append(s.Disruption.Budgets, v1alpha1.DisruptionBudget{Nodes: "0", Schedule: "0 * * * *", Duration: "30m"})
+	})
 	some("placement", func() {
 		s.Placement.Strategy = []v1alpha1.PlacementStrategy{v1alpha1.PlacementPack, v1alpha1.PlacementMostFreeMemory, v1alpha1.PlacementMostFreeCPU}[rnd.IntN(3)]
 		s.Placement.Weights = map[string]v1alpha1.NodeWeight{"pve1": 3, "pve2": 0}
@@ -111,10 +115,14 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		note("%v, but it's done", err)
 		return nil, err
 	}}
+	var said []string // the events of the last pass
 	restart := func() *VMNodePoolReconciler {
 		r := newNodePoolReconciler(pve)
 		r.Client, r.Reader = flaky, flaky
-		r.Recorder = nil // the fake one blocks after 100 events, and nobody reads them
+		r.Recorder = nil // the fake one blocks after 100 events
+		if options {
+			r.Recorder = chaosEvents(func(text string) { said = append(said, text) })
+		}
 		r.Now, r.DrainTimeout, r.ScaleForPods = func() time.Time { return now }, 10*time.Minute, scaling
 		r.CheckAddresses = options
 		return r
@@ -325,7 +333,18 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		if taken != "" {
 			joined = pods.nodes()
 		}
+		said = nil
 		err := reconcileOnce(t, r, name)
+		for _, b := range spec.Disruption.Budgets {
+			if b.Schedule == "" || now.UTC().Minute() >= 30 {
+				continue
+			}
+			for _, text := range said {
+				if strings.Contains(text, "has run nothing since") || strings.Contains(text, "room on other nodes") || strings.Contains(text, "the VM is outdated") {
+					fatal("the budget keeps all VMs now, but: %s", text)
+				}
+			}
+		}
 		if err != nil {
 			note("pass: %v", err)
 		}
@@ -522,44 +541,71 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		pass()
 	}
 	forgotten = 0
-	settle := func(want int) {
-		for range 240 {
-			pve.completeClones()
-			pve.completeTasks("OK")
-			pass()
-		}
+	// wrong says what isn't as it should be, "" when all is well.
+	wrong := func(want int) string {
 		st := getNodePool(t, name).Status
 		if scaling {
 			// Without repair, a VM whose node was deleted stays, but the pods get another one.
 			used := slices.DeleteFunc(slices.Clone(st.VMs), func(e v1alpha1.VMStatus) bool { return spec.Repair == nil && isApart(e.Name) })
 			if what := pods.wrong(used); what != "" {
-				fatal("%s", what)
+				return what
 			}
 			want = len(st.VMs)
 		}
 		vms := ours()
 		if len(st.VMs) != want || len(vms) != want {
-			fatal("%d VMs in the status and %d in Proxmox, want %d", len(st.VMs), len(vms), want)
+			return fmt.Sprintf("%d VMs in the status and %d in Proxmox, want %d", len(st.VMs), len(vms), want)
 		}
 		for i, v := range vms {
-			e := st.VMs[slices.IndexFunc(st.VMs, func(e v1alpha1.VMStatus) bool { return int(e.VMID) == v.vmid })]
+			at := slices.IndexFunc(st.VMs, func(e v1alpha1.VMStatus) bool { return int(e.VMID) == v.vmid })
+			if at < 0 {
+				return fmt.Sprintf("VM %d isn't in the status", v.vmid)
+			}
+			e := st.VMs[at]
 			sized := v.cfg["cores"] == fmt.Sprint(cores) || spec.Scaling != nil && slices.ContainsFunc(spec.Scaling.Sizes, func(s v1alpha1.VMSize) bool { return v.cfg["cores"] == fmt.Sprint(s.Cores) })
 			if np := getNodePool(t, name); inMaintenance(&np, v.node) || np.Status.EmptiedProxmoxNodes != np.Annotations[v1alpha1.MaintenanceAnnotation] {
-				fatal("VM %d is on %s, and emptied are %q", i, v.node, np.Status.EmptiedProxmoxNodes)
+				return fmt.Sprintf("VM %d is on %s, and emptied are %q", i, v.node, np.Status.EmptiedProxmoxNodes)
 			}
 			if e.Phase != v1alpha1.VMPhaseReady || len(e.Outdated) > 0 || !v.running || !sized || v.cfg["name"] != e.Name || strings.HasPrefix(e.Name, "vm") {
-				fatal("VM %d is %+v, with %v", i, e, v.cfg)
+				return fmt.Sprintf("VM %d is %+v, with %v", i, e, v.cfg)
 			}
 		}
 		if left := orphans(); len(left) > 0 {
-			fatal("ISOs without a VM: %v", left)
+			return fmt.Sprintf("ISOs without a VM: %v", left)
+		}
+		return ""
+	}
+	// settle waits until all has been well for a while, which is longer than the operator waits for
+	// anything when nothing fails.
+	settle := func(want int) {
+		what, well := "", 0
+		for i := 0; i < 240 && well < 60; i++ {
+			pve.completeClones()
+			pve.completeTasks("OK")
+			pass()
+			if what = wrong(want); what == "" {
+				well++
+			} else {
+				well = 0
+			}
+		}
+		if well < 60 {
+			fatal("%s", cmp.Or(what, "it doesn't stay as it should be"))
 		}
 	}
+
 	settle(int(*getNodePool(t, name).Spec.Replicas))
 	if options && scaling {
 		deleteNode()
 		settle(0)
 		clear(apart)
+	}
+	if slices.ContainsFunc(spec.Disruption.Budgets, func(b v1alpha1.DisruptionBudget) bool { return b.Schedule != "" }) {
+		now = now.Truncate(time.Hour).Add(time.Hour)
+		cores++
+		note("%d cores, when the budget begins to keep all VMs", cores)
+		change(func(np *v1alpha1.VMNodePool) { np.Spec.VM.Cores = cores })
+		settle(len(ours()))
 	}
 	if vms := ours(); options && len(vms) > 0 {
 		note("%s needs maintenance", vms[0].node)
@@ -625,4 +671,11 @@ func joinHosts(t *testing.T, name string, running func(string) bool, now time.Ti
 	if err := k8sClient.Status().Update(context.Background(), hc); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// chaosEvents gets the text of every event.
+type chaosEvents func(text string)
+
+func (f chaosEvents) Eventf(_, _ runtime.Object, _, _, _, note string, args ...any) {
+	f(fmt.Sprintf(note, args...))
 }
