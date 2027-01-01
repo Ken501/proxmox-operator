@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -95,8 +96,14 @@ func chaosHosts(t *testing.T, seed uint64) {
 	rnd := rand.New(rand.NewPCG(seed, 3))
 	name := fmt.Sprintf("chaoshosts-%d", seed)
 	joins, drains := seed%2 == 0, seed%4 == 0
-	if joins {
+	// The groups of the tokens that hosts join with, and the version of a cluster of k3s or RKE2
+	kind, group, version := seed/2%3, "system:bootstrappers:kubeadm:default-node-token", ""
+	switch {
+	case joins && kind == 0:
 		createClusterInfo(t)
+	case joins:
+		group, version = "system:bootstrappers:k3s:default-node-token", []string{"", "v1.36.8+k3s1", "v1.36.8+rke2r1"}[kind]
+		create(t, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: testNamespace, Name: "kube-root-ca.crt"}, Data: map[string]string{"ca.crt": string(testCA(t))}})
 	}
 	play := func(n int) []v1alpha1.Playbook {
 		return []v1alpha1.Playbook{{Inline: fmt.Sprintf("- hosts: all\n  tasks: [] # config-%d\n", n)}}
@@ -107,8 +114,13 @@ func chaosHosts(t *testing.T, seed uint64) {
 	rt := newRollout(t, name, 3, func(s *v1alpha1.HostConfigSpec) {
 		s.Playbooks = play(0)
 		s.Rollout = &v1alpha1.Rollout{MaxUnavailable: "1", Drain: drains}
-		if joins {
+		switch {
+		case joins && kind == 0:
 			s.KubeadmJoin = &v1alpha1.KubeadmJoin{}
+		case joins && kind == 1:
+			s.K3sJoin = &v1alpha1.K3sJoin{ServerURL: "https://k3s.example.com:6443"}
+		case joins:
+			s.RKE2Join = &v1alpha1.RKE2Join{ServerURL: "https://rke2.example.com:9345"}
 		}
 	})
 
@@ -150,6 +162,9 @@ func chaosHosts(t *testing.T, seed uint64) {
 		rt.r = hostConfigReconciler()
 		rt.r.Now = func() time.Time { return rt.now }
 		rt.r.Client, rt.r.Reader = flaky, flaky
+		if version != "" {
+			rt.r.ServerVersion = func() (string, error) { return version, nil }
+		}
 		if drains {
 			rt.r.DrainTimeout, rt.r.PodName = DefaultDrainTimeout, "operator-0"
 		}
@@ -209,8 +224,19 @@ func chaosHosts(t *testing.T, seed uint64) {
 					}
 				}
 				for _, s := range runsOf(hc) {
-					if s.JobName == j.Name {
-						r.hosts = s.Hosts
+					if s.JobName != j.Name {
+						continue
+					}
+					r.hosts = s.Hosts
+					var token corev1.Secret
+					if !joins {
+						continue
+					}
+					if err := k8sClient.Get(ctx, types.NamespacedName{Namespace: metav1.NamespaceSystem, Name: tokenSecretName(s.BootstrapTokenID)}, &token); err != nil {
+						fatal("Job %s has no token: %v", j.Name, err)
+					}
+					if !bytes.Contains(files.Data["join.json"], token.Data["token-secret"]) || string(token.Data["auth-extra-groups"]) != group {
+						fatal("Job %s has another token than %s", j.Name, token.Name)
 					}
 				}
 				note("Job %s starts on %v with %s", j.Name, r.hosts, r.text)
