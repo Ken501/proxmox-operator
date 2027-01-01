@@ -163,12 +163,43 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	// The HostConfig can set the version of Kubernetes, which changes at times.
 	patch := 0
 	versions := options && scaling && !k3s && seed%3 == 0
+	follows := []string{"", v1alpha1.SameAsCluster, v1alpha1.LatestPatch}[seed/3%3] // "" for an exact version
 	setVersion := func() string {
+		version := fmt.Sprintf("1.36.%d", patch)
 		hc := getHostConfig(t, name)
-		hc.Spec.KubeadmJoin.Versions = &v1alpha1.NodeVersions{Kubernetes: fmt.Sprintf("1.36.%d", patch)}
+		hc.Spec.KubeadmJoin.Versions = &v1alpha1.NodeVersions{Kubernetes: cmp.Or(follows, version)}
 		update(t, hc)
-		note("Kubernetes %s", hc.Spec.KubeadmJoin.Versions.Kubernetes)
-		return hc.Spec.KubeadmJoin.Versions.Kubernetes
+		if follows == v1alpha1.LatestPatch {
+			hc.Status.KubernetesVersions = &v1alpha1.KubernetesVersions{Version: version}
+			if err := k8sClient.Status().Update(context.Background(), hc); err != nil {
+				t.Fatal(err)
+			}
+		}
+		note("Kubernetes %s %s", follows, version)
+		return version
+	}
+	// While the control plane is upgraded, its API servers have different versions.
+	upgrading := false
+	serverVersion := func() string {
+		version := patch
+		if upgrading && version > 0 {
+			version -= rand.IntN(2)
+		}
+		return fmt.Sprintf("1.36.%d", version)
+	}
+	if versions && follows == v1alpha1.SameAsCluster {
+		upgraded := setVersion
+		setVersion = func() string {
+			upgrading = patch > 0
+			return upgraded()
+		}
+		start := restart
+		restart = func() *VMNodePoolReconciler {
+			r := start()
+			r.ServerVersion = func() (string, error) { return "v" + serverVersion(), nil }
+			return r
+		}
+		r = restart()
 	}
 
 	fatal := func(format string, args ...any) {
@@ -256,6 +287,12 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	}}
 	if versions {
 		pods.version, pods.kubelets = setVersion(), map[string]string{}
+		pods.install = func() string {
+			if follows != v1alpha1.SameAsCluster {
+				return pods.version
+			}
+			return serverVersion()
+		}
 	}
 	pods.joined = func(vm string) bool { return !isApart(vm) }
 	if options && scaling && seed%5 == 0 {
@@ -345,6 +382,10 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		lost = most
 	}
 	pass := func() {
+		if upgrading && rnd.IntN(8) == 0 {
+			upgrading = false
+			note("all API servers have the new version")
+		}
 		if scaling && !gone {
 			pods.tick()
 			if options {
@@ -357,8 +398,22 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		if taken != "" {
 			joined = pods.nodes()
 		}
+		old := map[string]bool{} // VMs that had another version before
+		if !gone {
+			for _, e := range getNodePool(t, name).Status.VMs {
+				old[e.Name] = slices.Contains(e.Outdated, v1alpha1.OutdatedVersions)
+			}
+		}
 		said = nil
 		err := reconcileOnce(t, r, name)
+		if versions && follows != "" && !gone {
+			st := getNodePool(t, name).Status
+			for _, e := range st.VMs {
+				if slices.Contains(e.Outdated, v1alpha1.OutdatedVersions) && !old[e.Name] && (st.NodeVersions == nil || now.Sub(st.NodeVersions.Since.Time) < 10*time.Minute) {
+					fatal("VM %s is outdated by a version that may still change: %+v", e.Name, st.NodeVersions)
+				}
+			}
+		}
 		for _, b := range spec.Disruption.Budgets {
 			if b.Schedule == "" || now.UTC().Minute() >= 30 {
 				continue
