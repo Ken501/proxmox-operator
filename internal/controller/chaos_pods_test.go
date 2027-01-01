@@ -26,6 +26,8 @@ type chaosPods struct {
 	note     func(string, ...any)
 	cordoned map[string]bool
 	joined   func(vm string) bool // nil: every VM that is Ready joins
+	version  string               // of Kubernetes, which new nodes get
+	kubelets map[string]string    // VM and when it was created, and its version, also when its node comes back
 }
 
 func (c *chaosPods) add(app, cpu string) {
@@ -87,6 +89,7 @@ func (c *chaosPods) tick() {
 	for _, e := range np.Status.VMs {
 		if e.Phase == v1alpha1.VMPhaseReady && c.running(e.Name) && (c.joined == nil || c.joined(e.Name)) {
 			joinNode(c.t, &np, e, time.Hour)
+			c.installed(e)
 		}
 	}
 	free := map[string]int64{} // node → its free millicores
@@ -134,6 +137,25 @@ func (c *chaosPods) tick() {
 	}
 }
 
+// installed tells the version of a VM's kubelet, which stays what it was when the VM joined first.
+func (c *chaosPods) installed(e v1alpha1.VMStatus) {
+	if c.version == "" {
+		return
+	}
+	id := e.Name + "@" + e.CreatedAt.String()
+	if c.kubelets[id] == "" {
+		c.kubelets[id] = c.version
+	}
+	for _, n := range c.nodes() {
+		if n.Name == e.Name && n.Status.NodeInfo.KubeletVersion == "" {
+			n.Status.NodeInfo.KubeletVersion = "v" + c.kubelets[id]
+			if err := k8sClient.Status().Update(context.Background(), &n); err != nil {
+				c.t.Fatal(err)
+			}
+		}
+	}
+}
+
 // wrong says what isn't as it should be once everything has settled: every pod runs, and every node
 // is needed.
 func (c *chaosPods) wrong(vms []v1alpha1.VMStatus) string {
@@ -152,6 +174,9 @@ func (c *chaosPods) wrong(vms []v1alpha1.VMStatus) string {
 	for _, n := range c.nodes() {
 		if !slices.ContainsFunc(vms, func(e v1alpha1.VMStatus) bool { return e.Name == n.Name }) {
 			return fmt.Sprintf("node %s has no VM", n.Name)
+		}
+		if c.version != "" && n.Status.NodeInfo.KubeletVersion != "v"+c.version {
+			return fmt.Sprintf("node %s has %s, not %s", n.Name, n.Status.NodeInfo.KubeletVersion, c.version)
 		}
 		if n.Spec.Unschedulable {
 			return fmt.Sprintf("node %s is cordoned", n.Name)
