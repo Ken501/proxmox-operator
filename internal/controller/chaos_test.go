@@ -160,6 +160,31 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		update(t, hc)
 	}
 
+	// Each VM can have a PCI device. Every Proxmox node has two, and somebody else's VM takes one at times.
+	devices := options && seed%5 == 3
+	if devices {
+		note("with PCI devices")
+		gpu := proxmox.PCIMapping{ID: "gpu-" + name}
+		for _, node := range []string{"pve1", "pve2", "pve3"} {
+			for i := 1; i <= 2; i++ {
+				gpu.Map = append(gpu.Map, fmt.Sprintf("node=%s,path=0000:0%d:00,id=10de:1234", node, i))
+			}
+		}
+		pve.mappings = []proxmox.PCIMapping{gpu}
+		np := getNodePool(t, name)
+		np.Spec.VM.PCIDevices = pciDevices(gpu.ID)
+		update(t, &np)
+	}
+	takeDevice := func(taken bool) {
+		if taken {
+			note("another VM on pve1 has a device")
+			pve.vms[100].cfg["hostpci0"] = "mapping=gpu-" + name
+		} else {
+			delete(pve.vms[100].cfg, "hostpci0")
+		}
+		pve.vms[100].running = taken
+	}
+
 	// The VMs can have static addresses in a second network, hardly more than they need.
 	addresses := options && seed%5 == 2
 	if addresses {
@@ -586,6 +611,10 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 				note("%s is %s", node.Node, node.Status)
 			})
 		case 9:
+			if devices && rnd.IntN(2) == 0 {
+				locked(func() { takeDevice(!pve.vms[100].running) })
+				break
+			}
 			pve.slow = !pve.slow
 			note("slow tasks: %v", pve.slow)
 		case 10:
@@ -643,6 +672,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		for i := range pve.nodes {
 			pve.nodes[i].Status = "online"
 		}
+		if devices {
+			takeDevice(false)
+		}
 	})
 	if spec.Repair == nil {
 		clear(hung)
@@ -670,6 +702,13 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			want = len(st.VMs)
 		}
 		vms := ours()
+		on := map[string]int{} // Proxmox node → its devices in use
+		for _, v := range vms {
+			n := len(mappingsIn(v.cfg))
+			if on[v.node] += n; devices != (n == 1) || on[v.node] > 2 {
+				return fmt.Sprintf("VM %d has %d devices, and %s has given away %d", v.vmid, n, v.node, on[v.node])
+			}
+		}
 		if len(st.VMs) != want || len(vms) != want {
 			return fmt.Sprintf("%d VMs in the status and %d in Proxmox, want %d", len(st.VMs), len(vms), want)
 		}
