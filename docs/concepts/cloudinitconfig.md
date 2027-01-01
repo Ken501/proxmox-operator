@@ -258,7 +258,8 @@ both (`InvalidUserData` otherwise).
 ### `userData`
 
 A cloud-config document. It must start with `#cloud-config`, which the API server
-checks, and be a valid YAML mapping, which the controller checks (`InvalidUserData`).
+checks, and be a valid YAML mapping, which the controller checks (`InvalidUserData`). The keys
+that the operator adds to must be lists, or empty.
 The operator merges its own settings into it for each VM, keeping your document's
 formatting and comments:
 
@@ -380,7 +381,7 @@ status:
 | `Ready` | False | `TemplateNotUsable` | the template has the tag `pvekit`, which marks the operator's own VMs. Its clones would start without their settings, so remove the tag from the template. Or `cloneMode` is `Linked`, and the storage can't do it or isn't the template's |
 | `Ready` | False | `StorageNotFound` | a storage doesn't exist, is disabled or the token has no grant on it |
 | `Ready` | False | `StorageContentMissing` | `storage` doesn't allow `images`, or `isoStorage` doesn't allow `iso` |
-| `Ready` | False | `InvalidUserData` | `userData` isn't a valid YAML mapping, or sets the user that `user` also sets |
+| `Ready` | False | `InvalidUserData` | `userData` isn't a valid YAML mapping, has something else than a list where the operator adds to it, such as `runcmd: reboot`, or sets the user that `user` also sets |
 | `Ready` | False | `Paused` | it is [paused](../operations.md#pausing); the rest of the message says how it is otherwise |
 | `Ready` | Unknown | `ProxmoxError` | the API couldn't be reached; retried with backoff |
 

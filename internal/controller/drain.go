@@ -141,32 +141,44 @@ func (p *pass) reopen(ctx context.Context, e *v1alpha1.VMStatus) error {
 	return nil
 }
 
-// evictFrom evicts the pods on a node, except those that stay.
+// evictFrom evicts the pods on a node, except those that stay. A pod that can't be evicted, for
+// example because it has two PodDisruptionBudgets, doesn't keep the others: err is then about the
+// first of them, and left counts them too.
 func evictFrom(ctx context.Context, c client.Client, reader client.Reader, node *corev1.Node, stays func(*corev1.Pod) bool) (left int, blocked []string, err error) {
 	var pods corev1.PodList
 	if err := reader.List(ctx, &pods, client.MatchingFields{"spec.nodeName": node.Name}); err != nil {
 		return 0, nil, err
 	}
+	var ask []*corev1.Pod
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		if !movable(pod) || stays(pod) {
 			continue
 		}
 		left++
-		if pod.DeletionTimestamp != nil {
-			continue
-		}
-		held, err := evict(ctx, c, pod)
-		switch {
-		case apierrors.IsNotFound(err):
-			left--
-		case held:
-			blocked = append(blocked, pod.Namespace+"/"+pod.Name)
-		case err != nil:
-			return left, blocked, fmt.Errorf("evicting pod %s/%s: %w", pod.Namespace, pod.Name, err)
+		if pod.DeletionTimestamp == nil {
+			ask = append(ask, pod)
 		}
 	}
-	return left, blocked, nil
+	held, errs := make([]bool, len(ask)), make([]error, len(ask))
+	inParallel(len(ask), func(i int) { held[i], errs[i] = evict(ctx, c, ask[i]) })
+	failed := 0
+	for i, pod := range ask {
+		switch {
+		case apierrors.IsNotFound(errs[i]):
+			left--
+		case held[i]:
+			blocked = append(blocked, pod.Namespace+"/"+pod.Name)
+		case errs[i] != nil:
+			if failed++; failed == 1 {
+				err = fmt.Errorf("evicting pod %s/%s: %w", pod.Namespace, pod.Name, errs[i])
+			}
+		}
+	}
+	if failed > 1 {
+		err = fmt.Errorf("%w (and %d more pods)", err, failed-1)
+	}
+	return left, blocked, err
 }
 
 // evict asks the API server to evict a pod. held is true when a PodDisruptionBudget doesn't
