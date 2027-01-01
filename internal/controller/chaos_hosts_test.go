@@ -89,6 +89,27 @@ func (w flakyStatus) Patch(ctx context.Context, obj client.Object, patch client.
 	return errors.Join(w.SubResourceWriter.Patch(ctx, obj, patch, opts...), after)
 }
 
+type flakyEvictions struct {
+	client.SubResourceClient
+	fails func(what string, obj any) (before, after error)
+}
+
+func (c flakyClient) SubResource(name string) client.SubResourceClient {
+	return flakyEvictions{c.Client.SubResource(name), c.fails}
+}
+
+func (e flakyEvictions) Create(ctx context.Context, obj, sub client.Object, opts ...client.SubResourceCreateOption) error {
+	what := "evict"
+	if o := (&client.SubResourceCreateOptions{}).ApplyOptions(opts); len(o.DryRun) > 0 {
+		what = "ask about evicting"
+	}
+	before, after := e.fails(what, obj)
+	if before != nil {
+		return before
+	}
+	return errors.Join(e.SubResourceClient.Create(ctx, obj, sub, opts...), after)
+}
+
 var chaosText = regexp.MustCompile(`# config-\d+`)
 
 func chaosHosts(t *testing.T, seed uint64) {

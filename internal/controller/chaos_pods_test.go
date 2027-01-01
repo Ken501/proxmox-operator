@@ -33,6 +33,7 @@ type chaosPods struct {
 	spread   int32                // the pods must be spread evenly, over at least this many nodes; 0 turns it off
 	class    string               // StorageClass of the pods' volumes, "" for pods without
 	claims   map[string]int       // app → how far its volume is
+	stuck    map[string]error     // app → why its pod can't be evicted
 }
 
 // How far a pod's volume is, one step at a tick.
@@ -232,6 +233,18 @@ func (c *chaosPods) installed(e v1alpha1.VMStatus) {
 	}
 }
 
+// held are the nodes with a pod that can't be evicted.
+func (c *chaosPods) held() map[string]bool {
+	c.t.Helper()
+	nodes := map[string]bool{}
+	for _, p := range c.pods() {
+		if c.stuck[p.Labels["app"]] != nil {
+			nodes[p.Spec.NodeName] = true
+		}
+	}
+	return nodes
+}
+
 // wrong says what isn't as it should be once everything has settled: every pod runs, and every node
 // is needed.
 func (c *chaosPods) wrong(vms []v1alpha1.VMStatus) string {
@@ -247,11 +260,12 @@ func (c *chaosPods) wrong(vms []v1alpha1.VMStatus) string {
 			return fmt.Sprintf("VM %s runs no pod", e.Name)
 		}
 	}
+	held := c.held()
 	for _, n := range c.nodes() {
 		if !slices.ContainsFunc(vms, func(e v1alpha1.VMStatus) bool { return e.Name == n.Name }) {
 			return fmt.Sprintf("node %s has no VM", n.Name)
 		}
-		if c.version != "" && n.Status.NodeInfo.KubeletVersion != "v"+c.version {
+		if c.version != "" && !held[n.Name] && n.Status.NodeInfo.KubeletVersion != "v"+c.version {
 			return fmt.Sprintf("node %s has %s, not %s", n.Name, n.Status.NodeInfo.KubeletVersion, c.version)
 		}
 		if n.Spec.Unschedulable {
