@@ -366,6 +366,11 @@ func TestTemplateProblems(t *testing.T) {
 		"name-pool": {func(tt *templateTest) {
 			tt.pve.vms[9000].cfg["name"], tt.pve.vms[9000].pool = tt.name, testPool
 		}, nil, v1alpha1.ReasonNameTaken},
+		"name-cluster": {func(tt *templateTest) { // built by the operator of another Kubernetes cluster
+			vm := tt.pve.vms[9000]
+			vm.cfg["name"], vm.pool, vm.cfg["tags"] = tt.name, testPool, templateTag
+			vm.cfg["description"] = descCluster + ": another\n" + descVMTemplate + ": " + tt.name + "\n"
+		}, nil, v1alpha1.ReasonNameTaken},
 		"name-taken": {func(tt *templateTest) { tt.pve.vms[9000].cfg["name"] = tt.name }, nil, v1alpha1.ReasonNameTaken},
 		"forbidden": {func(tt *templateTest) {
 			tt.pve.downloadErr = &proxmox.APIError{StatusCode: http.StatusForbidden, Message: "Permission check failed (/nodes/pve1, Sys.AccessNetwork)"}
@@ -376,12 +381,25 @@ func TestTemplateProblems(t *testing.T) {
 			if tc.change != nil {
 				tc.change(tt)
 			}
+			before := len(tt.built())
 			tt.want(tt.pass(3), tc.reason)
-			if n := tt.count("CreateVM") + tt.count("DeleteVM"); n != 0 || len(tt.built()) != 0 {
+			if n := tt.count("CreateVM") + tt.count("DeleteVM"); n != 0 || len(tt.built()) != before {
 				t.Errorf("calls = %q", tt.pve.calls)
 			}
 		})
 	}
+}
+
+// Templates with other names don't matter, whoever made them, also while Proxmox lists them without one.
+func TestTemplatesOfOthers(t *testing.T) {
+	tt := newTemplateTest(t, "tpl-others", nil)
+	for vmid, of := range map[int]string{9000: "another", 9001: testCluster} {
+		vm := tt.pve.vms[vmid]
+		vm.cfg["name"], vm.pool, vm.cfg["tags"] = "tpl-else", testPool, templateTag
+		vm.cfg["description"] = descCluster + ": " + of + "\n" + descVMTemplate + ": tpl-else\n"
+	}
+	tt.pve.vms[9000].cfg["tags"], tt.pve.vms[9000].nameless = "", 99
+	tt.want(tt.pass(20), v1alpha1.ReasonReady)
 }
 
 func TestTemplateValidation(t *testing.T) {
