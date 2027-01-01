@@ -186,6 +186,28 @@ func TestHostDrainBudgetAndTimeout(t *testing.T) {
 	rt.cordoned("0")
 }
 
+// A pod that can't be evicted doesn't hold a host for longer than the timeout.
+func TestHostDrainError(t *testing.T) {
+	rt := newDrain(t, "hde", 1, "1")
+	stuck := podOn(t, "hde-0", "hde-a", nil)
+	twoBudgets(t, stuck)
+	other := podOn(t, "hde-0", "hde-b", nil)
+	rt.change("two")
+	hc := rt.run("")
+	if m := hc.Status.Hosts[0].Message; !strings.Contains(m, "evicting pod default/hde-a") {
+		t.Fatalf("message = %q", m)
+	}
+	if !podGone(t, other) {
+		t.Error("the other pod wasn't evicted")
+	}
+	rt.now = rt.now.Add(DefaultDrainTimeout + time.Second)
+	rt.run("0")
+	if podGone(t, stuck) {
+		t.Error("the pod was deleted in spite of its budgets")
+	}
+	rt.cordoned("0")
+}
+
 func TestHostDrainFailedRun(t *testing.T) {
 	rt := newDrain(t, "hdf", 2, "1")
 	rt.change("broken")
