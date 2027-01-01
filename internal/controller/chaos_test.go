@@ -564,8 +564,12 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	if vms := ours(); options && len(vms) > 0 {
 		note("%s needs maintenance", vms[0].node)
 		annotate(v1alpha1.MaintenanceAnnotation, vms[0].node)
+		used := map[int]bool{} // also by the pools that other tests left
+		if err := takenByPools(context.Background(), k8sClient, used); err != nil {
+			fatal("%v", err)
+		}
 		next := 102 // 101 is a container
-		for pve.vms[next] != nil {
+		for pve.vms[next] != nil || used[next] {
 			next++
 		}
 		take(fmt.Sprintf("10.0.%d.%d", next/256, next%256))
