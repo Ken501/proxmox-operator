@@ -387,6 +387,8 @@ rebuild them:
   cluster has a new UID, so it leaves the old VMs alone and creates new ones.
 - **VMNodePools** restored without their status find their VMs in Proxmox again. A node that was cordoned
   because its VM was about to be deleted or replaced is uncordoned, and the pool decides anew.
+  A pool that [scales with the pods](concepts/vmnodepool.md#scaling-for-pending-pods) keeps all the VMs that it finds, up to
+  `limits.maxVMs`. Those that no pod uses go again as usual.
 - **HostConfigs** restored without their status run once more on every host. Hosts that
   joined are left alone, and your playbooks run again.
 - **Secrets** (the Proxmox token, SSH keys) need your own backup. Include

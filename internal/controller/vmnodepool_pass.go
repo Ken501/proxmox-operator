@@ -307,8 +307,10 @@ func (p *pass) sync(ctx context.Context) {
 			p.event(ctx, &e, warning, "VMDisappeared", "VM %s (VMID %d) is no longer in Proxmox", e.Name, e.VMID)
 		}
 	}
+	adopted := false
 	for vmid, obs := range p.vms {
 		if !recorded[vmid] {
+			adopted = true
 			e := v1alpha1.VMStatus{Name: cmp.Or(obs.cfg["name"], obs.res.Name), VMID: int32(vmid), Node: obs.res.Node, Phase: v1alpha1.VMPhaseCreating, CreatedAt: &metav1.Time{Time: now}} //nolint:gosec // VMIDs fit
 			if name := nameFromISO(obs.cfg["ide2"]); name != "" && name != e.Name {
 				e.InitialName = name
@@ -327,6 +329,10 @@ func (p *pass) sync(ctx context.Context) {
 	}
 	slices.SortFunc(kept, func(a, b v1alpha1.VMStatus) int { return strings.Compare(a.Name, b.Name) })
 	p.nodePool.Status.VMs = kept
+	if n := len(activeVMs(kept)); adopted && scalesForPods(p.nodePool) && n > target(p.nodePool) {
+		// How many VMs the pods needed is lost with the status. They all stay, and go once they are empty.
+		p.nodePool.Status.DesiredReplicas = int32(n) //nolint:gosec // as many as there are VMs
+	}
 }
 
 // cloneInFlight reports whether the clone of a VM missing from the pool may still be
