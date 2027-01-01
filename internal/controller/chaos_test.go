@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"slices"
 	"strconv"
@@ -444,6 +445,65 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			note("%s fails", call)
 		}
 	}
+	// Each VM gets host keys of its own a while after its start, in place of the template's. The agents of
+	// some may not read files: those VMs announce their key, or can't.
+	type hostKey struct {
+		key     string
+		later   int // how often it isn't there yet
+		mayNot  bool
+		silence bool
+	}
+	const templateKey = 1e6
+	keys := map[*fakeVM]*hostKey{}
+	keyOf := func(vmid int) *hostKey {
+		v := pve.vms[vmid]
+		if keys[v] == nil {
+			n := len(keys)
+			keys[v] = &hostKey{key: testHostKey(templateKey + 1 + n), later: n % 4, mayNot: n%5 == 3, silence: n%10 == 3}
+		}
+		return keys[v]
+	}
+	if options {
+		pve.guestFile = func(vmid int, path string) (string, error) {
+			k := keyOf(vmid)
+			switch {
+			case k.mayNot:
+				return "", &proxmox.APIError{StatusCode: http.StatusInternalServerError, Message: "Agent error: Command guest-file-open has been disabled"}
+			case path == hostKeysMarker(nameFromISO(pve.vms[vmid].cfg["ide2"])):
+				if k.later > 0 {
+					k.later--
+					return "", missingFile(path)
+				}
+				return "", nil
+			case path == hostKeyFiles[0] && k.later > 0:
+				return testHostKey(templateKey), nil
+			case path == hostKeyFiles[0]:
+				return k.key + " root@vm", nil
+			}
+			return "", missingFile(path)
+		}
+		pve.mountsOf = func(vmid int) []string {
+			k := keyOf(vmid)
+			mounts := []string{"/", "/run/pvekit/vm-of-before/" + announced(testHostKey(templateKey))}
+			if k.later > 0 {
+				k.later--
+			} else if k.mayNot && !k.silence {
+				mounts = append(mounts, "/run/pvekit/"+nameFromISO(pve.vms[vmid].cfg["ide2"])+"/"+announced(k.key))
+			}
+			return mounts
+		}
+	}
+	// strangeKey says which VM has host keys that aren't its own, "" when none has.
+	strangeKey := func(vms []v1alpha1.VMStatus) (what string) {
+		locked(func() {
+			for _, e := range vms {
+				if v := pve.vms[int(e.VMID)]; options && v != nil && len(e.HostKeys) > 0 && e.Phase != v1alpha1.VMPhaseDeleting && !slices.Equal(e.HostKeys, []string{keyOf(v.vmid).key}) {
+					what = fmt.Sprintf("VM %s (VMID %d) has the host key %s instead of %s", e.Name, e.VMID, e.HostKeys, keyOf(v.vmid).key)
+				}
+			}
+		})
+		return what
+	}
 	badStarts := false
 	began := map[*fakeVM]bool{}
 	exposed := "" // what was wrong with the firewall of a VM when it was started for the first time
@@ -572,6 +632,11 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 				if strings.Contains(text, name) && (strings.Contains(text, "has run nothing since") || strings.Contains(text, "room on other nodes") || strings.Contains(text, "the VM is outdated") || strings.HasSuffix(text, fmt.Sprintf("deleting VM %s (VMID %d)", name, cordoned[name]))) {
 					fatal("node %s was cordoned by hand, but: %s", name, text)
 				}
+			}
+		}
+		if !gone {
+			if what := strangeKey(getNodePool(t, name).Status.VMs); what != "" {
+				fatal("%s", what)
 			}
 		}
 		if exposed != "" {
@@ -905,6 +970,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			if np := getNodePool(t, name); !held[v.cfg["name"]] && inMaintenance(&np, v.node) || len(held) == 0 && np.Status.EmptiedProxmoxNodes != np.Annotations[v1alpha1.MaintenanceAnnotation] {
 				return fmt.Sprintf("VM %d is on %s, and emptied are %q", i, v.node, np.Status.EmptiedProxmoxNodes)
 			}
+			if k := keyOf(v.vmid); options && (len(e.HostKeys) == 0) != k.silence || (len(e.HostKeys) == 0) == (e.HostKeysMessage == "") {
+				return fmt.Sprintf("VM %d has the host keys %q (%s), want %+v", i, e.HostKeys, e.HostKeysMessage, k)
+			}
 			if e.Phase != v1alpha1.VMPhaseReady || !held[e.Name] && (len(e.Outdated) > 0 || !sized) || !v.running || v.cfg["name"] != e.Name || strings.HasPrefix(e.Name, "vm") {
 				return fmt.Sprintf("VM %d is %+v, with %v", i, e, v.cfg)
 			}
@@ -1094,6 +1162,11 @@ func joinHosts(t *testing.T, name string, running func(string) bool, now time.Ti
 }
 
 // chaosEvents gets the text of every event.
+// announced is a host key as a part of a mount point.
+func announced(key string) string {
+	return strings.ReplaceAll(strings.Fields(key)[1], "/", "_")
+}
+
 type chaosEvents func(text string)
 
 func (f chaosEvents) Eventf(_, _ runtime.Object, _, _, _, note string, args ...any) {
