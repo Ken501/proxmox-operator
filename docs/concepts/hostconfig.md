@@ -496,7 +496,7 @@ spec:
 - **A failed host stops the rollout.** The others keep their earlier configuration, and only the failed
   host is tried again. After you change the HostConfig once more, the failed hosts get that first, and the others follow when
   it worked. If you take the change back, the hosts it never reached need no run.
-- **New hosts don't wait.** They join with the next run, also while a rollout is stopped.
+- **New hosts don't wait.** They join with a run of their own, also while a rollout is stopped.
 - **Pods stay on a node** while Ansible works on it, unless you set [`drain`](#moving-the-pods-away-first).
 
 To see how far it is:
@@ -569,7 +569,8 @@ sequenceDiagram
    its namespace, so nobody can test guesses of your Secrets against it. Without that Secret,
    the operator makes a new key and configures every host once more.
 2. It creates a Job named `hostconfig-<name>-<number>` for the pending hosts, up to 40 at a
-   time. One Job per HostConfig runs at once; the rest wait for the next one.
+   time. New hosts don't wait for a Job that runs already: they get one of their own, up to three
+   at once. The other hosts wait, [as described above](#timeout).
 3. The Job waits up to five minutes for each host's SSH, copies the files, runs the playbooks and then the
    join. Each download of the join is tried three times, and the whole Job is retried twice when a host
    fails, so a network outage of about a minute does no harm. The Job avoids running on the nodes it

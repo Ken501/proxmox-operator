@@ -711,6 +711,7 @@ whether a new VM of a pool would take it:
 - its requests fit on one VM, next to the DaemonSets that run there. What a VM offers is known
   from the pool's nodes, and kept in `status.nodeOffer` and `status.sizeOffers` when they are gone. Before the first
   one, it's estimated on the low side: about 10% and 100 MiB of the memory are left out.
+  VMs of the same size can differ by a few KiB of memory, so the operator counts on the smallest.
 
 Pods with a required anti-affinity over `kubernetes.io/hostname`, such as replicas that must never share a
 node, each count on a VM of their own.
