@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
@@ -492,6 +493,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	if spec.Failover != nil {
 		lost = most
 	}
+	byHand := map[types.UID]bool{} // nodes that somebody has cordoned
 	pass := func() {
 		if upgrading && rnd.IntN(8) == 0 {
 			upgrading = false
@@ -517,6 +519,14 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		}
 		said = nil
 		clear(asked)
+		cordoned := map[string]int{} // by hand, before the pass: their VMIDs
+		if len(byHand) > 0 {
+			for _, n := range pods.nodes() {
+				if byHand[n.UID] {
+					cordoned[n.Name], _ = strconv.Atoi(n.Labels[vmidLabel])
+				}
+			}
+		}
 		pve.firewallErr = nil
 		if rnd.IntN(100) < trouble {
 			method := []string{"rules", "add", "delete", "options", "set"}[rnd.IntN(5)]
@@ -551,6 +561,18 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		}
 		if err != nil {
 			note("pass: %v", err)
+		}
+		for _, n := range pods.nodes() {
+			if byHand[n.UID] && !n.Spec.Unschedulable {
+				fatal("node %s was cordoned by hand, and now it isn't any more: %v", n.Name, n.Annotations)
+			}
+		}
+		for _, text := range said {
+			for name := range cordoned {
+				if strings.Contains(text, name) && (strings.Contains(text, "has run nothing since") || strings.Contains(text, "room on other nodes") || strings.Contains(text, "the VM is outdated") || strings.HasSuffix(text, fmt.Sprintf("deleting VM %s (VMID %d)", name, cordoned[name]))) {
+					fatal("node %s was cordoned by hand, but: %s", name, text)
+				}
+			}
 		}
 		if exposed != "" {
 			fatal("a VM started, but %s", exposed)
@@ -651,8 +673,26 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			}
 		})
 	}
+	// cordon does it to a node by hand, or lets pods on all of them again.
+	cordon := func(on bool) {
+		for _, n := range pods.nodes() {
+			if on == n.Spec.Unschedulable || !on && !byHand[n.UID] {
+				continue
+			}
+			note("somebody cordons node %s: %v", n.Name, on)
+			n.Spec.Unschedulable = on
+			if err := k8sClient.Update(context.Background(), &n); err != nil {
+				fatal("cordoning: %v", err)
+			}
+			delete(byHand, n.UID)
+			if on {
+				byHand[n.UID] = true
+				return
+			}
+		}
+	}
 	for range 60 {
-		switch rnd.IntN(map[bool]int{false: 20, true: 34}[options]) {
+		switch rnd.IntN(map[bool]int{false: 20, true: 37}[options]) {
 		case 0:
 			if scaling {
 				otherPod()
@@ -751,6 +791,8 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			clearFirewall()
 		case 32:
 			setRole([]string{"worker", "apps", ""}[rnd.IntN(3)])
+		case 34, 35, 36:
+			cordon(rnd.IntN(2) == 0)
 		case 33:
 			if nodes := pods.nodes(); len(nodes) > 0 {
 				n := nodes[rnd.IntN(len(nodes))]
@@ -816,6 +858,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	if options {
 		take("")
 	}
+	cordon(false)
 	note("calm")
 	for range 30 { // finds them all
 		pve.completeClones()
@@ -935,6 +978,28 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			pass()
 		}
 		release()
+	}
+	if nodes := pods.nodes(); options && len(nodes) > 0 {
+		cordon(true)
+		cores++
+		note("%d cores, and a cordoned node", cores)
+		change(func(np *v1alpha1.VMNodePool) { np.Spec.VM.Cores = cores })
+		for range 60 {
+			pve.completeClones()
+			pve.completeTasks("OK")
+			pass()
+		}
+		kept := 0
+		for _, n := range pods.nodes() {
+			if byHand[n.UID] && has(getNodePool(t, name).Status.VMs, n.Name) {
+				kept++
+			}
+		}
+		if kept != 1 {
+			fatal("the VM whose node was cordoned by hand is gone")
+		}
+		cordon(false)
+		settle(0)
 	}
 	if options && scaling {
 		deleteNode()
