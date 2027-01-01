@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -92,10 +93,12 @@ func chaosTemplate(t *testing.T, seed uint64) {
 		return nil, err
 	}}
 	tt.r.Client, tt.r.Reader = flaky, flaky
+	twice := 0 // a VM that was started while it ran
 	pve.before = func(call string) {
 		if !strings.HasPrefix(call, "Resources") && !strings.HasPrefix(call, "VMConfig") && !strings.HasPrefix(call, "Storages") && !strings.HasPrefix(call, "Guest") {
 			note("%.130s", call)
 		}
+		twice = cmp.Or(twice, pve.startsRunning(call))
 		pve.err, pve.updateErr = nil, nil
 		if rnd.IntN(100) >= trouble {
 			return
@@ -126,6 +129,9 @@ func chaosTemplate(t *testing.T, seed uint64) {
 		if _, err := tt.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Name: name}}); err != nil {
 			note("pass: %v", err)
 		}
+		if twice != 0 {
+			fatal("VM %d is started, but it runs", twice)
+		}
 		tt.now = tt.now.Add(time.Duration(5+rnd.IntN(56)) * time.Second)
 		var vmt v1alpha1.VMTemplate
 		if err := k8sClient.Get(context.Background(), types.NamespacedName{Name: name}, &vmt); client.IgnoreNotFound(err) != nil {
@@ -147,7 +153,7 @@ func chaosTemplate(t *testing.T, seed uint64) {
 	}
 
 	for range 80 {
-		switch rnd.IntN(18) {
+		switch rnd.IntN(20) {
 		case 0, 1:
 			sum := []string{sumA, sumB}[rnd.IntN(2)]
 			note("image %.12s", sum)
@@ -205,6 +211,9 @@ func chaosTemplate(t *testing.T, seed uint64) {
 		case 14:
 			pve.badImage = !pve.badImage
 			note("bad image: %v", pve.badImage)
+		case 18, 19:
+			pve.oldList = !pve.oldList
+			note("Proxmox lists running VMs as stopped: %v", pve.oldList)
 		case 15, 16:
 			apiTrouble = []int{0, 5, 20, 100}[rnd.IntN(4)]
 			note("%d %% of the calls to the API server fail", apiTrouble)
@@ -215,7 +224,7 @@ func chaosTemplate(t *testing.T, seed uint64) {
 		pass()
 	}
 
-	trouble, apiTrouble, badStarts, pve.slow, pve.badImage, answer = 0, 0, false, false, false, cloudinit.PreparedName
+	trouble, apiTrouble, badStarts, pve.slow, pve.badImage, pve.oldList, answer = 0, 0, false, false, false, false, cloudinit.PreparedName
 	for i := range pve.nodes {
 		pve.nodes[i].Status = "online"
 	}
