@@ -449,13 +449,27 @@ func (p *pass) haveRoom(ctx context.Context, from *corev1.Node, pods []*corev1.P
 }
 
 // haveRoomOn is haveRoom for some nodes. Pods whose rules the operator can't judge are left to the
-// scheduler.
+// scheduler, as long as there is a node that takes them at all.
 func (p *pass) haveRoomOn(ctx context.Context, pods []*corev1.Pod, targets []fit.Target) error {
-	pods = slices.DeleteFunc(slices.Clone(pods), func(pod *corev1.Pod) bool { return fit.Movable(pod, true) != nil })
-	if len(pods) == 0 {
+	var judged, others []*corev1.Pod
+	for _, pod := range pods {
+		if fit.Movable(pod, true) == nil {
+			judged = append(judged, pod)
+		} else {
+			others = append(others, pod)
+		}
+	}
+	volumes := p.volumes(ctx)
+	// A VM from spec.vmNames comes back with its name, and what is pinned to it can run there again.
+	if len(p.nodePool.Spec.VMNames) == 0 {
+		if err := fit.Admitted(others, targets, volumes); err != nil {
+			return err
+		}
+	}
+	if len(judged) == 0 {
 		return nil
 	}
-	return fit.Move(pods, targets, p.volumes(ctx), true)
+	return fit.Move(judged, targets, volumes, true)
 }
 
 // freesName reports whether an outdated VM is being deleted whose name from spec.vmNames the next
@@ -511,7 +525,7 @@ func (p *pass) wouldHaveRoom(ctx context.Context, o old, move []*corev1.Pod) err
 func (p *pass) nodeInPlaceOf(o old) *corev1.Node {
 	np := p.nodePool
 	node := o.node.DeepCopy()
-	node.Name, node.Spec = "", corev1.NodeSpec{}
+	node.Name, node.Spec = "(new)", corev1.NodeSpec{} // without a name, rules about it would count as met
 	delete(node.Labels, corev1.LabelHostname)
 	if k := np.Spec.Kubernetes; k != nil {
 		maps.Copy(node.Labels, k.Labels)

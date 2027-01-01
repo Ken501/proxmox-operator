@@ -271,6 +271,27 @@ func TestReplaceOutdatedNoIdleVMForBudget(t *testing.T) {
 	s.until("replaced", s.finished)
 }
 
+// tiedVolume creates a volume that only nodes with a label can use, and its bound claim.
+func tiedVolume(t *testing.T, name, key, value string) {
+	t.Helper()
+	createForTest(t, &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: corev1.PersistentVolumeSpec{
+		AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, Capacity: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+		PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: "csi.example.com", VolumeHandle: name}},
+		NodeAffinity: &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
+			{Key: key, Operator: corev1.NodeSelectorOpIn, Values: []string{value}},
+		}}}}},
+	}})
+	claimOf(t, name, nil, func(c *corev1.PersistentVolumeClaim) { c.Spec.VolumeName = name })
+	var claim corev1.PersistentVolumeClaim
+	if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: name}, &claim); err != nil {
+		t.Fatal(err)
+	}
+	claim.Status.Phase = corev1.ClaimBound
+	if err := k8sClient.Status().Update(context.Background(), &claim); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The same with pods that couldn't run on the new VM either. Those that could are moved.
 func TestReplaceOutdatedNoIdleVMForPods(t *testing.T) {
 	for name, tt := range map[string]struct {
@@ -289,22 +310,7 @@ func TestReplaceOutdatedNoIdleVMForPods(t *testing.T) {
 				spec.Kubernetes = &v1alpha1.KubernetesNode{Labels: map[string]string{"zone": "a"}}
 			})
 			if tt.key != "" {
-				createForTest(t, &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: s.name}, Spec: corev1.PersistentVolumeSpec{
-					AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, Capacity: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
-					PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: "csi.example.com", VolumeHandle: s.name}},
-					NodeAffinity: &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-						{Key: tt.key, Operator: corev1.NodeSelectorOpIn, Values: []string{cmp.Or(tt.value, s.first[0])}},
-					}}}}},
-				}})
-				claimOf(t, s.name, nil, func(c *corev1.PersistentVolumeClaim) { c.Spec.VolumeName = s.name })
-				var claim corev1.PersistentVolumeClaim
-				if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: testNamespace, Name: s.name}, &claim); err != nil {
-					t.Fatal(err)
-				}
-				claim.Status.Phase = corev1.ClaimBound
-				if err := k8sClient.Status().Update(context.Background(), &claim); err != nil {
-					t.Fatal(err)
-				}
+				tiedVolume(t, s.name, tt.key, cmp.Or(tt.value, s.first[0]))
 			}
 			podOn(t, s.first[0], s.name+"-a", owned(tt.cpu, func(p *corev1.Pod) {
 				if tt.key != "" {
@@ -798,4 +804,66 @@ func isCordoned(t *testing.T, name string) bool {
 		t.Fatal(err)
 	}
 	return node.Spec.Unschedulable
+}
+
+// A pod that can run on its node only stays there, also when it has rules about other pods, which the
+// operator leaves to the scheduler. With fixed names, the next VM has the node's name.
+func TestReplaceOutdatedPinnedPod(t *testing.T) {
+	selector := func(p *corev1.Pod, node string) {
+		p.Spec.NodeSelector = map[string]string{corev1.LabelHostname: node}
+	}
+	apart := func(p *corev1.Pod, _ string) {
+		p.Spec.Affinity = &corev1.Affinity{PodAntiAffinity: &corev1.PodAntiAffinity{RequiredDuringSchedulingIgnoredDuringExecution: []corev1.PodAffinityTerm{{
+			TopologyKey: corev1.LabelHostname, LabelSelector: &metav1.LabelSelector{MatchLabels: p.Labels},
+		}}}}
+	}
+	for name, tt := range map[string]struct {
+		pin   func(p *corev1.Pod, node string)
+		tied  bool // its volume is on the node
+		fixed bool // the pool has fixed names
+		goes  bool
+	}{
+		"selector": {pin: selector},
+		"affinity": {pin: func(p *corev1.Pod, node string) {
+			p.Spec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+				NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{node}}}}},
+			}}}
+		}},
+		"apart-tied": {pin: apart, tied: true},
+		"apart":      {pin: apart, goes: true},
+		"fixed":      {pin: selector, fixed: true, goes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := startReplacing(t, "replace-pin-"+name, 1, func(spec *v1alpha1.VMNodePoolSpec) {
+				if tt.fixed {
+					spec.VMNames = []string{"replace-pin-fixed-vm"}
+				}
+			})
+			node := getNode(t, s.first[0])
+			created := node.UID
+			node.Labels[corev1.LabelHostname] = node.Name
+			update(t, node)
+			if tt.tied {
+				tiedVolume(t, s.name, corev1.LabelHostname, node.Name)
+			}
+			pod := podOn(t, node.Name, s.name+"-a", owned("100m", func(p *corev1.Pod) {
+				if tt.tied {
+					using(s.name)(p)
+				}
+				tt.pin(p, node.Name)
+			}))
+			s.change()
+			if tt.goes {
+				s.until("replaced", func() bool {
+					var n corev1.Node
+					return podGone(t, pod) && (tt.fixed || s.finished()) && k8sClient.Get(context.Background(), client.ObjectKey{Name: node.Name}, &n) != nil || n.UID != "" && n.UID != created
+				})
+				return
+			}
+			s.passes(40)
+			if s.most != 1 || s.left() != 1 || podGone(t, pod) || !strings.Contains(s.says(), "-a can't run on another node") {
+				t.Errorf("up to %d VMs, %d of the first, says %q", s.most, s.left(), s.says())
+			}
+		})
+	}
 }

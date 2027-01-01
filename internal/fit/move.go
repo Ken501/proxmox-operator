@@ -92,6 +92,18 @@ func Move(pods []*corev1.Pod, targets []Target, volumes Volumes, emptyDir bool) 
 	return nil
 }
 
+// Admitted returns which of the pods no target takes because of its node selector, node affinity,
+// tolerations or volumes, nil when there is one for each. It is for pods that Move doesn't judge:
+// whether they find a place there depends on more.
+func Admitted(pods []*corev1.Pod, targets []Target, volumes Volumes) error {
+	for _, pod := range pods {
+		if !slices.ContainsFunc(targets, func(t Target) bool { return admits(t.Free, pod) == nil && fitsVolumes(t.Free, pod, volumes) == nil }) {
+			return fmt.Errorf("pod %s/%s can't run on another node", pod.Namespace, pod.Name)
+		}
+	}
+	return nil
+}
+
 // keepsOthersOff reports whether a pod may keep other pods off its node, by rules that aren't
 // judged here.
 func keepsOthersOff(pod corev1.Pod) bool {

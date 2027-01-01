@@ -505,7 +505,7 @@ disruption:
 - **These nodes stay:** those that are cordoned by somebody else or have a pod that can't leave,
   for the same reasons as [underused nodes](#underused-nodes): the annotation
   `pvekit.dev/do-not-disrupt`, a PodDisruptionBudget, data on the node, or no room elsewhere. Pods
-  with rules about other pods are moved here, though. No new VM is created for a node whose pods
+  with rules about other pods are moved here, though, if some other node takes them. No new VM is created for a node whose pods
   couldn't run on it either, for example because their volume is tied to the old node.
 - **Pods that are moved go to up-to-date nodes, if these have room.** The outdated nodes get the
   taint `pvekit.dev/outdated` with the effect `PreferNoSchedule` until then. It doesn't move pods
