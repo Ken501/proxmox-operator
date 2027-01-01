@@ -159,6 +159,17 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		update(t, hc)
 	}
 
+	// The HostConfig can set the version of Kubernetes, which changes at times.
+	patch := 0
+	versions := options && scaling && !k3s && seed%3 == 0
+	setVersion := func() string {
+		hc := getHostConfig(t, name)
+		hc.Spec.KubeadmJoin.Versions = &v1alpha1.NodeVersions{Kubernetes: fmt.Sprintf("1.36.%d", patch)}
+		update(t, hc)
+		note("Kubernetes %s", hc.Spec.KubeadmJoin.Versions.Kubernetes)
+		return hc.Spec.KubeadmJoin.Versions.Kubernetes
+	}
+
 	fatal := func(format string, args ...any) {
 		t.Helper()
 		var conds []string
@@ -242,6 +253,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		})
 		return up
 	}}
+	if versions {
+		pods.version, pods.kubelets = setVersion(), map[string]string{}
+	}
 	pods.joined = func(vm string) bool { return !isApart(vm) }
 	// otherPod adds or removes a pod. There are few enough for one VM each and one that is replaced.
 	otherPod := func() {
@@ -445,6 +459,11 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			badStarts = !badStarts
 			note("bad starts: %v", badStarts)
 		case 6:
+			if versions && rnd.IntN(2) == 0 {
+				patch++
+				pods.version = setVersion()
+				break
+			}
 			cores++
 			note("%d cores", cores)
 			change(func(np *v1alpha1.VMNodePool) { np.Spec.VM.Cores = cores })
@@ -599,6 +618,11 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		deleteNode()
 		settle(0)
 		clear(apart)
+	}
+	if versions {
+		patch++
+		pods.version = setVersion()
+		settle(0)
 	}
 	if slices.ContainsFunc(spec.Disruption.Budgets, func(b v1alpha1.DisruptionBudget) bool { return b.Schedule != "" }) {
 		now = now.Truncate(time.Hour).Add(time.Hour)
