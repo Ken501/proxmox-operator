@@ -257,6 +257,10 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		pods.version, pods.kubelets = setVersion(), map[string]string{}
 	}
 	pods.joined = func(vm string) bool { return !isApart(vm) }
+	if options && scaling && seed%5 == 0 {
+		pods.spread = 1 + int32(seed%2)
+		note("the pods must be spread evenly over at least %d node(s)", pods.spread)
+	}
 	// otherPod adds or removes a pod. There are few enough for one VM each and one that is replaced.
 	otherPod := func() {
 		app := fmt.Sprintf("%s-%d", name, rnd.IntN(most-1))
