@@ -230,7 +230,7 @@ func (p *templatePass) observe(ctx context.Context) error {
 		}
 		values := descriptionValues(cfg["description"])
 		if values[descCluster] != p.ClusterID || values[descVMTemplate] != p.vmt.Name {
-			if res.IsTemplate() && !tagged {
+			if res.IsTemplate() && named { // also one of another Kubernetes cluster that shares the pool
 				p.taken = vmid
 			}
 			continue

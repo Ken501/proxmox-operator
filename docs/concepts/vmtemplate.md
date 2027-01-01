@@ -166,7 +166,7 @@ operator only ever deletes templates whose description says that they belong to 
 | `BuildFailed` | the message has Proxmox's error, such as a checksum that doesn't match or a missing right |
 | `InvalidSpec`, `InvalidUserData` | `prepare` has a mistake, which the message names |
 | `NotAllowed` | the Helm value `buildTemplates` is off |
-| `NameTaken` | another template has this name, for example one made by hand |
+| `NameTaken` | another template has this name, for example one made by hand, or by the operator of another Kubernetes cluster that uses the same Proxmox cluster |
 | `StorageNotFound`, `StorageContentMissing` | a storage doesn't exist on a node, isn't visible to the token, or doesn't allow the content type |
 | `NodeNotFound`, `ProxmoxNodeOffline` | a node in `nodes` is wrong, or is offline |
 | `InUse` | it is being deleted, and a CloudInitConfig still selects it |
