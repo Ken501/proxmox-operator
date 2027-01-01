@@ -128,10 +128,43 @@ func TestUserDataErrors(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("UserData error = %v, want %q", err, tt.wantErr)
 			}
-			if verr := ValidateUserData(tt.in.UserData, tt.in.User); !strings.HasSuffix(tt.name, "not a list") && verr == nil {
+			if verr := ValidateUserData(tt.in.UserData, tt.in.User, "bootcmd", "runcmd"); verr == nil {
 				t.Errorf("ValidateUserData accepted what UserData rejects")
 			}
 		})
+	}
+}
+
+// Lists of the user's that are empty, an alias or there twice.
+func TestUserDataUnusualLists(t *testing.T) {
+	for name, tt := range map[string]struct{ doc, packages, other string }{
+		"no value":       {"packages:\nother: [a]\n", "agent", "a"},
+		"null":           {"packages: ~\nother: [a]\n", "agent", "a"},
+		"empty":          {"packages: []\nother: [a]\n", "agent", "a"},
+		"an alias":       {"other: &more [a, b]\npackages: *more\n", "a,b,agent", "a,b"},
+		"there is a tag": {"packages: !!seq [a]\nother: [b]\n", "a,agent", "b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := ValidateUserData(Header+"\n"+tt.doc, "", "packages"); err != nil {
+				t.Error(err)
+			}
+			got, err := UserData(Input{Hostname: "vm-1", UserData: Header + "\n" + tt.doc, Packages: []string{"agent"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc struct{ Packages, Other []string }
+			if err := yaml.Unmarshal(got, &doc); err != nil {
+				t.Fatal(err)
+			}
+			if p, o := strings.Join(doc.Packages, ","), strings.Join(doc.Other, ","); p != tt.packages || o != tt.other {
+				t.Errorf("packages = %s, other = %s, want %s and %s", p, o, tt.packages, tt.other)
+			}
+		})
+	}
+	// cloud-init takes the last of two keys, so that one must have the operator's part.
+	got, err := UserData(Input{Hostname: "vm-1", UserData: Header + "\npackages: [a]\npackages: [b]\nhostname: x\nhostname: y\n", Packages: []string{"agent"}})
+	if want := "packages: [a]\npackages: [b, agent]\nhostname: x\nhostname: vm-1\n"; err != nil || !strings.Contains(string(got), want) {
+		t.Errorf("UserData = %q, %v; want %q in it", got, err, want)
 	}
 }
 

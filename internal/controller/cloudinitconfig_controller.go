@@ -72,7 +72,15 @@ func (r *CloudInitConfigReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 // error is set only when Proxmox couldn't be asked, so the request is retried.
 func (r *CloudInitConfigReconciler) check(ctx context.Context, cic *v1alpha1.CloudInitConfig) (metav1.Condition, []v1alpha1.TemplateRef, error) {
 	spec := cic.Spec
-	if err := cloudinit.ValidateUserData(spec.UserData, spec.User); err != nil {
+	// What uploadISO adds to. cloud-init itself only takes lists for the first three.
+	lists := []string{"write_files", "bootcmd", "runcmd"}
+	if ptrValue(spec.InstallGuestAgent) {
+		lists = append(lists, "packages")
+	}
+	if len(spec.SSHAuthorizedKeys) > 0 {
+		lists = append(lists, "ssh_authorized_keys")
+	}
+	if err := cloudinit.ValidateUserData(spec.UserData, spec.User, lists...); err != nil {
 		return notReady(v1alpha1.ReasonInvalidUserData, "%v", err), nil, nil
 	}
 	if _, _, err := networkRanges(&spec); err != nil {

@@ -109,6 +109,13 @@ func TestCloudInitConfigReconcile(t *testing.T) {
 			wantReason: v1alpha1.ReasonInvalidUserData,
 		},
 		{
+			name:        "commands that aren't a list",
+			mutate:      func(s *v1alpha1.CloudInitConfigSpec, _ *fakeProxmox) { s.UserData = "#cloud-config\nruncmd: reboot\n" },
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  v1alpha1.ReasonInvalidUserData,
+			wantMessage: "runcmd must be a list",
+		},
+		{
 			name: "user set twice",
 			mutate: func(s *v1alpha1.CloudInitConfigSpec, _ *fakeProxmox) {
 				s.User = "ops"
