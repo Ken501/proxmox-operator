@@ -33,6 +33,9 @@ type chaosPods struct {
 	spread   int32                // the pods must be spread evenly, over at least this many nodes; 0 turns it off
 	class    string               // StorageClass of the pods' volumes, "" for pods without
 	claims   map[string]int       // app → how far its volume is
+	away     string               // app whose volume no node of the pool can use
+	local    string               // app whose volume stays on the node that it was created on
+	home     string               // that node
 	stuck    map[string]error     // app → why its pod can't be evicted
 }
 
@@ -149,7 +152,7 @@ func (c *chaosPods) tick() {
 		}
 	}
 	for _, p := range waits {
-		if c.class != "" && !c.volume(p.Labels["app"], false) {
+		if c.class != "" && !c.volume(p.Labels["app"], "") {
 			continue
 		}
 		need := p.Spec.Containers[0].Resources.Requests.Cpu().MilliValue()
@@ -161,7 +164,10 @@ func (c *chaosPods) tick() {
 			if left < need || c.spread > 0 && on[node] > fewest {
 				continue
 			}
-			if c.class != "" && !c.volume(p.Labels["app"], true) {
+			if c.class != "" && p.Labels["app"] == c.local && c.home != "" && c.home != node {
+				continue
+			}
+			if c.class != "" && !c.volume(p.Labels["app"], node) {
 				break
 			}
 			if err := k8sClient.SubResource("binding").Create(context.Background(), &p, &corev1.Binding{Target: corev1.ObjectReference{Kind: "Node", Name: node}}); err != nil {
@@ -176,14 +182,17 @@ func (c *chaosPods) tick() {
 
 // volume takes the volume of an app a step further, and reports whether its pod can be placed: a
 // claim comes later than the pod, and its volume is created once there is a node for the pod. An app
-// that comes back finds its volume again.
-func (c *chaosPods) volume(app string, placed bool) bool {
+// that comes back finds its volume again. Node is where the pod can go, "" when that isn't known yet.
+func (c *chaosPods) volume(app, node string) bool {
 	c.t.Helper()
+	if app == c.away && c.claims[app] == claimBound {
+		return false
+	}
 	step := c.claims[app]
 	switch {
 	case step == claimMissing:
 		claimOf(c.t, app, &c.class, nil)
-	case step == claimWaits && !placed:
+	case step == claimWaits && node == "" && app != c.away:
 		return true
 	case step == claimWaits, step == claimBinds:
 		var claim corev1.PersistentVolumeClaim
@@ -197,9 +206,24 @@ func (c *chaosPods) volume(app string, placed bool) bool {
 			}
 			break
 		}
+		var nodes *corev1.VolumeNodeAffinity
+		tied := func(key, value string) *corev1.VolumeNodeAffinity {
+			return &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{{
+				Key: key, Operator: corev1.NodeSelectorOpIn, Values: []string{value},
+			}}}}}}
+		}
+		switch app {
+		case c.away:
+			nodes = tied("zone", "c")
+		case c.local:
+			c.home = node
+			c.note("the volume of %s stays on %s", app, node)
+			nodes = tied(corev1.LabelHostname, node)
+		}
 		createForTest(c.t, &corev1.PersistentVolume{ObjectMeta: metav1.ObjectMeta{Name: app}, Spec: corev1.PersistentVolumeSpec{
 			AccessModes: claim.Spec.AccessModes, Capacity: claim.Spec.Resources.Requests, StorageClassName: c.class,
 			ClaimRef:               &corev1.ObjectReference{Kind: "PersistentVolumeClaim", Namespace: claim.Namespace, Name: claim.Name, UID: claim.UID},
+			NodeAffinity:           nodes,
 			PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{Driver: "csi.example.com", VolumeHandle: app}},
 		}})
 		claim.Spec.VolumeName = app
@@ -212,6 +236,11 @@ func (c *chaosPods) volume(app string, placed bool) bool {
 	c.claims[app]++
 	c.note("volume of %s: step %d", app, c.claims[app])
 	return false
+}
+
+// lost reports whether no new node helps the pod of an app, because of its volume.
+func (c *chaosPods) lost(app string) bool {
+	return app == c.away && c.away != "" || app == c.local && c.home != "" && !slices.ContainsFunc(c.nodes(), func(n corev1.Node) bool { return n.Name == c.home })
 }
 
 // installed tells the version of a VM's kubelet, which stays what it was when the VM joined first.
@@ -233,12 +262,12 @@ func (c *chaosPods) installed(e v1alpha1.VMStatus) {
 	}
 }
 
-// held are the nodes with a pod that can't be evicted.
+// held are the nodes with a pod that can't be evicted, or can't run anywhere else.
 func (c *chaosPods) held() map[string]bool {
 	c.t.Helper()
 	nodes := map[string]bool{}
 	for _, p := range c.pods() {
-		if c.stuck[p.Labels["app"]] != nil {
+		if c.stuck[p.Labels["app"]] != nil || p.Labels["app"] == c.local && c.local != "" && p.Spec.NodeName == c.home {
 			nodes[p.Spec.NodeName] = true
 		}
 	}
@@ -250,6 +279,9 @@ func (c *chaosPods) held() map[string]bool {
 func (c *chaosPods) wrong(vms []v1alpha1.VMStatus) string {
 	used := map[string]bool{}
 	for _, p := range c.pods() {
+		if c.lost(p.Labels["app"]) {
+			continue
+		}
 		if p.Spec.NodeName == "" {
 			return fmt.Sprintf("pod %s with %s CPUs waits", p.Name, c.cpu[p.Labels["app"]])
 		}
