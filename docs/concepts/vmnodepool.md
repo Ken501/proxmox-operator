@@ -467,6 +467,7 @@ workers   ubuntu   3          3     3       2          12d
   same for 10 minutes, because it changes back and forth while a control plane is upgraded.
   `status.nodeVersions` has the versions that new nodes get, and since when. Newer VMs aren't
   outdated by them, so a node that comes up with another version isn't replaced over and over.
+  VMs created in those 10 minutes can be: they may have got the version from before.
 - **Not known:** VMs of operator versions that didn't record it yet.
 
 ##### Replacing them
