@@ -51,6 +51,7 @@ func TestChaosOptions(t *testing.T) {
 // chaosOptions turns on some options of a node pool.
 func chaosOptions(seed uint64, s *v1alpha1.VMNodePoolSpec) (said []string) {
 	rnd := rand.New(rand.NewPCG(seed, 2))
+	s.Kubernetes = &v1alpha1.KubernetesNode{Labels: map[string]string{"zone": "a"}}
 	some := func(what string, f func()) {
 		if rnd.IntN(2) == 0 {
 			said = append(said, what)
@@ -407,8 +408,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	}
 	if options && scaling && seed%7 == 0 {
 		pods.class, pods.claims = name, map[string]int{}
-		storageClass(t, name, "csi.example.com", storagev1.VolumeBindingWaitForFirstConsumer)
-		note("the pods have volumes")
+		storageClass(t, name, "csi.example.com", storagev1.VolumeBindingWaitForFirstConsumer, []string{"a", "b"}[:1+seed%2]...)
+		pods.away, pods.local = name+"-0", name+"-1"
+		note("the pods have volumes; that of %s is elsewhere, and that of %s stays on its node", pods.away, pods.local)
 	}
 	// otherPod adds or removes a pod. There are few enough for one VM each and one that is replaced.
 	otherPod := func() {
@@ -628,6 +630,13 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			}
 		}
 		for _, text := range said {
+			if pods.home != "" && strings.Contains(text, pods.home) && strings.Contains(text, "room on other nodes") {
+				for _, p := range pods.pods() {
+					if p.Labels["app"] == pods.local && p.Spec.NodeName == pods.home {
+						fatal("pod %s has its volume on its node, but: %s", p.Name, text)
+					}
+				}
+			}
 			for name := range cordoned {
 				if strings.Contains(text, name) && (strings.Contains(text, "has run nothing since") || strings.Contains(text, "room on other nodes") || strings.Contains(text, "the VM is outdated") || strings.HasSuffix(text, fmt.Sprintf("deleting VM %s (VMID %d)", name, cordoned[name]))) {
 					fatal("node %s was cordoned by hand, but: %s", name, text)
@@ -727,7 +736,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	setRole := func(to string) {
 		role = to
 		note("the nodes have the role %q", role)
-		change(func(np *v1alpha1.VMNodePool) { np.Spec.Kubernetes = &v1alpha1.KubernetesNode{Role: &to} })
+		change(func(np *v1alpha1.VMNodePool) {
+			np.Spec.Kubernetes = &v1alpha1.KubernetesNode{Role: &to, Labels: map[string]string{"zone": "a"}}
+		})
 	}
 	clearFirewall := func() {
 		locked(func() {

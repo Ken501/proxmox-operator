@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,9 @@ func joinNode(t *testing.T, np *v1alpha1.VMNodePool, e v1alpha1.VMStatus, age ti
 	}
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: e.Name, Labels: vmLabels(np, e, sizeOf(np, &e))}}
 	node.Labels[corev1.LabelHostname] = e.Name
+	if k := np.Spec.Kubernetes; k != nil {
+		maps.Copy(node.Labels, k.Labels)
+	}
 	create(t, node)
 	node.Spec.Taints = nil // new nodes get not-ready, which a controller removes in a real cluster
 	if err := k8sClient.Update(context.Background(), node); err != nil {
