@@ -67,8 +67,44 @@ func (p *pass) replaceOutdated(ctx context.Context) {
 		return
 	}
 	c := p.replaceNext(ctx)
-	c.Type, c.ObservedGeneration = v1alpha1.ConditionReplacing, np.Generation
+	c.Type, c.ObservedGeneration, c.LastTransitionTime = v1alpha1.ConditionReplacing, np.Generation, metav1.NewTime(p.now())
 	meta.SetStatusCondition(&np.Status.Conditions, c)
+	if p.allStay && np.Status.ExtraVMs > 0 {
+		p.removeIdle(ctx)
+	}
+}
+
+// removeIdle deletes the new VM of a replacement that runs no pods when no outdated VM could go for
+// longer than pods have to leave a node. The next one is created when one can go again.
+func (p *pass) removeIdle(ctx context.Context) {
+	np := p.nodePool
+	c := meta.FindStatusCondition(np.Status.Conditions, v1alpha1.ConditionReplacing) // False since none could go
+	if p.now().Sub(c.LastTransitionTime.Time) <= p.DrainTimeout || len(activeVMs(np.Status.VMs)) <= target(np) {
+		return
+	}
+	kept, err := p.protected(ctx, np.Status.VMs)
+	if err != nil {
+		ctrl.LoggerFrom(ctx).Info("couldn't look for nodes to keep; trying again", "error", err.Error())
+		return
+	}
+	for _, i := range activeVMs(np.Status.VMs) {
+		e := &np.Status.VMs[i]
+		if _, offline := p.offline[int(e.VMID)]; offline || mustGo(np, e) || kept[e.Name] {
+			continue
+		}
+		var pods corev1.PodList
+		if err := p.Reader.List(ctx, &pods, client.MatchingFields{"spec.nodeName": e.Name}); err != nil {
+			ctrl.LoggerFrom(ctx).Info("couldn't list the pods on node "+e.Name+"; trying again", "error", err.Error())
+			return
+		}
+		if slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool { return movable(&pod) }) {
+			continue
+		}
+		p.event(ctx, e, normal, "ReplacingStopped", "deleting VM %s (VMID %d): it runs no pods, and no outdated VM can go for now", e.Name, e.VMID)
+		e.Phase, e.Message, e.EmptySince, e.UnderusedSince = v1alpha1.VMPhaseDeleting, "no outdated VM can go for now", nil, nil
+		np.Status.ExtraVMs = 0
+		return
+	}
 }
 
 func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
@@ -171,9 +207,10 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 		}
 	}
 	if moving == nil && len(may) == 0 {
-		if !later {
+		if !later && len(active) <= target(np) { // one that is there already is up to removeIdle
 			np.Status.ExtraVMs = 0
 		}
+		p.allStay = true
 		return waiting("%d VM(s) to replace stay for now: %s", outdated, list(stay, "; "))
 	}
 	// Budgets are about what the operator does by itself, not about what somebody asks for.
@@ -185,6 +222,7 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 		may = slices.DeleteFunc(may, func(o old) bool { return !requested(o.vm) })
 	}
 	if moving == nil && len(may) == 0 {
+		p.allStay = true
 		return waiting("%d VM(s) to replace stay for now: disruption.budgets keep them", outdated)
 	}
 	slices.SortStableFunc(may, func(a, b old) int { // the requested ones first, then those that don't work, then the oldest
@@ -267,6 +305,7 @@ func (p *pass) replaceNext(ctx context.Context) metav1.Condition {
 		p.event(ctx, o.vm, normal, "ReplacingOutdated", "moving the pods off node %s: %s", o.node.Name, whyReplaced(o.vm))
 		return working("%d VM(s) to replace left; moving the pods off node %s", outdated, o.node.Name)
 	}
+	p.allStay = true
 	return waiting("%d VM(s) to replace stay for now: %s", outdated, list(append(why, stay...), "; "))
 }
 

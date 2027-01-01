@@ -482,8 +482,9 @@ at a time:
 
 A pod with an `emptyDir` volume, for example for `/tmp`, keeps its VM, because what is in the volume
 would be lost. `disruption.deleteEmptyDirData: true` lets such pods go. While no outdated VM can be
-emptied because of its pods, no new VM is created either. The condition `ReplacingOutdated` names the
-pod and the reason.
+emptied because of its pods, no new VM is created either. One that is there already, but runs no
+pods, is deleted again when no outdated VM could go for longer than `drainTimeout`. The condition
+`ReplacingOutdated` names the pod and the reason.
 
 To do that only at night, close the day with a budget:
 
