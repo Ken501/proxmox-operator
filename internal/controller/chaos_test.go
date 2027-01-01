@@ -160,6 +160,21 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		update(t, hc)
 	}
 
+	// The VMs can have static addresses in a second network, hardly more than they need.
+	addresses := options && seed%5 == 2
+	if addresses {
+		note("with a second network")
+		var cic v1alpha1.CloudInitConfig
+		if err := k8sClient.Get(context.Background(), client.ObjectKey{Name: name + "-config"}, &cic); err != nil {
+			t.Fatal(err)
+		}
+		cic.Spec.ExtraNetworks = []v1alpha1.ExtraNetworkSpec{extraNetwork("vmbr1", fmt.Sprintf("172.16.%d.11-172.16.%d.%d", seed%256, seed%256, 10+most+1))}
+		update(t, &cic)
+		if err := reconcileOnce(t, &CloudInitConfigReconciler{Client: k8sClient, Proxmox: pve}, cic.Name); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// The HostConfig can set the version of Kubernetes, which changes at times.
 	patch := 0
 	versions := options && scaling && !k3s && seed%3 == 0
@@ -269,6 +284,21 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 				}
 			}
 		})
+	}
+	// shared says which VMs run with the same static address, "" when none do.
+	shared := func() (what string) {
+		locked(func() {
+			has := map[string]*fakeVM{}
+			for _, v := range ours() {
+				if _, extra := recordedAddresses(v.cfg); v.running && len(extra) > 0 {
+					if o := has[extra[0]]; o != nil {
+						what = fmt.Sprintf("VMs %d and %d run with the address %s", o.vmid, v.vmid, extra[0])
+					}
+					has[extra[0]] = v
+				}
+			}
+		})
+		return what
 	}
 	change := func(f func(*v1alpha1.VMNodePool)) {
 		got := getNodePool(t, name)
@@ -426,6 +456,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		}
 		if err != nil {
 			note("pass: %v", err)
+		}
+		if what := shared(); what != "" {
+			fatal("%s", what)
 		}
 		now = now.Add(time.Duration(5+rnd.IntN(56)) * time.Second)
 		if n := len(ours()); n > most+2+forgotten+lost {
@@ -646,6 +679,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 				return fmt.Sprintf("VM %d isn't in the status", v.vmid)
 			}
 			e := st.VMs[at]
+			if _, extra := recordedAddresses(v.cfg); addresses && len(extra) != 1 || !slices.Equal(extra, e.ExtraAddresses) {
+				return fmt.Sprintf("VM %d has the addresses %q in Proxmox and %q in the status", v.vmid, extra, e.ExtraAddresses)
+			}
 			sized := v.cfg["cores"] == fmt.Sprint(cores) || spec.Scaling != nil && slices.ContainsFunc(spec.Scaling.Sizes, func(s v1alpha1.VMSize) bool { return v.cfg["cores"] == fmt.Sprint(s.Cores) })
 			if np := getNodePool(t, name); inMaintenance(&np, v.node) || np.Status.EmptiedProxmoxNodes != np.Annotations[v1alpha1.MaintenanceAnnotation] {
 				return fmt.Sprintf("VM %d is on %s, and emptied are %q", i, v.node, np.Status.EmptiedProxmoxNodes)
