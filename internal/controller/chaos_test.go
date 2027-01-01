@@ -5,16 +5,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -104,7 +107,22 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		did = append(did, now.Format("15:04:05 ")+fmt.Sprintf(format, args...))
 	}
 	apiTrouble := 0 // the share of calls to the API server that fail, in percent
+	// stuck has the apps whose pods can't be evicted, and what the API server says about them: one pod
+	// with two PodDisruptionBudgets is an error, and one budget that is used up a request to wait.
+	stuck := map[string]error{}
+	asked := map[string]string{} // pods that were asked to leave in the last pass, and their nodes
+	var mu sync.Mutex            // pods are evicted side by side
 	flaky := flakyClient{k8sClient, func(what string, obj any) (error, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if pod, ok := obj.(*corev1.Pod); ok && strings.Contains(what, "evict") {
+			if what == "evict" {
+				asked[pod.Name] = pod.Spec.NodeName
+			}
+			if why := stuck[pod.Labels["app"]]; why != nil {
+				return why, nil
+			}
+		}
 		if rnd.IntN(100) >= apiTrouble {
 			return nil, nil
 		}
@@ -349,6 +367,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			return serverVersion()
 		}
 	}
+	pods.stuck = stuck
 	pods.joined = func(vm string) bool { return !isApart(vm) }
 	if options && scaling && seed%5 == 0 {
 		pods.spread = 1 + int32(seed%2)
@@ -460,7 +479,15 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			}
 		}
 		said = nil
+		clear(asked)
 		err := reconcileOnce(t, r, name)
+		if len(asked) > 0 { // one that can't leave doesn't keep the others
+			for _, p := range pods.pods() {
+				if _, ok := asked[p.Name]; !ok && p.DeletionTimestamp == nil && slices.Contains(slices.Collect(maps.Values(asked)), p.Spec.NodeName) {
+					fatal("pod %s wasn't asked to leave %s, but these were: %v", p.Name, p.Spec.NodeName, asked)
+				}
+			}
+		}
 		if versions && follows != "" && !gone {
 			st := getNodePool(t, name).Status
 			for _, e := range st.VMs {
@@ -547,8 +574,22 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		}
 	}
 
+	stick := func(app string) {
+		stuck[app] = []error{nil, apierrors.NewInternalError(errors.New("This pod has more than one PodDisruptionBudget")), apierrors.NewTooManyRequests("Cannot evict pod as it would violate the pod's disruption budget.", 0)}[rnd.IntN(3)]
+		note("evicting %s: %v", app, stuck[app])
+	}
+	// stickLeaving does it to one of the pods whose nodes are being emptied.
+	stickLeaving := func() {
+		nodes := pods.nodes()
+		leaving := slices.DeleteFunc(pods.pods(), func(p corev1.Pod) bool {
+			return !slices.ContainsFunc(nodes, func(n corev1.Node) bool { return n.Name == p.Spec.NodeName && n.Spec.Unschedulable })
+		})
+		if len(leaving) > 0 {
+			stick(leaving[rnd.IntN(len(leaving))].Labels["app"])
+		}
+	}
 	for range 60 {
-		switch rnd.IntN(map[bool]int{false: 18, true: 25}[options]) {
+		switch rnd.IntN(map[bool]int{false: 18, true: 28}[options]) {
 		case 0:
 			if scaling {
 				otherPod()
@@ -654,8 +695,16 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			which := []string{"", "pve1", "pve2", "pve3"}[rnd.IntN(4)]
 			note("Proxmox nodes under maintenance: %q", which)
 			annotate(v1alpha1.MaintenanceAnnotation, which)
+		case 25, 26, 27:
+			if scaling {
+				app := fmt.Sprintf("%s-%d", name, rnd.IntN(most-1))
+				stick(app)
+			}
 		case 23, 24:
 			take([]string{"", "10.0.0.102", "10.0.0.103", "10.0.0.104"}[rnd.IntN(4)])
+		}
+		if options && rnd.IntN(2) == 0 {
+			stickLeaving()
 		}
 		if rnd.IntN(3) > 0 {
 			pve.completeClones()
@@ -712,6 +761,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		if len(st.VMs) != want || len(vms) != want {
 			return fmt.Sprintf("%d VMs in the status and %d in Proxmox, want %d", len(st.VMs), len(vms), want)
 		}
+		held := pods.held() // these stay as they are
 		for i, v := range vms {
 			at := slices.IndexFunc(st.VMs, func(e v1alpha1.VMStatus) bool { return int(e.VMID) == v.vmid })
 			if at < 0 {
@@ -722,10 +772,10 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 				return fmt.Sprintf("VM %d has the addresses %q in Proxmox and %q in the status", v.vmid, extra, e.ExtraAddresses)
 			}
 			sized := v.cfg["cores"] == fmt.Sprint(cores) || spec.Scaling != nil && slices.ContainsFunc(spec.Scaling.Sizes, func(s v1alpha1.VMSize) bool { return v.cfg["cores"] == fmt.Sprint(s.Cores) })
-			if np := getNodePool(t, name); inMaintenance(&np, v.node) || np.Status.EmptiedProxmoxNodes != np.Annotations[v1alpha1.MaintenanceAnnotation] {
+			if np := getNodePool(t, name); !held[v.cfg["name"]] && inMaintenance(&np, v.node) || len(held) == 0 && np.Status.EmptiedProxmoxNodes != np.Annotations[v1alpha1.MaintenanceAnnotation] {
 				return fmt.Sprintf("VM %d is on %s, and emptied are %q", i, v.node, np.Status.EmptiedProxmoxNodes)
 			}
-			if e.Phase != v1alpha1.VMPhaseReady || len(e.Outdated) > 0 || !v.running || !sized || v.cfg["name"] != e.Name || strings.HasPrefix(e.Name, "vm") {
+			if e.Phase != v1alpha1.VMPhaseReady || !held[e.Name] && (len(e.Outdated) > 0 || !sized) || !v.running || v.cfg["name"] != e.Name || strings.HasPrefix(e.Name, "vm") {
 				return fmt.Sprintf("VM %d is %+v, with %v", i, e, v.cfg)
 			}
 		}
@@ -754,6 +804,31 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	}
 
 	settle(int(*getNodePool(t, name).Spec.Replicas))
+	release := func() {
+		if len(stuck) > 0 {
+			clear(stuck)
+			note("all pods can be evicted")
+			settle(0)
+		}
+	}
+	release()
+	if options && scaling {
+		for i := range most - 1 {
+			if app := fmt.Sprintf("%s-%d", name, i); pods.cpu[app] == "" {
+				pods.add(app, "500m")
+			}
+		}
+		cores++
+		note("%d cores, and pods that can't leave", cores)
+		change(func(np *v1alpha1.VMNodePool) { np.Spec.VM.Cores = cores })
+		for range 60 {
+			stickLeaving()
+			pve.completeClones()
+			pve.completeTasks("OK")
+			pass()
+		}
+		release()
+	}
 	if options && scaling {
 		deleteNode()
 		settle(0)
