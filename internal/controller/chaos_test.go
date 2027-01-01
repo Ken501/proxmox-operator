@@ -16,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/Ken501/proxmox-operator/api/v1alpha1"
 	"github.com/Ken501/proxmox-operator/internal/proxmox"
@@ -115,6 +116,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		r.Client, r.Reader = flaky, flaky
 		r.Recorder = nil // the fake one blocks after 100 events, and nobody reads them
 		r.Now, r.DrainTimeout, r.ScaleForPods = func() time.Time { return now }, 10*time.Minute, scaling
+		r.CheckAddresses = options
 		return r
 	}
 	r := restart()
@@ -279,6 +281,27 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 		}
 		return "OK"
 	}
+	// A Service with this address, "" for none: new VMs that get it must not be used.
+	taken := ""
+	take := func(address string) {
+		note("a Service has the address %q", address)
+		taken = address
+		var s corev1.Service
+		if err := k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: name}, &s); err != nil {
+			fatal("reading the Service: %v", err)
+		}
+		s.Status.LoadBalancer.Ingress = nil
+		if address != "" {
+			s.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: address}}
+		}
+		if err := k8sClient.Status().Update(context.Background(), &s); err != nil {
+			fatal("updating the Service: %v", err)
+		}
+	}
+	if options {
+		serviceWith(t, name, "")
+	}
+	addressed := map[string]bool{} // VMs whose address the operator knew after the last pass
 	cores, gone := int32(2), false
 	phases := map[string]v1alpha1.VMPhase{}
 	// forgotten is how many VMs the operator may not find again, because they are still being cloned or
@@ -297,6 +320,10 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 					return pods.running(vm) || isHung(vm)
 				}, now)
 			}
+		}
+		var joined []corev1.Node // before the pass
+		if taken != "" {
+			joined = pods.nodes()
 		}
 		err := reconcileOnce(t, r, name)
 		if err != nil {
@@ -319,6 +346,16 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 				phases[e.Name] = e.Phase
 			}
 			names[e.Name] = true
+			if taken != "" && slices.Contains(e.Addresses, taken) && !addressed[e.Name] && !slices.ContainsFunc(joined, func(n corev1.Node) bool { return n.Name == e.Name }) {
+				fatal("VM %s is used with the address of the Service", e.Name)
+			}
+			if e.TakenAddress != "" && e.Phase == v1alpha1.VMPhaseReady {
+				fatal("VM %s is Ready with a taken address", e.Name)
+			}
+		}
+		clear(addressed)
+		for _, e := range getNodePool(t, name).Status.VMs {
+			addressed[e.Name] = len(e.Addresses) > 0
 		}
 		locked(func() {
 			if pve.vms[100] == nil || pve.vms[9000] == nil || pve.vms[9001] == nil {
@@ -355,7 +392,7 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	}
 
 	for range 60 {
-		switch rnd.IntN(map[bool]int{false: 18, true: 23}[options]) {
+		switch rnd.IntN(map[bool]int{false: 18, true: 25}[options]) {
 		case 0:
 			if scaling {
 				otherPod()
@@ -452,6 +489,8 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 			which := []string{"", "pve1", "pve2", "pve3"}[rnd.IntN(4)]
 			note("Proxmox nodes under maintenance: %q", which)
 			annotate(v1alpha1.MaintenanceAnnotation, which)
+		case 23, 24:
+			take([]string{"", "10.0.0.102", "10.0.0.103", "10.0.0.104"}[rnd.IntN(4)])
 		}
 		if rnd.IntN(3) > 0 {
 			pve.completeClones()
@@ -472,6 +511,9 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	if spec.Repair == nil {
 		clear(hung)
 		clear(apart)
+	}
+	if options {
+		take("")
 	}
 	note("calm")
 	for range 30 { // finds them all
@@ -522,6 +564,27 @@ func chaos(t *testing.T, seed uint64, scaling, options bool) {
 	if vms := ours(); options && len(vms) > 0 {
 		note("%s needs maintenance", vms[0].node)
 		annotate(v1alpha1.MaintenanceAnnotation, vms[0].node)
+		used := map[int]bool{} // also by the pools that other tests left
+		if err := takenByPools(context.Background(), k8sClient, used); err != nil {
+			fatal("%v", err)
+		}
+		next := 102 // 101 is a container
+		for pve.vms[next] != nil || used[next] {
+			next++
+		}
+		take(fmt.Sprintf("10.0.%d.%d", next/256, next%256))
+		refused := func() bool {
+			return slices.ContainsFunc(getNodePool(t, name).Status.VMs, func(e v1alpha1.VMStatus) bool { return e.TakenAddress != "" })
+		}
+		for i := 0; i < 60 && !refused(); i++ {
+			pve.completeClones()
+			pve.completeTasks("OK")
+			pass()
+		}
+		if !refused() && !scaling {
+			fatal("no VM got the address of the Service")
+		}
+		take("")
 		settle(len(vms))
 	}
 	note("nothing is needed any more")
